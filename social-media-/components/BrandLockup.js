@@ -16,6 +16,7 @@ export default function BrandLockup({
         justifyContent: logoOnly ? 'center' : 'flex-start',
         gap: compact ? '8px' : '10px',
         minWidth: 0,
+        flexShrink: compact ? 0 : undefined,
       }}
     >
       {showLogo && (
@@ -24,9 +25,10 @@ export default function BrandLockup({
           alt="Brihaspathi"
           style={{
             display: 'block',
-            width: compact ? '120px' : logoOnly ? '100%' : '100%',
-            maxWidth: compact ? '120px' : '200px',
+            width: compact ? '96px' : logoOnly ? '100%' : '100%',
+            maxWidth: compact ? '96px' : '200px',
             height: 'auto',
+            objectFit: 'contain',
           }}
         />
       )}

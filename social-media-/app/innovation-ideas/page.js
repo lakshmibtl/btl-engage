@@ -10,8 +10,6 @@ import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 
 // getApiUrl() resolved per request
-const TOKEN_URL = `${getApiUrl()}/session/token`;
-
 const MAX_IMAGE_MB = 5;
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
@@ -89,6 +87,7 @@ export default function InnovationIdeasPage() {
   const [openDiscussions, setOpenDiscussions] = useState(new Set());
   const [commentsMap, setCommentsMap] = useState({});
   const [commentTexts, setCommentTexts] = useState({});
+  const [commentSubmitting, setCommentSubmitting] = useState({});
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -102,9 +101,60 @@ export default function InnovationIdeasPage() {
   };
 
   async function getCsrfToken() {
-    const res = await fetch(TOKEN_URL, { credentials: 'include' });
+    const res = await fetch(`${getApiUrl()}/session/token`, { credentials: 'include' });
     if (!res.ok) throw new Error('Could not fetch CSRF token');
     return res.text();
+  }
+
+  function normalizeCommentsPayload(json) {
+    const usersById = {};
+    (json?.included || []).forEach((inc) => {
+      if (inc.type === 'user--user' && inc.id) {
+        usersById[inc.id] =
+          inc.attributes?.display_name || inc.attributes?.name || 'Member';
+      }
+    });
+    return (json?.data || []).map((c) => {
+      const uid = c.relationships?.uid?.data?.id;
+      const authorName =
+        (uid && usersById[uid]) ||
+        c.attributes?.name ||
+        'Member';
+      const rawBody =
+        c.attributes?.field_comment_body?.value ??
+        c.attributes?.comment_body?.value ??
+        '';
+      return {
+        ...c,
+        authorName,
+        bodyText: String(rawBody).replace(/(<([^>]+)>)/gi, '').trim(),
+        entityId: c.relationships?.entity_id?.data?.id || null,
+      };
+    });
+  }
+
+  async function fetchAllIdeaComments() {
+    try {
+      const res = await fetch(
+        `${getApiUrl()}/jsonapi/comment/comment?include=uid&sort=created&page[limit]=500`,
+        {
+          headers: { Accept: 'application/vnd.api+json' },
+          credentials: 'include',
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) return;
+      const json = await res.json();
+      const grouped = {};
+      normalizeCommentsPayload(json).forEach((c) => {
+        if (!c.entityId) return;
+        if (!grouped[c.entityId]) grouped[c.entityId] = [];
+        grouped[c.entityId].push(c);
+      });
+      setCommentsMap((prev) => ({ ...prev, ...grouped }));
+    } catch (e) {
+      console.error('Failed to preload idea comments:', e);
+    }
   }
 
   async function fetchIdeas() {
@@ -148,6 +198,7 @@ export default function InnovationIdeasPage() {
       });
       setIdeaStatuses(statuses);
       setLikeCounts(likes);
+      fetchAllIdeaComments();
     } catch (e) {
       console.error('Failed to load ideas:', e);
       toast.error('Could not load proposals');
@@ -357,13 +408,17 @@ export default function InnovationIdeasPage() {
 
   async function fetchCommentsForIdea(ideaId) {
     try {
-      const res = await fetch(`${getApiUrl()}/jsonapi/comment/comment?filter[entity_id.id]=${ideaId}&sort=created`, {
-        headers: { Accept: 'application/vnd.api+json' },
-        credentials: 'include',
-      });
+      const res = await fetch(
+        `${getApiUrl()}/jsonapi/comment/comment?filter[entity_id.id]=${encodeURIComponent(ideaId)}&include=uid&sort=created`,
+        {
+          headers: { Accept: 'application/vnd.api+json' },
+          credentials: 'include',
+          cache: 'no-store',
+        }
+      );
       if (res.ok) {
         const json = await res.json();
-        setCommentsMap((prev) => ({ ...prev, [ideaId]: json.data || [] }));
+        setCommentsMap((prev) => ({ ...prev, [ideaId]: normalizeCommentsPayload(json) }));
       }
     } catch (e) {
       console.error('Failed to load comments:', e);
@@ -373,38 +428,78 @@ export default function InnovationIdeasPage() {
   // Post a new comment
   async function submitComment(e, ideaId) {
     e.preventDefault();
-    const text = commentTexts[ideaId];
-    if (!text || !text.trim()) return;
+    const rawText = commentTexts[ideaId] || '';
+    const text = rawText.trim();
+    if (!text || commentSubmitting[ideaId]) return;
 
+    setCommentSubmitting((prev) => ({ ...prev, [ideaId]: true }));
     try {
       const csrfToken = await getCsrfToken();
       const body = {
         data: {
           type: 'comment--comment',
-          attributes: { comment_body: { value: text, format: 'basic_html' }, entity_type: 'node', field_name: 'comment' },
-          relationships: { entity_id: { data: { type: 'node--topic', id: ideaId } } },
+          attributes: {
+            field_comment_body: { value: text, format: 'basic_html' },
+            entity_type: 'node',
+            field_name: 'field_topic_comments',
+          },
+          relationships: {
+            entity_id: { data: { type: 'node--topic', id: ideaId } },
+          },
         },
       };
 
       const res = await fetch(`${getApiUrl()}/jsonapi/comment/comment`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/vnd.api+json', Accept: 'application/vnd.api+json', 'X-CSRF-Token': csrfToken },
+        headers: {
+          'Content-Type': 'application/vnd.api+json',
+          Accept: 'application/vnd.api+json',
+          'X-CSRF-Token': csrfToken,
+        },
         body: JSON.stringify(body),
       });
 
       if (!res.ok) {
-        throw new Error('Could not post comment');
+        const errJson = await res.json().catch(() => null);
+        const detail =
+          errJson?.errors?.[0]?.detail ||
+          errJson?.errors?.[0]?.title ||
+          errJson?.message;
+        throw new Error(detail || `Could not post comment (${res.status})`);
       }
 
+      const createdJson = await res.json().catch(() => null);
       setCommentTexts((prev) => ({ ...prev, [ideaId]: '' }));
       showToast('Discussion posted!');
 
-      // Reload from the backend so the new comment shows with its real id.
+      // Reload from the backend so the new comment shows with its real id and author.
       await fetchCommentsForIdea(ideaId);
+
+      // Fallback in case Drupal read cache delays visibility of the just-created comment.
+      if (createdJson?.data?.id) {
+        setCommentsMap((prev) => {
+          const existing = prev[ideaId] || [];
+          if (existing.some((c) => c.id === createdJson.data.id)) return prev;
+          return {
+            ...prev,
+            [ideaId]: [
+              ...existing,
+              {
+                ...createdJson.data,
+                authorName: currentUser?.name || 'Member',
+                bodyText: text,
+                entityId: ideaId,
+              },
+            ],
+          };
+        });
+      }
     } catch (err) {
       console.error('Submit comment error:', err);
       toast.error(err.message || 'Could not post comment');
+    } finally {
+      setCommentSubmitting((prev) => ({ ...prev, [ideaId]: false }));
     }
   }
 
@@ -413,9 +508,9 @@ export default function InnovationIdeasPage() {
     header: { marginBottom: '24px' },
     title: { fontSize: '28px', fontWeight: '800', color: '#0f172a', margin: '0 0 8px 0' },
     subtitle: { fontSize: '14px', color: '#64748b', margin: 0 },
-    toolbar: { display: 'flex', gap: '16px', marginBottom: '24px', flexWrap: 'wrap' },
-    searchInput: { flex: 1, padding: '12px 16px', borderRadius: '12px', border: '1px solid #e2e8f0', outline: 'none', background: '#fff' },
-    statusSelect: { padding: '12px 16px', borderRadius: '12px', border: '1px solid #e2e8f0', outline: 'none', background: '#fff', cursor: 'pointer', color: '#475569' },
+    toolbar: { display: 'flex', gap: '12px', marginBottom: '24px', flexWrap: 'wrap' },
+    searchInput: { width: '100%', boxSizing: 'border-box', padding: '12px 16px', borderRadius: '12px', border: '1px solid #e2e8f0', outline: 'none', background: '#fff' },
+    statusSelect: { padding: '12px 16px', borderRadius: '12px', border: '1px solid #e2e8f0', outline: 'none', background: '#fff', cursor: 'pointer', color: '#475569', flex: '0 1 auto', minWidth: '140px' },
     list: { display: 'flex', flexDirection: 'column', gap: '20px' },
     card: { background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '24px', boxShadow: '0 2px 8px rgba(0,0,0,0.02)' },
     cardTop: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' },
@@ -439,7 +534,7 @@ export default function InnovationIdeasPage() {
     tagEffort: { background: '#f0fdf4', color: '#16a34a', border: '1px solid #dcfce7', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: '700', display: 'inline-flex', alignItems: 'center', gap: '4px' },
     tagHash: { background: '#f1f5f9', color: '#64748b', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: '600' },
     bottomBar: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '20px', flexWrap: 'wrap', gap: '8px' },
-    btnGroup: { display: 'flex', gap: '12px' },
+    btnGroup: { display: 'flex', gap: '10px', flexWrap: 'wrap' },
     upvoteBtn: (active) => ({
       background: active ? '#2563eb' : '#eff6ff',
       color: active ? '#fff' : '#2563eb',
@@ -457,7 +552,7 @@ export default function InnovationIdeasPage() {
     commentItem: { display: 'flex', gap: '12px', marginBottom: '16px' },
     commentBubble: { background: '#fff', padding: '12px 16px', borderRadius: '16px', border: '1px solid #e2e8f0', fontSize: '14px', color: '#334155', flex: 1 },
     commentInputWrap: { display: 'flex', gap: '12px', alignItems: 'center', marginTop: '16px' },
-    commentInput: { flex: 1, padding: '12px 16px', borderRadius: '20px', border: '1px solid #cbd5e1', outline: 'none', fontSize: '14px' },
+    commentInput: { flex: 1, minWidth: 0, padding: '12px 16px', borderRadius: '20px', border: '1px solid #cbd5e1', outline: 'none', fontSize: '14px' },
     commentSubmit: { background: '#3b82f6', color: '#fff', border: 'none', width: '40px', height: '40px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' },
     formError: { background: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '10px', padding: '10px 14px', fontSize: '13px', fontWeight: '600', marginBottom: '14px' }
   };
@@ -551,7 +646,7 @@ export default function InnovationIdeasPage() {
       )}
 
       <div style={styles.toolbar}>
-        <div style={{ position: 'relative', flex: 1 }}>
+        <div style={{ position: 'relative', flex: '1 1 220px', minWidth: 0 }}>
           <Search size={16} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
           <input style={{ ...styles.searchInput, paddingLeft: '40px' }} placeholder="Search innovative proposals..." />
         </div>
@@ -699,7 +794,7 @@ export default function InnovationIdeasPage() {
                           }
                         >
                           <Icons.Pen />
-                          PATCH
+                          Edit
                         </button>
                       )}
 
@@ -725,26 +820,47 @@ export default function InnovationIdeasPage() {
                     {comments.length === 0 ? (
                       <div style={{ color: '#94a3b8', fontSize: '13px', fontStyle: 'italic', marginBottom: '10px' }}>No discussions yet. Start the conversation!</div>
                     ) : (
-                      comments.map((c) => (
-                        <div key={c.id} style={styles.commentItem}>
-                          <div style={{ ...styles.avatar, width: '32px', height: '32px', fontSize: '12px' }}>U</div>
-                          <div style={styles.commentBubble}>
-                            <strong style={{ display: 'block', marginBottom: '4px', color: '#0f172a' }}>User</strong>
-                            {c.attributes?.comment_body?.value?.replace(/(<([^>]+)>)/gi, '')}
+                      comments.map((c) => {
+                        const cAuthor = c.authorName || 'Member';
+                        const cInitials = cAuthor
+                          .split(' ')
+                          .map((part) => part[0])
+                          .join('')
+                          .substring(0, 2)
+                          .toUpperCase() || 'U';
+                        const cBody =
+                          c.bodyText ??
+                          (c.attributes?.field_comment_body?.value || c.attributes?.comment_body?.value || '').replace(/(<([^>]+)>)/gi, '');
+                        return (
+                          <div key={c.id} style={styles.commentItem}>
+                            <div style={{ ...styles.avatar, width: '32px', height: '32px', fontSize: '12px' }}>{cInitials}</div>
+                            <div style={styles.commentBubble}>
+                              <strong style={{ display: 'block', marginBottom: '4px', color: '#0f172a' }}>{cAuthor}</strong>
+                              {cBody}
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
 
                     <form onSubmit={(e) => submitComment(e, idea.id)} style={styles.commentInputWrap}>
-                      <div style={{ ...styles.avatar, width: '32px', height: '32px', fontSize: '12px' }}>M</div>
+                      <div style={{ ...styles.avatar, width: '32px', height: '32px', fontSize: '12px' }}>
+                        {(currentUser?.name || 'M').trim().charAt(0).toUpperCase() || 'M'}
+                      </div>
                       <input
                         style={styles.commentInput}
                         placeholder="Join the discussion..."
                         value={commentTexts[idea.id] || ''}
                         onChange={(e) => setCommentTexts((prev) => ({ ...prev, [idea.id]: e.target.value }))}
+                        disabled={!!commentSubmitting[idea.id]}
                       />
-                      <button type="submit" style={styles.commentSubmit}><Icons.Send /></button>
+                      <button
+                        type="submit"
+                        disabled={!!commentSubmitting[idea.id]}
+                        style={{ ...styles.commentSubmit, opacity: commentSubmitting[idea.id] ? 0.6 : 1 }}
+                      >
+                        <Icons.Send />
+                      </button>
                     </form>
                   </div>
                 )}

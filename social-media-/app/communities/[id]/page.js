@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import AppShell from '../../../components/Appshell';
 import { useRouter } from 'next/navigation';
-import { ThumbsUp, MessageCircle, Image as ImageIcon, Send, Users, Trash2, Globe, Lock, LockOpen, Eye, Settings, ArrowLeft, Check, X, CornerDownRight, LogOut, Pencil } from 'lucide-react';
+import { ThumbsUp, Image as ImageIcon, Send, Users, Trash2, Globe, Lock, LockOpen, Eye, Settings, ArrowLeft, Check, X, CornerDownRight, LogOut, Pencil } from 'lucide-react';
 import useResponsive from '../../../lib/useResponsive';
 import { C, S, P } from '../../../lib/theme';
 import { getApiUrl } from '../../../lib/config';
@@ -20,7 +20,6 @@ import { isPostOwner, patchPostText, deletePostEntity } from '../../../lib/postC
 import MediaUploadModal from '../../../components/MediaUploadModal';
 
 // getApiUrl() resolved per request
-const TOKEN_URL = `${getApiUrl()}/session/token`;
 
 const REJOIN_KEY = 'rejoin_cooldowns';
 const REJOIN_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -193,6 +192,9 @@ export default function CommunityPage({ params }) {
   const [isJoinPending, setIsJoinPending] = useState(false);
   const [joining, setJoining] = useState(false);
   const [addMemberName, setAddMemberName] = useState('');
+  const [selectedUserToAdd, setSelectedUserToAdd] = useState(null);
+  const [availableUsers, setAvailableUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
   const [addingMember, setAddingMember] = useState(false);
 
   useEffect(() => {
@@ -216,7 +218,7 @@ export default function CommunityPage({ params }) {
         const canViewPosts =
           !isSecretCommunity(info) || membership.isMember || adminUser;
         if (canViewPosts) {
-          await fetchPosts();
+          await fetchPosts(me);
         } else {
           setPosts([]);
           setLoading(false);
@@ -282,8 +284,9 @@ export default function CommunityPage({ params }) {
 
   async function fetchMembersData(type = 'flexible_group', groupId = id, user = sessionUser) {
     try {
-      const res = await fetch(`${getApiUrl()}/jsonapi/group_content/${type}-group_membership?filter[gid.id]=${encodeURIComponent(groupId)}&include=entity_id`, {
+      const res = await fetch(`${getApiUrl()}/jsonapi/group_content/${type}-group_membership?filter[gid.id]=${encodeURIComponent(groupId)}&include=entity_id&page[limit]=500`, {
         credentials: 'include',
+        cache: 'no-store',
         headers: { Accept: 'application/vnd.api+json' },
       });
       const members = [];
@@ -422,35 +425,97 @@ export default function CommunityPage({ params }) {
     }
   }
 
-  async function handleAddMember() {
-    const nameToAdd = String(addMemberName || '').trim();
-    if (!nameToAdd) {
-      showToast('Enter a member name to add.');
+  async function fetchAvailableUsers() {
+    setUsersLoading(true);
+    try {
+      let rows = [];
+      const proxyRes = await fetch(`${getApiUrl()}/users_proxy.php`, {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      }).catch(() => null);
+      if (proxyRes?.ok) {
+        const pj = await proxyRes.json().catch(() => ({}));
+        rows = Array.isArray(pj?.data) ? pj.data : [];
+      }
+      if (rows.length === 0) {
+        const jsonRes = await fetch(`${getApiUrl()}/jsonapi/user/user?page[limit]=200`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/vnd.api+json' },
+        }).catch(() => null);
+        if (jsonRes?.ok) {
+          const jj = await jsonRes.json().catch(() => ({}));
+          rows = Array.isArray(jj?.data) ? jj.data : [];
+        }
+      }
+      const mapped = rows
+        .map((u) => {
+          const attrs = u.attributes || u || {};
+          const uuid = u.id || attrs.uuid || '';
+          const username = String(attrs.username || attrs.name || '').trim();
+          const displayName = String(attrs.display_name || attrs.name || username || '').trim();
+          const mail = String(attrs.mail || '').trim();
+          const active = attrs.status !== false && attrs.status !== 0 && attrs.status !== '0';
+          return { uuid, username, name: displayName || username, mail, active };
+        })
+        .filter((u) => u.uuid && u.name && u.active)
+        .sort((a, b) => a.name.localeCompare(b.name));
+      setAvailableUsers(mapped);
+    } catch (err) {
+      console.error('Load users for Add Member error:', err);
+    } finally {
+      setUsersLoading(false);
+    }
+  }
+
+  async function handleAddMember(userOverride = null) {
+    const picked = userOverride && userOverride.uuid ? userOverride : selectedUserToAdd;
+    const nameToAdd = String(picked?.name || picked?.username || addMemberName || '').trim();
+    if (!nameToAdd && !picked?.uuid) {
+      showToast('Select or enter a member name to add.');
       return;
     }
 
-    if (activeMembers.some(m => String(m.name || '').trim().toLowerCase() === nameToAdd.toLowerCase())) {
+    const alreadyMember = activeMembers.some((m) =>
+      (picked?.uuid && m.userUuid && m.userUuid.toLowerCase() === picked.uuid.toLowerCase()) ||
+      (nameToAdd && String(m.name || '').trim().toLowerCase() === nameToAdd.toLowerCase())
+    );
+    if (alreadyMember) {
       showToast('That user is already a member.');
       return;
     }
 
     setAddingMember(true);
     try {
-      const lookup = await fetch(`${getApiUrl()}/jsonapi/user/user?filter[name]=${encodeURIComponent(nameToAdd)}`, {
-        credentials: 'include',
-        headers: { Accept: 'application/vnd.api+json' },
-      });
+      let userUuid = picked?.uuid || '';
+      let userName = picked?.name || picked?.username || nameToAdd;
 
-      let userUuid = '';
-      let userName = nameToAdd;
-      if (lookup.ok) {
-        const j = await lookup.json();
-        const match = (j.data || []).find(u =>
-          String(u.attributes?.name || '').toLowerCase() === nameToAdd.toLowerCase()
-        ) || (j.data || [])[0];
-        if (match) {
-          userUuid = match.id || '';
-          userName = match.attributes?.display_name || match.attributes?.name || nameToAdd;
+      if (!userUuid) {
+        const localMatch = availableUsers.find((u) =>
+          u.username.toLowerCase() === nameToAdd.toLowerCase() ||
+          u.name.toLowerCase() === nameToAdd.toLowerCase()
+        );
+        if (localMatch) {
+          userUuid = localMatch.uuid;
+          userName = localMatch.name;
+        }
+      }
+
+      if (!userUuid) {
+        const lookup = await fetch(`${getApiUrl()}/jsonapi/user/user?filter[name]=${encodeURIComponent(nameToAdd)}`, {
+          credentials: 'include',
+          headers: { Accept: 'application/vnd.api+json' },
+        });
+        if (lookup.ok) {
+          const j = await lookup.json();
+          const match = (j.data || []).find(u =>
+            String(u.attributes?.name || '').toLowerCase() === nameToAdd.toLowerCase()
+          ) || (j.data || [])[0];
+          if (match) {
+            userUuid = match.id || '';
+            userName = match.attributes?.display_name || match.attributes?.name || nameToAdd;
+          }
         }
       }
 
@@ -481,7 +546,7 @@ export default function CommunityPage({ params }) {
         },
         body: JSON.stringify({
           ...body,
-          actor: sessionUser?.name || '',
+          actor: sessionUser?.username || sessionUser?.name || '',
         }),
       });
 
@@ -500,7 +565,7 @@ export default function CommunityPage({ params }) {
       const result = await res.json().catch(() => ({}));
       if (result.pending) {
         showToast(`${userName} still needs approval — unexpected pending state.`);
-        await fetchMembersData(id);
+        await fetchMembersData(groupInfo?.groupType || 'flexible_group', id, sessionUser);
         setAddingMember(false);
         return;
       }
@@ -508,8 +573,9 @@ export default function CommunityPage({ params }) {
       setActiveMembers(prev => [...prev, { id: userUuid, userUuid, name: userName, role: 'Member' }]);
       setMemberCount(prev => prev + 1);
       setAddMemberName('');
+      setSelectedUserToAdd(null);
       showToast(`Added ${userName} to the community.`);
-      await fetchMembersData(id);
+      await fetchMembersData(groupInfo?.groupType || 'flexible_group', id, sessionUser);
     } catch (err) {
       console.error('Add member error:', err);
       showToast('Could not add member.');
@@ -727,18 +793,27 @@ export default function CommunityPage({ params }) {
   const showToast = (msg) => { setToastMsg(msg); setTimeout(() => setToastMsg(''), 3000); };
 
   async function getCsrfToken() {
-    const res = await fetch(TOKEN_URL, { credentials: 'include' });
+    const res = await fetch(`${getApiUrl()}/session/token`, { credentials: 'include', cache: 'no-store' });
     if (!res.ok) throw new Error('Could not fetch CSRF token');
     return res.text();
   }
 
-  async function fetchPosts() {
+  async function fetchPosts(userOverride = null) {
     setLoading(true);
     try {
-      // Fetch both text posts and photo posts, filtering them to this specific group
+      // Fetch both text posts (post--post only supports user_id include) and photo posts for this group.
+      const groupFilter = encodeURIComponent(id);
       const [postRes, photoRes, likesRes] = await Promise.all([
-        fetch(`${getApiUrl()}/jsonapi/post/post?filter[field_recipient_group.id]=${id}&include=field_post_image,field_post_video,user_id`, { headers: { Accept: 'application/vnd.api+json' }, credentials: 'include' }),
-        fetch(`${getApiUrl()}/jsonapi/post/photo?filter[field_recipient_group.id]=${id}&include=field_post_image,field_post_video,user_id`, { headers: { Accept: 'application/vnd.api+json' }, credentials: 'include' }),
+        fetch(`${getApiUrl()}/jsonapi/post/post?filter[field_recipient_group.id]=${groupFilter}&include=user_id&sort=-created&page[limit]=100`, {
+          headers: { Accept: 'application/vnd.api+json' },
+          credentials: 'include',
+          cache: 'no-store',
+        }),
+        fetch(`${getApiUrl()}/jsonapi/post/photo?filter[field_recipient_group.id]=${groupFilter}&include=field_post_image,field_post_video,user_id&sort=-created&page[limit]=100`, {
+          headers: { Accept: 'application/vnd.api+json' },
+          credentials: 'include',
+          cache: 'no-store',
+        }),
         fetch(`${getApiUrl()}/likes_proxy.php`, { credentials: 'include', cache: 'no-store' })
       ]);
 
@@ -785,7 +860,12 @@ export default function CommunityPage({ params }) {
       setPosts(postsWithAuthor);
 
       // Parse likes count map and user likes state
-      const currentLoggedUser = sessionUser?.name || 'admin';
+      const currentLoggedUser =
+        userOverride?.username ||
+        userOverride?.name ||
+        sessionUser?.username ||
+        sessionUser?.name ||
+        'admin';
 
       let likesCountMap = {};
       const userLikedSet = new Set();
@@ -930,7 +1010,7 @@ export default function CommunityPage({ params }) {
     const reportProgress = typeof override?.onProgress === 'function' ? override.onProgress : null;
     if (!String(text || '').trim() && files.length === 0) return;
 
-    if (!isCurrentUserMember) {
+    if (!canPost) {
       showToast('Join this community to post.');
       return;
     }
@@ -1039,14 +1119,20 @@ export default function CommunityPage({ params }) {
         setSelectedFiles([]);
         setShowMediaModal(false);
         showToast('Post published successfully');
-        fetchPosts();
+        await fetchPosts();
       } else {
         const errJson = await res.json().catch(() => null);
-        throw new Error(`Post Creation Error: ${errJson?.errors?.[0]?.detail || 'Access Denied or Server Error'}`);
+        const detail =
+          errJson?.errors?.[0]?.detail ||
+          errJson?.errors?.[0]?.title ||
+          errJson?.message;
+        throw new Error(detail ? `Post Creation Error: ${detail}` : `Post Creation Error (${res.status})`);
       }
     } catch (err) {
       showToast(friendlyMediaError(err) || `Error: ${err.message || 'Unknown error'}`);
-      throw err;
+      if (override) {
+        throw err;
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1135,7 +1221,7 @@ export default function CommunityPage({ params }) {
       const csrfToken = await getCsrfToken();
 
       // Get the current logged-in user name
-      const currentLoggedUser = sessionUser?.name || 'admin';
+      const currentLoggedUser = sessionUser?.username || sessionUser?.name || 'admin';
 
       if (isCurrentlyLiked) {
         // DELETE request to remove the like
@@ -1327,7 +1413,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
             {canPost ? (
             <div className="glass-card" style={G.composerCard}>
               <div style={G.composerTop}>
-                <div style={G.userMiniAvatar}>M</div>
+                <div style={G.userMiniAvatar}>{(sessionUser?.name || 'M').trim().charAt(0).toUpperCase() || 'M'}</div>
                 <div style={{ flex: 1 }}>
                   <textarea
                     className="light-input"
@@ -1360,7 +1446,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                   <ImageIcon size={16} /> Photo/Video
                 </button>
 
-                <button onClick={handleCreatePost} disabled={submitting || (!postText.trim() && selectedFiles.length === 0)} className="btn-glow" style={G.postBtn}>
+                <button type="button" onClick={handleCreatePost} disabled={submitting || (!postText.trim() && selectedFiles.length === 0)} className="btn-glow" style={G.postBtn}>
                   {submitting ? 'Posting...' : <><Send size={16} /> Post</>}
                 </button>
               </div>
@@ -1597,9 +1683,6 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                         >
                           <ThumbsUp size={15} fill={isLiked ? '#6d28d9' : 'none'} style={{ marginRight: '6px' }} /> {isLiked ? 'Liked' : 'Like'} {likeCounts[post.id] > 0 && `(${likeCounts[post.id]})`}
                         </button>
-                        <button className="btn-action-light" style={G.actionBtn}>
-                          <MessageCircle size={15} style={{ marginRight: '6px' }} /> Comment
-                        </button>
                       </div>
 
                       {/* Comment Section */}
@@ -1686,6 +1769,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                   style={{ ...G.viewAllBtn, marginTop: '12px', width: '100%', background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', color: 'white' }}
                   onClick={() => {
                     fetchMembersData(groupInfo?.groupType || 'flexible_group', id, sessionUser);
+                    fetchAvailableUsers();
                     setShowMembersModal(true);
                   }}
                 >
@@ -1745,17 +1829,105 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                       <input
                         type="text"
                         value={addMemberName}
-                        onChange={(e) => setAddMemberName(e.target.value)}
-                        placeholder="Enter member name to add"
-                        style={{ flex: 1, minWidth: '180px', padding: '10px 12px', borderRadius: '10px', border: `1px solid ${C.border}`, fontSize: '14px', fontFamily: 'inherit' }}
+                        onChange={(e) => {
+                          setAddMemberName(e.target.value);
+                          setSelectedUserToAdd(null);
+                        }}
+                        placeholder="Search user or select from list below..."
+                        style={{ flex: 1, minWidth: '180px', padding: '10px 12px', borderRadius: '10px', border: `1px solid ${C.border}`, fontSize: '14px', fontFamily: 'inherit', background: '#fff' }}
                       />
                       <button
+                        type="button"
                         style={{ background: '#10b981', color: '#fff', border: 'none', padding: '10px 18px', borderRadius: '10px', fontWeight: 600, fontSize: '14px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
-                        onClick={handleAddMember}
+                        onClick={() => handleAddMember()}
                         disabled={addingMember}
                       >
                         <Settings size={14} /> {addingMember ? 'Adding...' : 'Add Member'}
                       </button>
+                    </div>
+
+                    {/* Searchable User List */}
+                    <div style={{ marginTop: '12px', maxHeight: '210px', overflowY: 'auto', borderRadius: '10px', border: `1px solid ${C.border}`, background: '#fff' }}>
+                      {(() => {
+                        const memberUuids = new Set(activeMembers.map(m => String(m.userUuid || '').toLowerCase()).filter(Boolean));
+                        const memberNames = new Set(activeMembers.map(m => String(m.name || '').trim().toLowerCase()).filter(Boolean));
+                        const query = addMemberName.trim().toLowerCase();
+                        const candidates = availableUsers.filter((u) => {
+                          if (memberUuids.has(u.uuid.toLowerCase())) return false;
+                          if (memberNames.has(u.name.toLowerCase()) || memberNames.has(u.username.toLowerCase())) return false;
+                          if (!query) return true;
+                          return (
+                            u.name.toLowerCase().includes(query) ||
+                            u.username.toLowerCase().includes(query) ||
+                            u.mail.toLowerCase().includes(query)
+                          );
+                        });
+                        if (usersLoading) {
+                          return <div style={{ padding: '12px 14px', fontSize: '13px', color: C.muted }}>Loading users…</div>;
+                        }
+                        if (candidates.length === 0) {
+                          return <div style={{ padding: '12px 14px', fontSize: '13px', color: C.muted }}>{query ? 'No matching users found.' : 'All users are already members.'}</div>;
+                        }
+                        return candidates.map((u, idx) => {
+                          const isPicked = selectedUserToAdd?.uuid === u.uuid;
+                          return (
+                            <div
+                              key={u.uuid}
+                              onClick={() => {
+                                setSelectedUserToAdd(u);
+                                setAddMemberName(u.name);
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '10px',
+                                padding: '9px 12px',
+                                cursor: 'pointer',
+                                background: isPicked ? '#ecfdf5' : '#fff',
+                                borderBottom: idx < candidates.length - 1 ? `1px solid ${C.borderLight || '#f1f5f9'}` : 'none',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                                <div style={{ ...G.userMiniAvatarSmall, width: '30px', height: '30px', fontSize: '12px', backgroundColor: C.primary, color: '#fff', flexShrink: 0 }}>
+                                  {u.name.charAt(0).toUpperCase()}
+                                </div>
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontSize: '13px', fontWeight: 700, color: C.heading, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {u.name}
+                                  </div>
+                                  {(u.username && u.username !== u.name) || u.mail ? (
+                                    <div style={{ fontSize: '11px', color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                      {u.username !== u.name ? `@${u.username}` : ''}{u.username !== u.name && u.mail ? ' · ' : ''}{u.mail}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={addingMember}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleAddMember(u);
+                                }}
+                                style={{
+                                  background: '#10b981',
+                                  color: '#fff',
+                                  border: 'none',
+                                  borderRadius: '8px',
+                                  padding: '5px 10px',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                + Add
+                              </button>
+                            </div>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
                 )}

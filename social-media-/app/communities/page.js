@@ -1827,6 +1827,7 @@ async function deleteCommunity(group, e) {
           {canCreate && (
 
             <button
+              type="button"
               className="hero-btn"
 
               onClick={() => {
@@ -2171,9 +2172,24 @@ const canDelete =
 
                     className="grp-card"
 
-                    style={
-                      styles.groupCard
-                    }
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      if (group?.id) {
+                        router.push(`/communities/${group.id}`);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.key === 'Enter' || e.key === ' ') && group?.id) {
+                        e.preventDefault();
+                        router.push(`/communities/${group.id}`);
+                      }
+                    }}
+
+                    style={{
+                      ...styles.groupCard,
+                      cursor: 'pointer'
+                    }}
                   >
 
                     {/* COVER */}
@@ -2311,6 +2327,7 @@ const canDelete =
                           <>
 
                           <button
+                            type="button"
                             className=
                               "grp-following"
 
@@ -2340,12 +2357,13 @@ const canDelete =
                             }}
                           >
 
-                            Following
+                            Open
 
                           </button>
 
                           {(isMember || isGlobalAdmin || isCreator) && (
                             <button
+                              type="button"
                               className="grp-leave"
 
                               style={{
@@ -2374,6 +2392,7 @@ const canDelete =
                         ) : (
 
                           <button
+                            type="button"
                             className=
                               "grp-join"
 
@@ -3754,7 +3773,7 @@ addMemberBtn: {
       'center',
 
     zIndex:
-      1000,
+      10000,
 
     padding:
       '24px'

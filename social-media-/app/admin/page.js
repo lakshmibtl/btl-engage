@@ -8,12 +8,13 @@ import { C, G, S, P } from '../../lib/theme';
 import {
     Users, Shield, FileText, Settings, Search, Trash2, Edit, RefreshCw,
     AlertCircle, MessageSquare, Database, Folder, Tag, LayoutDashboard, Globe, Activity,
-    Trophy, ThumbsUp, ThumbsDown, Lock, X, KeyRound, ShieldCheck, ChevronDown, UserPlus, LayoutGrid, List
+    Trophy, ThumbsUp, ThumbsDown, Lock, X, KeyRound, ShieldCheck, ChevronDown, UserPlus, LayoutGrid, List, Building2
 } from 'lucide-react';
 import { getApiUrl } from '../../lib/config';
 import { toast as notify } from '../../lib/toast';
 import { fetchCurrentSessionUser } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
+import HrmsImportModal from '../../components/HrmsImportModal';
 
 /* =====================================================================
    ADMIN PORTAL CONFIGURATION
@@ -362,6 +363,10 @@ function AdminDataTable({ config, theme }) {
 
     // ---- CREATE USER (empty form + role assignment) ----
     const [creatingUser, setCreatingUser] = useState(false);
+    const [showHrmsModal, setShowHrmsModal] = useState(false);
+    const [hrmsEmployees, setHrmsEmployees] = useState([]);
+    const [hrmsLoading, setHrmsLoading] = useState(false);
+    const [hrmsSearch, setHrmsSearch] = useState('');
     const [createName, setCreateName] = useState('');
     const [createEmail, setCreateEmail] = useState('');
     const [createPassword, setCreatePassword] = useState('');
@@ -835,6 +840,14 @@ setRolesList(roles);
 
     useEffect(() => {
         if (creatingUser && rolesList.length === 0) fetchRoles();
+        if (creatingUser && hrmsEmployees.length === 0 && !hrmsLoading) {
+            setHrmsLoading(true);
+            fetch('/api/hrms-employees', { cache: 'no-store' })
+                .then((r) => (r.ok ? r.json() : { data: [] }))
+                .then((j) => setHrmsEmployees(Array.isArray(j?.data) ? j.data : []))
+                .catch(() => {})
+                .finally(() => setHrmsLoading(false));
+        }
     }, [creatingUser]);
 
     const handleCreateUser = async (e) => {
@@ -1855,6 +1868,9 @@ setRolesList(roles);
                                     <LayoutGrid size={14} /> Cards
                                 </button>
                             </div>
+                            <button type="button" onClick={() => setShowHrmsModal(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px', borderRadius: '8px', border: `1px solid ${theme.border}`, background: '#fff', color: theme.text, fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}>
+                                <Building2 size={14} /> Import API
+                            </button>
                             <button onClick={() => setCreatingUser(true)} style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px', borderRadius: '8px', border: 'none', background: theme.primary, color: '#fff', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}>
                                 <UserPlus size={14} /> Create User
                             </button>
@@ -2455,6 +2471,56 @@ setRolesList(roles);
                             <button onClick={() => setCreatingUser(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: theme.subtext, display: 'flex', alignItems: 'center' }}><X size={16} /></button>
                         </div>
                         <form onSubmit={handleCreateUser} style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px', overflowY: 'auto' }}>
+                            <div style={{ padding: '10px 12px', borderRadius: '10px', backgroundColor: '#f8fafc', border: `1px solid ${theme.border}` }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: theme.subtext, textTransform: 'uppercase', marginBottom: '6px' }}>
+                                    <Building2 size={13} color={theme.primary} /> Pick from HRMS Employees (Optional)
+                                </label>
+                                <input
+                                    type="text"
+                                    value={hrmsSearch}
+                                    onChange={(e) => setHrmsSearch(e.target.value)}
+                                    placeholder={hrmsLoading ? 'Loading HRMS employees…' : 'Search HRMS by name, email, or EmpId…'}
+                                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: `1px solid ${theme.border}`, fontSize: '13px', color: theme.text, boxSizing: 'border-box', outline: 'none', marginBottom: hrmsEmployees.length ? '8px' : 0 }}
+                                />
+                                {!hrmsLoading && hrmsEmployees.length > 0 && (
+                                    <div style={{ maxHeight: '130px', overflowY: 'auto', borderRadius: '8px', border: `1px solid ${theme.border}`, background: '#fff' }}>
+                                        {hrmsEmployees
+                                            .filter((emp) => {
+                                                const q = hrmsSearch.trim().toLowerCase();
+                                                if (!q) return true;
+                                                return (
+                                                    emp.name.toLowerCase().includes(q) ||
+                                                    emp.email.toLowerCase().includes(q) ||
+                                                    emp.department.toLowerCase().includes(q) ||
+                                                    String(emp.empId ?? '').includes(q)
+                                                );
+                                            })
+                                            .slice(0, 30)
+                                            .map((emp) => (
+                                                <div
+                                                    key={`${emp.empId}:${emp.username}`}
+                                                    onClick={() => {
+                                                        setCreateName(emp.username);
+                                                        setCreateEmail(emp.email);
+                                                        if (!createPassword) setCreatePassword('123456789');
+                                                        if (createRoles.length === 0 && rolesList.length > 0) {
+                                                            const empRole = rolesList.find((r) => {
+                                                                const id = String(r.attributes?.drupal_internal__id || '').toLowerCase();
+                                                                return id === 'verified' || id === 'employee';
+                                                            });
+                                                            if (empRole) setCreateRoles([empRole.id]);
+                                                        }
+                                                        setHrmsSearch('');
+                                                    }}
+                                                    style={{ padding: '7px 10px', cursor: 'pointer', borderBottom: `1px solid ${theme.border}`, fontSize: '12px' }}
+                                                >
+                                                    <div style={{ fontWeight: 700, color: theme.text }}>{emp.name} {emp.empId != null ? `(#${emp.empId})` : ''}</div>
+                                                    <div style={{ fontSize: '11px', color: theme.subtext }}>{emp.email}{emp.department ? ` · ${emp.department}` : ''}</div>
+                                                </div>
+                                            ))}
+                                    </div>
+                                )}
+                            </div>
                             <div style={{ fontSize: '11px', fontFamily: 'monospace', color: theme.subtext, backgroundColor: '#faf8ff', padding: '10px 14px', borderRadius: '8px', border: `1px solid ${theme.border}` }}>
                                 POST {getApiUrl()}/jsonapi/user/user
                             </div>
@@ -2523,6 +2589,13 @@ setRolesList(roles);
                     </div>
                 </div>
             )}
+
+            <HrmsImportModal
+                open={showHrmsModal}
+                onClose={() => setShowHrmsModal(false)}
+                existingUsers={data}
+                onImported={() => fetchData()}
+            />
 
             {/* Poll Voters Modal (ADM-COM-006) */}
             {viewingPollVoters && (

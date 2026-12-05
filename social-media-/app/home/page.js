@@ -86,9 +86,31 @@ const isDemoPost = (p) =>
 
 const FEED_PAGE_SIZE = 20;
 
+function hasRecipientGroup(item) {
+  const rel = item?.relationships?.field_recipient_group?.data;
+  if (Array.isArray(rel)) return rel.length > 0;
+  return Boolean(rel && rel.id);
+}
+
 function isPublicFeedPost(item) {
+  if (hasRecipientGroup(item)) return false;
   const v = String(item.attributes?.field_visibility ?? '1');
   return v === '1' || v === '2';
+}
+
+function canViewFeedPost(post, viewer, followingMap = {}) {
+  if (String(post?.visibility || '1') !== '3') return true;
+  if (isPostOwner(post, viewer)) return true;
+  const uuidKey = String(post?.authorUuid || '').trim().toLowerCase();
+  const uidKey = post?.authorDrupalUid != null ? `uid:${post.authorDrupalUid}` : '';
+  const nameKey = String(post?.author || '').trim().toLowerCase();
+  const usernameKey = String(post?.authorUsername || '').trim().toLowerCase();
+  return Boolean(
+    (uuidKey && followingMap[uuidKey]) ||
+    (uidKey && followingMap[uidKey]) ||
+    (nameKey && followingMap[nameKey]) ||
+    (usernameKey && followingMap[usernameKey])
+  );
 }
 
 function mergeIncluded(json, usersMap, filesMap) {
@@ -103,6 +125,7 @@ function mergeIncluded(json, usersMap, filesMap) {
       const prev = typeof usersMap[inc.id] === 'object' ? usersMap[inc.id] : null;
       usersMap[inc.id] = {
         name: parsedName || prev?.name || 'Community Member',
+        username: inc.attributes?.name || prev?.username || '',
         uid: internalUid ?? prev?.uid ?? null,
       };
     }
@@ -165,6 +188,7 @@ function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
       (typeof authorEntry === 'object' ? authorEntry?.name : authorEntry) ||
       item.attributes?.field_author_name ||
       'Community Member';
+    const authorUsername = (typeof authorEntry === 'object' ? authorEntry?.username : '') || '';
     const authorKey = String(authorName || '').trim().toLowerCase();
     const authorDrupalUid = (typeof authorEntry === 'object' ? authorEntry?.uid : null) ?? metaUid;
     const role = authorName.toLowerCase() === 'admin' ? 'Administrator' : 'OpenSocial Contributor';
@@ -197,6 +221,7 @@ function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
         ? '3'
         : String(item.attributes?.field_visibility || '1'),
       author: authorName,
+      authorUsername,
       authorUuid: uid || null,
       authorDrupalUid: authorDrupalUid || null,
       role,
@@ -404,7 +429,7 @@ const pathname = usePathname();
   }, [authChecked]);
 
   const [newPostText, setNewPostText] = useState('');
-  const [postVisibility, setPostVisibility] = useState('3');
+  const [postVisibility, setPostVisibility] = useState('1');
   const [isVisibilityMenuOpen, setIsVisibilityMenuOpen] = useState(false);
   const [editPostId, setEditPostId] = useState(null);
   const [editPostText, setEditPostText] = useState('');
@@ -504,21 +529,23 @@ const pathname = usePathname();
         } catch (_) { /* keep empty */ }
       }
 
+      const nextFollows = {};
       try {
         const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include', cache: 'no-store' });
         if (fRes.ok) {
           const fJson = await fRes.json();
           const meUuid = (fJson.current_user?.uuid || currentUser.uuid || '').toLowerCase();
           const meUid = String(fJson.current_user?.uid || currentUser.uid || '');
-          const nextFollows = {};
           (fJson.data || []).forEach((row) => {
             const followerUuid = String(row.follower_uuid || '').toLowerCase();
             const followerUid = String(row.follower_uid || '');
             const isMine = (meUuid && followerUuid === meUuid) || (meUid && followerUid === meUid);
             if (!isMine) return;
             const targetUuid = (row.target_uuid || '').toLowerCase();
+            const targetUid = String(row.target_uid || '').trim();
             const targetName = (row.target_name || '').toLowerCase();
             if (targetUuid) nextFollows[targetUuid] = true;
+            if (targetUid) nextFollows[`uid:${targetUid}`] = true;
             if (targetName) nextFollows[targetName] = true;
           });
           const prevKeys = Object.keys(followingPeople).filter((k) => followingPeople[k]).sort().join('|');
@@ -536,6 +563,7 @@ const pathname = usePathname();
         likesCountMap,
         userLikesMap,
         followingMeta,
+        followingSet: nextFollows,
         authorPrefs,
         currentLoggedUser,
       };
@@ -1096,7 +1124,7 @@ const apiPeople = usrJson.data
 
       const realId = json.data?.id;
       if (realId && postVisibility === '3') {
-        fetch(`${getApiUrl()}/post_meta_proxy.php`, {
+        await fetch(`${getApiUrl()}/post_meta_proxy.php`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -1513,6 +1541,7 @@ const apiPeople = usrJson.data
               <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ position: 'relative' }}>
                   <button
+                    type="button"
                     onClick={() => setIsVisibilityMenuOpen(!isVisibilityMenuOpen)}
                     style={{
                       padding: '8px 16px', borderRadius: '20px', border: `1px solid ${C.border}`,
@@ -1520,7 +1549,8 @@ const apiPeople = usrJson.data
                       color: C.heading, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px'
                     }}
                   >
-                    
+                    {postVisibility === '1' ? <Globe size={14} color={C.primary} /> : <Users size={14} color={C.primary} />}
+                    <span>{postVisibility === '1' ? 'Public' : 'Followers'}</span>
                     <ChevronDown size={14} color={C.muted} />
                   </button>
                   {isVisibilityMenuOpen && (
@@ -1530,7 +1560,7 @@ const apiPeople = usrJson.data
                       boxShadow: '0 10px 25px rgba(0,0,0,0.1)', overflow: 'hidden', minWidth: '180px', zIndex: 100
                     }}>
                       <div onClick={() => { setPostVisibility('1'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', borderBottom: `1px solid ${C.borderLight}`, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '1' ? 700 : 500, backgroundColor: postVisibility === '1' ? C.primarySoft : '#fff', color: C.heading }}><Globe size={15} /> Public</div>
-                      <div onClick={() => { setPostVisibility('3'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '3' ? 700 : 500, backgroundColor: postVisibility === '3' ? C.primarySoft : '#fff', color: C.heading }}><Users size={15} /> Following Users</div>
+                      <div onClick={() => { setPostVisibility('3'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '3' ? 700 : 500, backgroundColor: postVisibility === '3' ? C.primarySoft : '#fff', color: C.heading }}><Users size={15} /> Followers</div>
                     </div>
                   )}
                 </div>
@@ -1563,14 +1593,24 @@ const apiPeople = usrJson.data
               ))}
             </div>
           )}
-          {!loadingInitial && posts.length === 0 && (
-            <div style={{ ...S.card, textAlign: 'center', padding: '40px 20px', color: C.muted }}>
-              <div style={{ fontSize: '36px', marginBottom: '8px' }}>📰</div>
-              <div style={{ fontWeight: 700, color: C.heading }}>No posts yet</div>
-              <div style={{ fontSize: '13px', marginTop: '4px' }}>Be the first to share something!</div>
-            </div>
-          )}
-          {posts.map((post) => (
+          {(() => {
+            const activeFollowMap = {
+              ...(feedContextRef.current?.followingSet || {}),
+              ...followingPeople,
+            };
+            const visiblePosts = posts.filter((post) =>
+              canViewFeedPost(post, currentUser, activeFollowMap)
+            );
+            if (!loadingInitial && visiblePosts.length === 0) {
+              return (
+                <div style={{ ...S.card, textAlign: 'center', padding: '40px 20px', color: C.muted }}>
+                  <div style={{ fontSize: '36px', marginBottom: '8px' }}>📰</div>
+                  <div style={{ fontWeight: 700, color: C.heading }}>No posts yet</div>
+                  <div style={{ fontSize: '13px', marginTop: '4px' }}>Be the first to share something!</div>
+                </div>
+              );
+            }
+            return visiblePosts.map((post) => (
             <article
               key={post.id}
               style={S.card}
@@ -1605,7 +1645,9 @@ const apiPeople = usrJson.data
                       </a>
                       <span style={S.roleTag}>{post.role}</span>
                     </div>
-                    <span style={{ fontSize: '11px', color: C.faint }}>{post.time}</span>
+                    <span style={{ fontSize: '11px', color: C.faint, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      {post.time} · {String(post.visibility || '1') === '3' ? <><Users size={11} /> Followers</> : <><Globe size={11} /> Public</>}
+                    </span>
                   </div>
                 </div>
                 {isPostOwner(post, currentUser) && editPostId !== post.id && (
@@ -1786,7 +1828,8 @@ const apiPeople = usrJson.data
                 </div>
               )}
             </article>
-          ))}
+          ));
+          })()}
           {!loadingInitial && hasMore && (
             <div ref={loadMoreRef} style={{ padding: '24px', textAlign: 'center', color: C.muted, fontSize: '14px' }}>
               {loadingMore ? 'Loading more posts…' : ''}
@@ -1929,7 +1972,7 @@ const apiPeople = usrJson.data
               </div>
             ) : (
               events.map((ev) => (
-                <a key={ev.id || ev.title} href="/events" style={{ display: 'flex', gap: '12px', marginBottom: '14px', textDecoration: 'none', color: 'inherit' }}>
+                <a key={ev.id || ev.title} href={ev.id ? `/events?eventId=${encodeURIComponent(ev.id)}` : '/events'} style={{ display: 'flex', gap: '12px', marginBottom: '14px', textDecoration: 'none', color: 'inherit' }}>
                   <div style={S.dateBox}><span style={S.dateM}>{ev.m}</span><span style={S.dateD}>{ev.d}</span></div>
                   <div>
                     <div style={{ fontSize: '13px', fontWeight: 800, color: C.heading }}>{ev.title}</div>

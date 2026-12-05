@@ -11,7 +11,11 @@ import {
   Pencil,
   Trash2,
   Check,
-  Lightbulb
+  Lightbulb,
+  MapPin,
+  Users,
+  Eye,
+  Tag
 } from 'lucide-react';
 
 import useResponsive from '../../lib/useResponsive';
@@ -193,6 +197,11 @@ export default function EventsPage() {
   const [
     editingEvent,
     setEditingEvent
+  ] = useState(null);
+
+  const [
+    selectedEventId,
+    setSelectedEventId
   ] = useState(null);
 
 
@@ -717,7 +726,12 @@ const [
                 image:
                   attrs.field_event_image ||
                   item.imageUrl ||
-                  ''
+                  '',
+
+                visibility:
+                  attrs.field_content_visibility ||
+                  item.visibility ||
+                  'public'
 
               };
 
@@ -795,7 +809,24 @@ const [
 
     fetchEventsFromAPI();
 
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const qId = params.get('eventId') || params.get('id');
+      if (qId) {
+        setSelectedEventId(qId);
+      }
+    }
+
   }, []);
+
+  useEffect(() => {
+    if (!selectedEventId) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setSelectedEventId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedEventId]);
 
 
   // ====================================================
@@ -2881,8 +2912,11 @@ const [
 
             gridTemplateColumns:
               isMobile
-                ? '1fr'
-                : '1fr 300px',
+                ? 'minmax(0, 1fr)'
+                : 'minmax(0, 1fr) 300px',
+
+            width:
+              '100%',
 
             gap:
               isMobile
@@ -2907,7 +2941,13 @@ const [
                 'column',
 
               gap:
-                '16px'
+                '16px',
+
+              minWidth:
+                0,
+
+              width:
+                '100%'
             }}
           >
 
@@ -3118,6 +3158,21 @@ const [
                       evt.id
                     }
 
+                    onClick={() =>
+                      setSelectedEventId(
+                        evt.id
+                      )
+                    }
+
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedEventId(evt.id);
+                      }
+                    }}
+
                     style={{
                       ...P.card,
 
@@ -3129,8 +3184,20 @@ const [
                           ? 'column'
                           : 'row',
 
+                      width:
+                        '100%',
+
+                      minWidth:
+                        0,
+
+                      boxSizing:
+                        'border-box',
+
                       overflow:
                         'hidden',
+
+                      cursor:
+                        'pointer',
 
                       transition:
                         'transform 0.2s ease, boxShadow 0.2s ease'
@@ -3145,6 +3212,9 @@ const [
                           isMobile
                             ? '100%'
                             : '84px',
+
+                        boxSizing:
+                          'border-box',
 
                         background:
                           G.hero,
@@ -3227,10 +3297,15 @@ const [
                     <div
                       style={{
                         padding:
-                          '16px 20px',
+                          isMobile
+                            ? '14px'
+                            : '16px 20px',
 
                         flex:
                           1,
+
+                        minWidth:
+                          0,
 
                         display:
                           'flex',
@@ -3402,6 +3477,32 @@ const [
 
                           )}
 
+                          {evt.location && (
+                            <span
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                            >
+                              <MapPin size={11} />
+                              {evt.location}
+                            </span>
+                          )}
+
+                          {evt.organizer && (
+                            <span
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                            >
+                              <Users size={11} />
+                              {evt.organizer}
+                            </span>
+                          )}
+
                         </div>
 
                       </div>
@@ -3413,6 +3514,12 @@ const [
                         style={{
                           display:
                             'flex',
+
+                          flexWrap:
+                            'wrap',
+
+                          gap:
+                            '10px',
 
                           justifyContent:
                             'space-between',
@@ -3435,11 +3542,14 @@ const [
                             display:
                               'flex',
 
+                            flexWrap:
+                              'wrap',
+
                             alignItems:
                               'center',
 
                             gap:
-                              '8px'
+                              '6px'
                           }}
                         >
 
@@ -3557,23 +3667,84 @@ const [
                             display:
                               'flex',
 
+                            flexWrap:
+                              'wrap',
+
                             alignItems:
                               'center',
 
                             gap:
-                              '8px'
+                              '6px'
                           }}
                         >
+
+                          {/* VIEW DETAILS */}
+
+                          <button
+
+                            type="button"
+
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedEventId(
+                                evt.id
+                              );
+                            }}
+
+                            style={{
+                              backgroundColor:
+                                '#f8fafc',
+
+                              color:
+                                '#07518a',
+
+                              border:
+                                '1px solid #cbd5e1',
+
+                              borderRadius:
+                                '16px',
+
+                              padding:
+                                '5px 12px',
+
+                              fontSize:
+                                '11px',
+
+                              fontWeight:
+                                '700',
+
+                              cursor:
+                                'pointer',
+
+                              display:
+                                'flex',
+
+                              alignItems:
+                                'center',
+
+                              gap:
+                                '4px'
+                            }}
+                          >
+
+                            <Eye size={11} />
+
+                            View Details
+
+                          </button>
 
                           {/* RSVP */}
 
                           <button
 
-                            onClick={() =>
+                            type="button"
+
+                            onClick={(e) => {
+                              e.stopPropagation();
                               handleToggleGoing(
                                 evt.id
-                              )
-                            }
+                              );
+                            }}
 
                             style={{
                               backgroundColor:
@@ -3657,11 +3828,14 @@ const [
 
                               <button
 
-                                onClick={() =>
+                                type="button"
+
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   openEditEvent(
                                     evt
-                                  )
-                                }
+                                  );
+                                }}
 
                                 style={{
                                   backgroundColor:
@@ -3703,19 +3877,22 @@ const [
                                   size={10}
                                 />
 
-                                PATCH
+                                Edit
 
                               </button>
 
 
                               <button
 
-                                onClick={() =>
+                                type="button"
+
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   handleDeleteEvent(
                                     evt.uuid ||
                                     evt.id
-                                  )
-                                }
+                                  );
+                                }}
 
                                 style={{
                                   backgroundColor:
@@ -3851,8 +4028,19 @@ const [
             style={{
               ...P.card,
 
+              width:
+                '100%',
+
+              minWidth:
+                0,
+
+              boxSizing:
+                'border-box',
+
               padding:
-                '20px'
+                isMobile
+                  ? '14px'
+                  : '20px'
             }}
           >
 
@@ -4192,12 +4380,12 @@ const [
 
           bottom:
             isMobile
-              ? '20px'
+              ? '84px'
               : '28px',
 
           right:
             isMobile
-              ? '20px'
+              ? '16px'
               : '28px',
 
           width:
@@ -4251,6 +4439,341 @@ const [
 
       </button>
 
+
+      {/* ================================================= */}
+      {/* EVENT DETAILS MODAL */}
+      {/* ================================================= */}
+
+      {(() => {
+        const selectedEvent =
+          selectedEventId
+            ? events.find(
+                (e) =>
+                  e.id === selectedEventId ||
+                  e.uuid === selectedEventId
+              ) || null
+            : null;
+        if (!selectedEvent) return null;
+        const canManage =
+          isAdmin ||
+          (selectedEvent.organizer &&
+            currentUser?.name &&
+            selectedEvent.organizer.toLowerCase() ===
+              currentUser.name.toLowerCase());
+        return (
+          <div
+            onClick={() => setSelectedEventId(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15,23,42,0.5)',
+              zIndex: 10000,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 20,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: '#fff',
+                borderRadius: 18,
+                width: '100%',
+                maxWidth: 620,
+                maxHeight: '90vh',
+                overflowY: 'auto',
+                boxShadow: '0 24px 48px rgba(15,23,42,0.2)',
+                overflowX: 'hidden',
+              }}
+            >
+              {selectedEvent.image && (
+                <div style={{ width: '100%', maxHeight: 240, overflow: 'hidden', borderBottom: `1px solid ${C.border}` }}>
+                  <img
+                    src={selectedEvent.image}
+                    alt={selectedEvent.title}
+                    style={{ width: '100%', height: 220, objectFit: 'cover', display: 'block' }}
+                  />
+                </div>
+              )}
+
+              <div style={{ padding: 24 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                    <div
+                      style={{
+                        width: 56,
+                        height: 56,
+                        borderRadius: 12,
+                        background: G.hero,
+                        color: '#fff',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: 1 }}>
+                        {selectedEvent.month}
+                      </span>
+                      <span style={{ fontSize: 20, fontWeight: 900, lineHeight: 1 }}>
+                        {selectedEvent.day}
+                      </span>
+                    </div>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                        {selectedEvent.tag && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 800,
+                              color: C.primary,
+                              backgroundColor: C.primarySoft,
+                              padding: '2px 8px',
+                              borderRadius: 4,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            <Tag size={10} />
+                            {selectedEvent.tag}
+                          </span>
+                        )}
+                        {selectedEvent.visibility && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              color: '#475569',
+                              backgroundColor: '#f1f5f9',
+                              padding: '2px 8px',
+                              borderRadius: 4,
+                              textTransform: 'capitalize',
+                            }}
+                          >
+                            {selectedEvent.visibility}
+                          </span>
+                        )}
+                      </div>
+                      <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: C.heading }}>
+                        {selectedEvent.title}
+                      </h2>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-label="Close event details"
+                    onClick={() => setSelectedEventId(null)}
+                    style={{
+                      border: 'none',
+                      background: '#f1f5f9',
+                      width: 32,
+                      height: 32,
+                      borderRadius: '50%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                {/* META GRID */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
+                    gap: 12,
+                    padding: 14,
+                    borderRadius: 12,
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    marginBottom: 18,
+                    fontSize: 13,
+                    color: '#334155',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <CalendarDays size={15} color={C.primary} style={{ marginTop: 2, flexShrink: 0 }} />
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Date & Time</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {selectedEvent.fullDate}
+                        {selectedEvent.time ? ` at ${selectedEvent.time}` : ''}
+                      </div>
+                      {(selectedEvent.endDate && selectedEvent.endDate !== selectedEvent.fullDate) || selectedEvent.endTime ? (
+                        <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>
+                          Ends: {selectedEvent.endDate || selectedEvent.fullDate}
+                          {selectedEvent.endTime ? ` at ${selectedEvent.endTime}` : ''}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <Clock size={15} color={C.primary} style={{ marginTop: 2, flexShrink: 0 }} />
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Duration</div>
+                      <div style={{ fontWeight: 600 }}>{selectedEvent.duration || 'Not specified'}</div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <MapPin size={15} color={C.primary} style={{ marginTop: 2, flexShrink: 0 }} />
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Location</div>
+                      <div style={{ fontWeight: 600 }}>{selectedEvent.location || 'Virtual Room'}</div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <Users size={15} color={C.primary} style={{ marginTop: 2, flexShrink: 0 }} />
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Organizer & Attendance</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {selectedEvent.organizer || 'Community Organizer'} · {selectedEvent.attendees} attending
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* FULL DESCRIPTION */}
+                <div style={{ marginBottom: 20 }}>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: C.heading, marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Event Details
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 14,
+                      lineHeight: 1.65,
+                      color: '#334155',
+                      whiteSpace: 'pre-wrap',
+                      background: '#ffffff',
+                    }}
+                  >
+                    {selectedEvent.description || 'No description provided for this event.'}
+                  </div>
+                </div>
+
+                {/* MODAL ACTIONS */}
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    paddingTop: 14,
+                    borderTop: '1px solid #e2e8f0',
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleGoing(selectedEvent.id)}
+                      style={{
+                        backgroundColor: selectedEvent.going ? '#f8fafc' : G.brand,
+                        color: selectedEvent.going ? '#0f172a' : '#ffffff',
+                        border: selectedEvent.going ? '1px solid #a99fd0' : 'none',
+                        borderRadius: 16,
+                        padding: '8px 16px',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      {selectedEvent.going ? (
+                        <>
+                          <Check size={13} /> Going
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={13} /> RSVP
+                        </>
+                      )}
+                    </button>
+
+                    {canManage && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedEventId(null);
+                            openEditEvent(selectedEvent);
+                          }}
+                          style={{
+                            backgroundColor: '#f1f5f9',
+                            border: 'none',
+                            borderRadius: 12,
+                            padding: '8px 12px',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: '#334155',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                          }}
+                        >
+                          <Pencil size={12} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedEventId(null);
+                            handleDeleteEvent(selectedEvent.uuid || selectedEvent.id);
+                          }}
+                          style={{
+                            backgroundColor: '#fee2e2',
+                            border: 'none',
+                            borderRadius: 12,
+                            padding: '8px 12px',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: '#dc2626',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 5,
+                          }}
+                        >
+                          <Trash2 size={12} /> Delete
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEventId(null)}
+                    style={{
+                      padding: '8px 16px',
+                      borderRadius: 10,
+                      border: '1px solid #cbd5e1',
+                      background: '#fff',
+                      color: '#334155',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ================================================= */}
       {/* EDIT EVENT MODAL */}

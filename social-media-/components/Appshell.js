@@ -117,8 +117,8 @@ const NAV_ITEMS = [
 
 const BOTTOM_NAV_ITEMS = [
     { label: 'Home', href: '/home', icon: Home, match: (p) => p === '/home', permission: null },
-    { label: 'Profile', href: '/profile', icon: User, match: (p) => p.includes('profile') && !p.includes('users'), permission: null },
-    { label: 'Messages', href: '/messages', icon: MessageSquare, match: (p) => p.includes('messages'), permission: 'create private_message entities' },
+    { label: 'Ideas', href: '/innovation-ideas', icon: Lightbulb, match: (p) => p.includes('idea'), permission: 'access content' },
+    { label: 'Events', href: '/events', icon: CalendarDays, match: (p) => p.includes('event'), permission: 'access content' },
     { label: 'Communities', href: '/communities', icon: UsersRound, match: (p) => p.includes('communities') || p.includes('groups'), permission: 'access group overview' },
 ];
 
@@ -928,13 +928,32 @@ export default function AppShell({ children }) {
                                 <a key={label} href="#" style={{ color: C.muted, textDecoration: 'none' }}>{label}</a>
                             ))}
                         </div>
-                        <div style={{ borderTop: `1px solid ${theme.border}`, marginTop: '12px', paddingTop: '12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '0 6px' }}>
+                        <div style={{ borderTop: `1px solid ${theme.border}`, marginTop: '12px', paddingTop: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <button
+                                type="button"
+                                onClick={() => { setSidebarOpen(false); router.push('/profile'); }}
+                                aria-label="Open profile"
+                                style={{
+                                    flex: 1,
+                                    minWidth: 0,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '10px',
+                                    padding: '6px',
+                                    borderRadius: '10px',
+                                    border: 'none',
+                                    background: 'transparent',
+                                    cursor: 'pointer',
+                                    textAlign: 'left',
+                                }}
+                                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = theme.hover; }}
+                                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                            >
                                 {user.avatar && !avatarBroken ? (
                                     <img
                                       src={user.avatar}
                                       alt={user.name}
-                                      style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'cover' }}
+                                      style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
                                       onError={() => setAvatarBroken(true)}
                                     />
                                 ) : (
@@ -944,19 +963,71 @@ export default function AppShell({ children }) {
                                     <div style={{ fontSize: '13px', fontWeight: 800, color: theme.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.name}</div>
                                     <div style={{ fontSize: '11px', color: theme.subtext }}>{user.role}</div>
                                 </div>
-                            </div>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setSidebarOpen(false); handleLogout(); }}
+                                title="Logout"
+                                aria-label="Logout"
+                                style={{
+                                    width: '34px',
+                                    height: '34px',
+                                    borderRadius: '8px',
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: '#ef4444',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer',
+                                    flexShrink: 0,
+                                }}
+                                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#fee2e2'; }}
+                                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}
+                            >
+                                <LogOut size={16} />
+                            </button>
                         </div>
                     </>
                 );
 
                 const headerContent = (
                     <>
+                        {isMobile && !isSearchOpen ? (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setIsSearchOpen(true);
+                                    setShowUserMenu(false);
+                                    setShowNotifs(false);
+                                    setTimeout(() => searchInputRef.current?.focus(), 50);
+                                }}
+                                aria-label="Search"
+                                style={{
+                                    marginLeft: 'auto',
+                                    width: '36px',
+                                    height: '36px',
+                                    borderRadius: '8px',
+                                    border: `1px solid ${theme.border}`,
+                                    backgroundColor: theme.inputBg,
+                                    color: theme.text,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer',
+                                    flexShrink: 0,
+                                }}
+                            >
+                                <Search size={17} />
+                            </button>
+                        ) : (
                         <div
                             ref={searchContainerRef}
                             style={{
                                 position: isMobile && isSearchOpen ? 'fixed' : 'relative',
                                 inset: isMobile && isSearchOpen ? 0 : undefined,
                                 flex: 1,
+                                minWidth: 0,
                                 maxWidth: isMobile ? '100%' : '560px',
                                 zIndex: isMobile && isSearchOpen ? 400 : undefined,
                                 background: isMobile && isSearchOpen ? '#fff' : undefined,
@@ -1116,10 +1187,11 @@ export default function AppShell({ children }) {
                                 </div>
                             )}
                         </div>
+                        )}
 
                         {!(isMobile && isSearchOpen) && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                            {nowLabel && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '4px' : '12px', flexShrink: 0, marginLeft: isMobile ? 0 : undefined }}>
+                            {!isMobile && nowLabel && (
                                 <div
                                     title={nowLabel}
                                     style={{
@@ -1150,7 +1222,22 @@ export default function AppShell({ children }) {
                                     )}
                                 </button>
                                 {showNotifs && (
-                                    <div style={{ position: 'absolute', top: '48px', right: 0, width: isMobile ? 'min(320px, calc(100vw - 24px))' : '320px', backgroundColor: theme.cardBg, border: `1px solid ${theme.border}`, borderRadius: '12px', boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1)', zIndex: 999, maxHeight: isMobile ? '60vh' : '400px', overflowY: 'auto' }}>
+                                    <div style={{
+                                        position: isMobile ? 'fixed' : 'absolute',
+                                        top: isMobile ? '62px' : '48px',
+                                        left: isMobile ? '12px' : undefined,
+                                        right: isMobile ? '12px' : 0,
+                                        width: isMobile ? 'auto' : '320px',
+                                        maxWidth: isMobile ? 'calc(100vw - 24px)' : undefined,
+                                        backgroundColor: theme.cardBg,
+                                        border: `1px solid ${theme.border}`,
+                                        borderRadius: '12px',
+                                        boxShadow: '0 10px 25px -5px rgba(0,0,0,0.12)',
+                                        zIndex: 999,
+                                        maxHeight: isMobile ? '60vh' : '400px',
+                                        overflowY: 'auto',
+                                        boxSizing: 'border-box',
+                                    }}>
                                         <div
                                             style={{
                                                 padding: '12px 16px',
@@ -1263,10 +1350,19 @@ export default function AppShell({ children }) {
                             <div ref={userMenuRef} style={{ position: 'relative' }}>
                                 <button
                                     type="button"
-                                    onClick={() => { setShowUserMenu((v) => !v); setShowNotifs(false); setIsSearchOpen(false); }}
-                                    style={{ display: 'flex', alignItems: 'center', gap: '10px', border: 'none', background: showUserMenu ? theme.hover : 'transparent', borderRadius: '10px', padding: '4px 6px', cursor: 'pointer', color: 'inherit' }}
-                                    aria-label="Account menu"
-                                    aria-expanded={showUserMenu}
+                                    onClick={() => {
+                                        setShowNotifs(false);
+                                        setIsSearchOpen(false);
+                                        if (isMobile) {
+                                            setShowUserMenu(false);
+                                            router.push('/profile');
+                                        } else {
+                                            setShowUserMenu((v) => !v);
+                                        }
+                                    }}
+                                    style={{ display: 'flex', alignItems: 'center', gap: '10px', border: 'none', background: !isMobile && showUserMenu ? theme.hover : 'transparent', borderRadius: '10px', padding: '4px 6px', cursor: 'pointer', color: 'inherit' }}
+                                    aria-label={isMobile ? 'Open profile' : 'Account menu'}
+                                    aria-expanded={!isMobile ? showUserMenu : undefined}
                                 >
                                     <div style={{ width: '36px', height: '36px', borderRadius: '50%', overflow: 'hidden', background: C.primary, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 700, flexShrink: 0 }}>
                                         {user.avatar && !avatarBroken ? (
@@ -1348,11 +1444,8 @@ export default function AppShell({ children }) {
 
                 /* ==================== MOBILE / COMPACT LAYOUT ==================== */
                 return (
-                    <div style={{ minHeight: '100vh', backgroundColor: theme.appBg }}>
-                        <header style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 12px', backgroundColor: '#ffffff', borderBottom: `1px solid ${theme.border}`, position: 'sticky', top: 0, zIndex: 100 }}>
-                            <button onClick={() => setSidebarOpen(true)} style={{ width: '38px', height: '38px', borderRadius: '8px', border: `1px solid ${theme.border}`, backgroundColor: '#fff', color: theme.text, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }} aria-label="Open menu">
-                                <Menu size={18} />
-                            </button>
+                    <div style={{ minHeight: '100vh', backgroundColor: theme.appBg, overflowX: 'hidden' }}>
+                        <header style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px', backgroundColor: '#ffffff', borderBottom: `1px solid ${theme.border}`, position: 'sticky', top: 0, zIndex: 100, boxSizing: 'border-box', width: '100%' }}>
                             <BrandLockup compact />
                             {headerContent}
                         </header>
@@ -1370,16 +1463,16 @@ export default function AppShell({ children }) {
                             </>
                         )}
 
-                        <main style={{ padding: '16px 12px', minHeight: 'calc(100vh - 64px)', paddingBottom: 'calc(64px + env(safe-area-inset-bottom))' }}>{children}</main>
+                        <main style={{ padding: '14px 12px', boxSizing: 'border-box', width: '100%', maxWidth: '100%', overflowX: 'hidden', minHeight: 'calc(100vh - 64px)', paddingBottom: 'calc(76px + env(safe-area-inset-bottom))' }}>{children}</main>
 
                         <nav style={{ position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 150, backgroundColor: '#ffffff', borderTop: `1px solid ${theme.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-around', padding: '6px 4px', paddingBottom: 'calc(6px + env(safe-area-inset-bottom))' }}>
                             {BOTTOM_NAV_ITEMS.filter(item => canAccessNav(item, user.role, userPermissions, user.name)).map(item => {
                                 const Icon = item.icon;
                                 const isActive = item.match(pathname);
                                 return (
-                                    <Link key={item.label} href={item.href} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', padding: '6px 10px', borderRadius: '10px', textDecoration: 'none', color: isActive ? C.primary : theme.subtext, fontWeight: isActive ? 800 : 600 }}>
+                                    <Link key={item.label} href={item.href} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', padding: '6px 6px', borderRadius: '10px', textDecoration: 'none', color: isActive ? C.primary : theme.subtext, fontWeight: isActive ? 800 : 600, minWidth: 0 }}>
                                         <Icon size={20} strokeWidth={2.2} />
-                                        <span style={{ fontSize: '10px' }}>{item.label}</span>
+                                        <span style={{ fontSize: '10px', whiteSpace: 'nowrap' }}>{item.label}</span>
                                     </Link>
                                 );
                             })}

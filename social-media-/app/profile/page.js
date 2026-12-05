@@ -4,7 +4,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import {
   Grid, Users, Mail, Pencil, Plus, UserPlus, UserCheck, Atom, Building2,
   Plug, Palette, Database, Crown, ArrowLeft, FolderUp, Save, MapPin, Lock,
-  Camera, Image as ImageIcon, Check, User, Eye, Trash2
+  Camera, Image as ImageIcon, Check, User, Eye, Trash2, Play
 } from 'lucide-react';
 import AppShell from '../../components/Appshell';
 import ImageCropModal from '../../components/ImageCropModal';
@@ -723,10 +723,20 @@ function ProfileContent() {
   const loadPosts = async () => {
     setPostsLoading(true);
     try {
+      const apiBase = getApiUrl();
+      const apiJson = `${apiBase}/jsonapi`;
       const [postRes, photoRes] = await Promise.all([
-        fetch(`${API}/post/post?include=user_id&sort=-created&page[limit]=50`, { credentials: 'include', headers: { Accept: 'application/vnd.api+json' } })
+        fetch(`${apiJson}/post/post?include=user_id&sort=-created&page[limit]=50`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/vnd.api+json' },
+        })
           .then(r => r.ok ? r.json() : null).catch(() => null),
-        fetch(`${API}/post/photo?include=user_id,field_post_image,field_post_video&sort=-created&page[limit]=50`, { credentials: 'include', headers: { Accept: 'application/vnd.api+json' } })
+        fetch(`${apiJson}/post/photo?include=user_id,field_post_image,field_post_video&sort=-created&page[limit]=50`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/vnd.api+json' },
+        })
           .then(r => r.ok ? r.json() : null).catch(() => null)
       ]);
 
@@ -741,12 +751,15 @@ function ProfileContent() {
               usersMap[inc.id] = inc.attributes?.display_name || inc.attributes?.name || 'Community Member';
             }
             if (inc.type === 'file--file') {
-              filesMap[inc.id] = `${API_BASE}/post_image.php?file_id=${encodeURIComponent(inc.id)}`;
+              filesMap[inc.id] = `${apiBase}/post_image.php?file_id=${encodeURIComponent(inc.id)}`;
             }
           });
         }
         if (json.data) {
-          all = [...all, ...json.data.map(p => {
+          all = [...all, ...json.data.filter((p) => {
+            const rel = p.relationships?.field_recipient_group?.data;
+            return Array.isArray(rel) ? rel.length === 0 : !(rel && rel.id);
+          }).map(p => {
             const uid = p.relationships?.user_id?.data?.id;
             const authorName = uid ? usersMap[uid] : (p.attributes?.field_author_name || 'Community Member');
             let postImg = null;
@@ -755,11 +768,11 @@ function ProfileContent() {
             if (p.type === 'post--photo') {
               const fileRel = p.relationships?.field_post_image?.data;
               const fileIds = Array.isArray(fileRel) ? fileRel.map(r => r?.id).filter(Boolean) : (fileRel?.id ? [fileRel.id] : []);
-              postImgs = fileIds.map(fid => filesMap[fid]).filter(Boolean);
+              postImgs = fileIds.map(fid => filesMap[fid] || `${apiBase}/post_image.php?file_id=${encodeURIComponent(fid)}`);
               postImg = postImgs[0] || null;
               const videoRel = p.relationships?.field_post_video?.data;
               const videoIds = Array.isArray(videoRel) ? videoRel.map(r => r?.id).filter(Boolean) : (videoRel?.id ? [videoRel.id] : []);
-              postVideos = videoIds.map(fid => filesMap[fid]).filter(Boolean);
+              postVideos = videoIds.map(fid => filesMap[fid] || `${apiBase}/post_image.php?file_id=${encodeURIComponent(fid)}`);
             }
             return {
               id: p.id,
@@ -915,7 +928,9 @@ function ProfileContent() {
       await loadPosts();
     } catch (err) {
       toast.error(friendlyMediaError(err) || 'Network error — could not create post');
-      throw err;
+      if (override) {
+        throw err;
+      }
     } finally {
       setPostingLoading(false);
     }
@@ -938,7 +953,7 @@ function ProfileContent() {
     const previous = posts;
     setPosts((prev) => prev.map((x) => (x.id === p.id ? { ...x, text: next } : x)));
     try {
-      const type = p.type || (p.images?.length ? 'post--photo' : 'post--post');
+      const type = p.type || ((p.images?.length || p.videos?.length) ? 'post--photo' : 'post--post');
       const res = await patchPostText({
         apiBase: API_BASE,
         id: p.id,
@@ -970,7 +985,7 @@ function ProfileContent() {
     const previous = posts;
     setPosts((prev) => prev.filter((x) => x.id !== p.id));
     try {
-      const type = p.type || (p.images?.length ? 'post--photo' : 'post--post');
+      const type = p.type || ((p.images?.length || p.videos?.length) ? 'post--photo' : 'post--post');
       const res = await deletePostEntity({
         apiBase: API_BASE,
         id: p.id,
@@ -1472,7 +1487,40 @@ function ProfileContent() {
                               </p>
                             )}
                             {!thumb && hasVideo && (
-                              <span style={{ color: '#fff', fontSize: 11, fontWeight: 700 }}>Video</span>
+                              <>
+                                <video
+                                  src={`${p.videos[0]}#t=0.1`}
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                  style={{
+                                    position: 'absolute',
+                                    inset: 0,
+                                    width: '100%',
+                                    height: '100%',
+                                    objectFit: 'cover',
+                                    pointerEvents: 'none',
+                                  }}
+                                />
+                                <div
+                                  style={{
+                                    position: 'absolute',
+                                    top: 6,
+                                    left: 6,
+                                    width: 24,
+                                    height: 24,
+                                    borderRadius: '50%',
+                                    background: 'rgba(15,23,42,0.72)',
+                                    color: '#fff',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    pointerEvents: 'none',
+                                  }}
+                                >
+                                  <Play size={11} fill="#fff" />
+                                </div>
+                              </>
                             )}
                             {when ? (
                               <span
@@ -1597,7 +1645,7 @@ function ProfileContent() {
                 playsInline
                 preload="metadata"
                 style={{
-                  width: 'auto',
+                  width: '100%',
                   maxWidth: '100%',
                   maxHeight: '70vh',
                   margin: '0 auto 12px',

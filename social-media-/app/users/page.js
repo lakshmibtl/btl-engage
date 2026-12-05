@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import AppShell from '../../components/Appshell';
-import { Users, UserPlus, UserCheck, Trash2, X, LayoutGrid, List, Search, Edit } from 'lucide-react';
+import { Users, UserPlus, UserCheck, Trash2, X, LayoutGrid, List, Search, Edit, Building2, Eye, EyeOff } from 'lucide-react';
 import useResponsive from '../../lib/useResponsive';
 import { C, G, S as STheme, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
@@ -10,6 +10,7 @@ import { toast } from '../../lib/toast';
 import { followUser } from '../../lib/drupalFollow';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
+import HrmsImportModal from '../../components/HrmsImportModal';
 
 function mapUserRecord(u) {
   const uid = u.attributes?.drupal_internal__uid ?? u.attributes?.drupal_internal_uid ?? null;
@@ -44,10 +45,16 @@ export default function UsersDirectoryPage() {
   const [loadError, setLoadError] = useState(null);
 
   const [newUsername, setNewUsername] = useState('');
+  const [newDisplayName, setNewDisplayName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [newRole, setNewRole] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showHrmsModal, setShowHrmsModal] = useState(false);
+  const [hrmsEmployees, setHrmsEmployees] = useState([]);
+  const [hrmsLoading, setHrmsLoading] = useState(false);
+  const [hrmsSearch, setHrmsSearch] = useState('');
   const [pendingDelete, setPendingDelete] = useState(null);
   const [viewMode, setViewMode] = useState('cards');
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -57,6 +64,7 @@ export default function UsersDirectoryPage() {
   const [editName, setEditName] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editPassword, setEditPassword] = useState('');
+  const [showEditPassword, setShowEditPassword] = useState(false);
   const [editStatus, setEditStatus] = useState(true);
   const [editSaving, setEditSaving] = useState(false);
 
@@ -83,8 +91,7 @@ export default function UsersDirectoryPage() {
       .finally(() => setProfileLoaded(true));
   }, []);
 
-  useEffect(() => {
-    async function loadApiUsers() {
+  async function loadApiUsers() {
       setLoading(true);
       setLoadError(null);
       const apiUrl = getApiUrl();
@@ -147,12 +154,23 @@ export default function UsersDirectoryPage() {
       }
     }
 
+  useEffect(() => {
     loadApiUsers();
     if (typeof window !== 'undefined') {
       const saved = window.localStorage.getItem('engage_users_view');
       if (saved === 'cards' || saved === 'list') setViewMode(saved);
     }
   }, []);
+
+  useEffect(() => {
+    if (!showCreateForm || hrmsEmployees.length > 0 || hrmsLoading) return;
+    setHrmsLoading(true);
+    fetch('/api/hrms-employees', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { data: [] }))
+      .then((j) => setHrmsEmployees(Array.isArray(j?.data) ? j.data : []))
+      .catch(() => {})
+      .finally(() => setHrmsLoading(false));
+  }, [showCreateForm]);
 
   const filteredUsers = useMemo(() => {
     let list = [...users];
@@ -310,7 +328,7 @@ export default function UsersDirectoryPage() {
           name: username,
           email,
           pass: password,
-          display_name: username,
+          display_name: newDisplayName.trim() || username,
           role: newRole === 'administrator' ? 'administrator' : 'employee',
         }),
       });
@@ -333,8 +351,10 @@ export default function UsersDirectoryPage() {
 
       setUsers((prev) => [newUser, ...prev]);
       setNewUsername('');
+      setNewDisplayName('');
       setNewEmail('');
       setNewPassword('');
+      setHrmsSearch('');
       setShowCreateForm(false);
       showToast(`Created "${newUser.name}" in database!`);
       recordActivityLog(currentUser.name, 'created a new user:', newUser.name);
@@ -508,7 +528,57 @@ export default function UsersDirectoryPage() {
               <X size={18} />
             </button>
           </div>
-          <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', gap: '24px', flex: 1 }}>
+          <form onSubmit={handleCreateUser} style={{ display: 'flex', flexDirection: 'column', gap: '20px', flex: 1 }}>
+            <div style={{ padding: '12px', borderRadius: '12px', background: '#f8fafc', border: `1px solid ${C.border}` }}>
+              <label style={{ ...S.label, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Building2 size={14} color={C.primary} /> Pick Employee from HRMS (Optional)
+              </label>
+              <input
+                type="text"
+                placeholder={hrmsLoading ? 'Loading HRMS employees…' : 'Search HRMS employee by name or email…'}
+                value={hrmsSearch}
+                onChange={(e) => setHrmsSearch(e.target.value)}
+                style={{ ...S.input, marginBottom: hrmsSearch.trim() || hrmsEmployees.length ? '8px' : 0, background: '#fff' }}
+              />
+              {!hrmsLoading && hrmsEmployees.length > 0 && (
+                <div style={{ maxHeight: '140px', overflowY: 'auto', borderRadius: '8px', border: `1px solid ${C.border}`, background: '#fff' }}>
+                  {hrmsEmployees
+                    .filter((emp) => {
+                      const q = hrmsSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        emp.name.toLowerCase().includes(q) ||
+                        emp.email.toLowerCase().includes(q) ||
+                        emp.department.toLowerCase().includes(q) ||
+                        String(emp.empId ?? '').includes(q)
+                      );
+                    })
+                    .slice(0, 30)
+                    .map((emp) => (
+                      <div
+                        key={`${emp.empId}:${emp.username}`}
+                        onClick={() => {
+                          setNewUsername(emp.username);
+                          setNewDisplayName(emp.name);
+                          setNewEmail(emp.email);
+                          if (!newPassword) setNewPassword('123456789');
+                          if (!newRole) setNewRole('employee');
+                          setHrmsSearch('');
+                        }}
+                        style={{
+                          padding: '8px 10px',
+                          cursor: 'pointer',
+                          borderBottom: `1px solid ${C.border}`,
+                          fontSize: '12px',
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, color: C.heading }}>{emp.name} {emp.empId != null ? `(#${emp.empId})` : ''}</div>
+                        <div style={{ color: C.muted, fontSize: '11px' }}>{emp.email}{emp.department ? ` · ${emp.department}` : ''}</div>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
             <div>
               <label style={S.label}>Username</label>
               <input type="text" required placeholder="e.g. john_doe" value={newUsername} onChange={(e) => setNewUsername(e.target.value)} style={S.input} />
@@ -519,7 +589,24 @@ export default function UsersDirectoryPage() {
             </div>
             <div>
               <label style={S.label}>Password</label>
-              <input type="password" required placeholder="••••••••" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} style={S.input} />
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  placeholder="••••••••"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  style={{ ...S.input, paddingRight: '42px' }}
+                />
+                <button
+                  type="button"
+                  aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowNewPassword((v) => !v)}
+                  style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, display: 'flex', padding: 0 }}
+                >
+                  {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
             </div>
             <div>
               <label style={S.label}>Assign Role</label>
@@ -653,14 +740,24 @@ export default function UsersDirectoryPage() {
                   </div>
                   <div>
                     <label style={S.label}>New Password</label>
-                    <input
-                      type="password"
-                      value={editPassword}
-                      onChange={(e) => setEditPassword(e.target.value)}
-                      placeholder="Leave blank to keep current password"
-                      style={S.input}
-                      autoComplete="new-password"
-                    />
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type={showEditPassword ? 'text' : 'password'}
+                        value={editPassword}
+                        onChange={(e) => setEditPassword(e.target.value)}
+                        placeholder="Leave blank to keep current password"
+                        style={{ ...S.input, paddingRight: '42px' }}
+                        autoComplete="new-password"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showEditPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowEditPassword((v) => !v)}
+                        style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: C.muted, display: 'flex', padding: 0 }}
+                      >
+                        {showEditPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
+                    </div>
                     <p style={{ margin: '8px 0 0', fontSize: '12px', color: C.muted }}>
                       Admin reset only — min 8 characters. User can sign in with this password immediately.
                     </p>
@@ -699,7 +796,18 @@ export default function UsersDirectoryPage() {
                 <List size={14} /> List
               </button>
             </div>
-            {isAdmin && <button onClick={() => { closeUserDrawer(); setShowCreateForm(true); }} style={S.createBtn}>+ Create New User</button>}
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => { closeUserDrawer(); setShowHrmsModal(true); }}
+                  style={{ ...P.btnGhost, padding: '10px 16px', borderRadius: '12px', fontSize: '13px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <Building2 size={15} /> Import API
+                </button>
+                <button onClick={() => { closeUserDrawer(); setShowCreateForm(true); }} style={S.createBtn}>+ Create New User</button>
+              </>
+            )}
           </div>
         </div>
 
@@ -888,6 +996,12 @@ export default function UsersDirectoryPage() {
           </div>
         </div>
       )}
+      <HrmsImportModal
+        open={showHrmsModal}
+        onClose={() => setShowHrmsModal(false)}
+        existingUsers={users}
+        onImported={() => loadApiUsers()}
+      />
     </AppShell>
   );
 }
