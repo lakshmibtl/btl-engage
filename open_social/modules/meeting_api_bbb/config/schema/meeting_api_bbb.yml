@@ -1,0 +1,12 @@
+plugin.meeting_api_backend.bigbluebutton:
+  type: mapping
+  mapping:
+    url:
+      type: string
+      label: Server URL
+    key:
+      type: string
+      label: Secret
+    algorithm:
+      type: string
+      label: Algorithm

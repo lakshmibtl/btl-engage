@@ -1,0 +1,19 @@
+plugin.meeting_api_backend.foo:
+  type: mapping
+  mapping:
+    url:
+      type: string
+      label: Foo URL
+
+plugin.meeting_api_backend.acme:
+  type: mapping
+  mapping:
+    url:
+      type: string
+      label: Acme URL
+    key:
+      type: string
+      label: Acme Key
+    mode:
+      type: string
+      label: Acme mode

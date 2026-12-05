@@ -1,0 +1,10 @@
+{
+    "name": "drupal/datetime_range_timezone",
+    "description": "Datetime Range Timezone",
+    "homepage": "https://www.drupal.org/project/datetime_range_timezone",
+    "type": "drupal-module",
+    "license": "GPL-2.0+",
+    "require-dev": {
+        "drupal/token": "^1.10"
+    }
+}

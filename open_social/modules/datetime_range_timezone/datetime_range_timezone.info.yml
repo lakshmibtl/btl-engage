@@ -1,0 +1,12 @@
+name: Datetime Range Timezone
+type: module
+description: 'Provides a new field type and widget to allow a user defined timezone when entering date ranges.'
+package: Date
+core_version_requirement: ^10.1 || ^11
+dependencies:
+  - drupal:datetime_range
+
+# Information added by Drupal.org packaging script on 2025-02-19
+version: '8.x-1.0-alpha5'
+project: 'datetime_range_timezone'
+datestamp: 1739987870

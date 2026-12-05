@@ -1,0 +1,8 @@
+name: 'Social Flexible Group - Book pages'
+description: 'Enables book page content in flexible groups.'
+type: module
+core_version_requirement: ^9 || ^10
+package: Social
+dependencies:
+  - social:social_group_flexible_group
+  - social:social_book

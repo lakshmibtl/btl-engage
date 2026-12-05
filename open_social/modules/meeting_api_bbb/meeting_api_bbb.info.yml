@@ -1,0 +1,13 @@
+name: Meeting API BigBlueButton
+type: module
+description: BigBlueButton implementation for meeting api module
+core_version_requirement: ^10 || ^11
+package: Meeting API
+dependencies:
+  - meeting_api:meeting_api
+  - key:key
+
+# Information added by Drupal.org packaging script on 2026-05-07
+version: '1.0.0-alpha7'
+project: 'meeting_api_bbb'
+datestamp: 1778162206

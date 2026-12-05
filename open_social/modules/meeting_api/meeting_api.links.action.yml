@@ -1,0 +1,17 @@
+entity.meeting_api_server.add_form:
+  route_name: 'entity.meeting_api_server.add_form'
+  title: 'Add server'
+  appears_on:
+    - entity.meeting_api_server.collection
+
+meeting_api_meeting.type_add:
+  title: 'Add meeting type'
+  route_name: entity.meeting_api_meeting_type.add_form
+  appears_on:
+    - entity.meeting_api_meeting_type.collection
+
+meeting_api_meeting.add_page:
+  title: 'Add meeting'
+  route_name: entity.meeting_api_meeting.add_page
+  appears_on:
+    - entity.meeting_api_meeting.collection

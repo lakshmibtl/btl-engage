@@ -1,0 +1,12 @@
+name: Meeting API scheduler test
+type: module
+description: A module to test functionality
+core_version_requirement: '*'
+package: Testing
+dependencies:
+  - meeting_api:meeting_api_scheduler
+
+# Information added by Drupal.org packaging script on 2026-02-24
+version: '1.0.0-alpha3'
+project: 'meeting_api'
+datestamp: 1771955249

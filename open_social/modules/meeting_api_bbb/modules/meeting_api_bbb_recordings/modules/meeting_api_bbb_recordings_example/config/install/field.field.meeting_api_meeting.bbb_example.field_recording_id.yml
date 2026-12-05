@@ -1,0 +1,21 @@
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.meeting_api_meeting.field_recording_id
+    - meeting_api.meeting_api_meeting_type.bbb_example
+  enforced:
+    module:
+      - meeting_api_bbb_recordings_example
+id: meeting_api_meeting.bbb_example.field_recording_id
+field_name: field_recording_id
+entity_type: meeting_api_meeting
+bundle: bbb_example
+label: 'Recording ID'
+description: 'The BigBlueButton recording ID.'
+required: false
+translatable: false
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

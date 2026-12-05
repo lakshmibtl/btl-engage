@@ -1,0 +1,9 @@
+period-schedule-test:
+  header: true
+  js:
+    js/period-schedule-test.js: {}
+
+period-schedule-test-alter-options:
+  header: true
+  js:
+    js/period-schedule-test-alter-options.js: {}

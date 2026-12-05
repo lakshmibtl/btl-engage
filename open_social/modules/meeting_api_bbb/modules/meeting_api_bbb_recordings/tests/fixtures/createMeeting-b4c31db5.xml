@@ -1,0 +1,17 @@
+<response>
+    <returncode>SUCCESS</returncode>
+    <meetingID>b4c31db5-56e6-4ccf-8783-261b17a787df</meetingID>
+    <internalMeetingID>3f0c8690673ec7efbc69020fc57038d2832e1836-1761237013134</internalMeetingID>
+    <parentMeetingID>bbb-none</parentMeetingID>
+    <attendeePW>ap</attendeePW>
+    <moderatorPW>mp</moderatorPW>
+    <createTime>1761237013134</createTime>
+    <voiceBridge>74888</voiceBridge>
+    <dialNumber>18632080022</dialNumber>
+    <createDate>Thu Oct 23 16:30:13 UTC 2025</createDate>
+    <hasUserJoined>false</hasUserJoined>
+    <duration>540</duration>
+    <hasBeenForciblyEnded>false</hasBeenForciblyEnded>
+    <messageKey/>
+    <message/>
+</response>

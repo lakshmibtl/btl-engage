@@ -1,0 +1,89 @@
+meeting_api_scheduler_test.period_schedule:
+  path: '/period-schedule/{calendar_view}/{server}/{start}/{end}/{attendees}'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::periodSchedule'
+    _title: 'Period schedule test'
+  requirements:
+    _access: 'TRUE'
+    # Start and end use \DateTimeInterface::ATOM format.
+    start: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}'
+    end: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}'
+    attendees: '\d+'
+    calendar_view: 'day|week'
+  options:
+    parameters:
+      server:
+        type: entity:meeting_api_server
+
+meeting_api_scheduler_test.period_schedule.prev_next:
+  path: '/period-schedule/{calendar_view}/prev-next'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::previousNextControls'
+    _title: 'Prev/next controls test - UTC timezone'
+  requirements:
+    _access: 'TRUE'
+    calendar_view: 'day|week'
+
+meeting_api_scheduler_test.period_schedule.prev_next.timezone:
+  path: '/period-schedule/{calendar_view}/prev-next/timezone'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::previousNextControls'
+    _title: 'Prev/next controls test - Brussels timezone'
+    timezone: 'TRUE'
+  requirements:
+    _access: 'TRUE'
+    calendar_view: 'day|week'
+
+meeting_api_scheduler_test.period_schedule.exclude_meeting:
+  path: '/period-schedule/exclude-meeting/{meeting}'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::periodScheduleExcludeMeeting'
+    _title: 'Exclude meeting'
+  requirements:
+    _access: 'TRUE'
+  options:
+    parameters:
+      meeting:
+        type: entity:meeting_api_meeting
+
+meeting_api_scheduler_test.period_schedule.double_instance:
+  path: '/period-schedule/double-instance'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::doubleInstance'
+    _title: 'Double instance'
+  requirements:
+    _access: 'TRUE'
+
+meeting_api_scheduler_test.period_schedule.double_instance.different_date:
+  path: '/period-schedule/double-instance/different-date'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::doubleInstance'
+    _title: 'Double instance'
+    different_date: 'TRUE'
+  requirements:
+    _access: 'TRUE'
+
+meeting_api_scheduler_test.period_schedule.draggable:
+  path: '/period-schedule/draggable'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::draggable'
+    _title: 'Draggable slot selection'
+  requirements:
+    _access: 'TRUE'
+
+meeting_api_scheduler_test.period_schedule.day_header_format:
+  path: '/period-schedule/{calendar_view}/day-header-format'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::dayHeaderFormat'
+    _title: 'Different day header format'
+  requirements:
+    _access: 'TRUE'
+    calendar_view: 'day|week'
+
+meeting_api_scheduler_test.period_schedule.alter_options:
+  path: '/period-schedule/alter-options'
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler_test\Controller\RenderTestController::alterOptions'
+    _title: 'Alter options'
+  requirements:
+    _access: 'TRUE'

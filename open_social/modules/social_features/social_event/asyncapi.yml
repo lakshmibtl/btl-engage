@@ -1,0 +1,1745 @@
+channels:
+  eventCreate:
+    address: com.getopensocial.cms.event.v1
+    messages:
+      eventCreate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event.create
+                data:
+                  type: object
+                  properties:
+                    event:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the event.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the event.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the event.
+                        status:
+                          type: string
+                          description: The status of the event.
+                          enum:
+                            - published
+                            - unpublished
+                        label:
+                          type: string
+                          description: The label of the event.
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        group:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.GroupRef'
+                          nullable: true
+                          description: The group reference.
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        allDay:
+                          type: boolean
+                          description: Indicates if the event lasts all day.
+                        start:
+                          type: string
+                          format: date-time
+                          description: The start time of the event.
+                        end:
+                          type: string
+                          format: date-time
+                          description: The end time of the event.
+                        timezone:
+                          type: string
+                          description: The timezone of the event.
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the event.
+                        enrollment:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              description: Indicates if enrollment is enabled.
+                            method:
+                              type: string
+                              description: The method of enrollment.
+                              enum:
+                                - open
+                                - invite
+                                - request
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                        type:
+                          type: string
+                          nullable: true
+                          description: The type of the event.
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventDelete:
+    address: com.getopensocial.cms.event.v1
+    messages:
+      eventDelete:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event.delete
+                data:
+                  type: object
+                  properties:
+                    event:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the event.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the event.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the event.
+                        status:
+                          type: string
+                          description: The status of the event.
+                          enum:
+                            - removed
+                        label:
+                          type: string
+                          description: The label of the event.
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        group:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.GroupRef'
+                          nullable: true
+                          description: The group reference.
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        allDay:
+                          type: boolean
+                          description: Indicates if the event lasts all day.
+                        start:
+                          type: string
+                          format: date-time
+                          description: The start time of the event.
+                        end:
+                          type: string
+                          format: date-time
+                          description: The end time of the event.
+                        timezone:
+                          type: string
+                          description: The timezone of the event.
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the event.
+                        enrollment:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              description: Indicates if enrollment is enabled.
+                            method:
+                              type: string
+                              description: The method of enrollment.
+                              enum:
+                                - open
+                                - invite
+                                - request
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                        type:
+                          type: string
+                          nullable: true
+                          description: The type of the event.
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventPublish:
+    address: com.getopensocial.cms.event.v1
+    messages:
+      eventPublish:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event.publish
+                data:
+                  type: object
+                  properties:
+                    event:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the event.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the event.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the event.
+                        status:
+                          type: string
+                          description: The status of the event.
+                          enum:
+                            - published
+                        label:
+                          type: string
+                          description: The label of the event.
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        group:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.GroupRef'
+                          nullable: true
+                          description: The group reference.
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        allDay:
+                          type: boolean
+                          description: Indicates if the event lasts all day.
+                        start:
+                          type: string
+                          format: date-time
+                          description: The start time of the event.
+                        end:
+                          type: string
+                          format: date-time
+                          description: The end time of the event.
+                        timezone:
+                          type: string
+                          description: The timezone of the event.
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the event.
+                        enrollment:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              description: Indicates if enrollment is enabled.
+                            method:
+                              type: string
+                              description: The method of enrollment.
+                              enum:
+                                - open
+                                - invite
+                                - request
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                        type:
+                          type: string
+                          nullable: true
+                          description: The type of the event.
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventUnpublish:
+    address: com.getopensocial.cms.event.v1
+    messages:
+      eventUnpublish:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event.unpublish
+                data:
+                  type: object
+                  properties:
+                    event:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the event.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the event.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the event.
+                        status:
+                          type: string
+                          description: The status of the event.
+                          enum:
+                            - unpublished
+                        label:
+                          type: string
+                          description: The label of the event.
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        group:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.GroupRef'
+                          nullable: true
+                          description: The group reference.
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        allDay:
+                          type: boolean
+                          description: Indicates if the event lasts all day.
+                        start:
+                          type: string
+                          format: date-time
+                          description: The start time of the event.
+                        end:
+                          type: string
+                          format: date-time
+                          description: The end time of the event.
+                        timezone:
+                          type: string
+                          description: The timezone of the event.
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the event.
+                        enrollment:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              description: Indicates if enrollment is enabled.
+                            method:
+                              type: string
+                              description: The method of enrollment.
+                              enum:
+                                - open
+                                - invite
+                                - request
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                        type:
+                          type: string
+                          nullable: true
+                          description: The type of the event.
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventUpdate:
+    address: com.getopensocial.cms.event.v1
+    messages:
+      eventUpdate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event.update
+                data:
+                  type: object
+                  properties:
+                    event:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the event.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the event.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the event.
+                        status:
+                          type: string
+                          description: The status of the event.
+                          enum:
+                            - published
+                            - unpublished
+                        label:
+                          type: string
+                          description: The label of the event.
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        group:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.GroupRef'
+                          nullable: true
+                          description: The group reference.
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        allDay:
+                          type: boolean
+                          description: Indicates if the event lasts all day.
+                        start:
+                          type: string
+                          format: date-time
+                          description: The start time of the event.
+                        end:
+                          type: string
+                          format: date-time
+                          description: The end time of the event.
+                        timezone:
+                          type: string
+                          description: The timezone of the event.
+                        address:
+                          $ref: '#/components/schemas/Common.Address'
+                        enrollment:
+                          type: object
+                          properties:
+                            enabled:
+                              type: boolean
+                              description: Indicates if enrollment is enabled.
+                            method:
+                              type: string
+                              description: The method of enrollment.
+                              enum:
+                                - open
+                                - invite
+                                - request
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                        type:
+                          type: string
+                          nullable: true
+                          description: The type of the event.
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentCreate:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentCreate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.create
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - active
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              $ref: '#/components/schemas/Common.Address'
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentCancel:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentCancel:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.delete
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - removed
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              $ref: '#/components/schemas/Common.Address'
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentRequestToJoin:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentRequestToJoin:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.request.create
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - request_pending
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.Address'
+                              nullable: true
+                              description: The address of the event.
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentRequestToJoinCancel:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentRequestToJoinCancel:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.request.delete
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - request_cancelled
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.Address'
+                              nullable: true
+                              description: The address of the event.
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentRequestToJoinAccept:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentRequestToJoinAccept:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.request.accept
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - active
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.Address'
+                              nullable: true
+                              description: The address of the event.
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentRequestToJoinDecline:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentRequestToJoinDecline:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.request.decline
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - request_declined
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.Address'
+                              nullable: true
+                              description: The address of the event.
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentInviteToJoin:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentInviteToJoin:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.invite.create
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - invite_pending
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.Address'
+                              nullable: true
+                              description: The address of the event.
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentInviteToJoinCancel:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentInviteToJoinCancel:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.invite.delete
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - invite_cancelled
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.Address'
+                              nullable: true
+                              description: The address of the event.
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentInviteToJoinAccept:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentInviteToJoinAccept:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.invite.accept
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - active
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.Address'
+                              nullable: true
+                              description: The address of the event.
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  eventEnrollmentInviteToJoinDecline:
+    address: com.getopensocial.cms.event_enrollment.v1
+    messages:
+      eventEnrollmentInviteToJoinDecline:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.event_enrollment.invite.decline
+                data:
+                  type: object
+                  properties:
+                    eventEnrollment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the enrollment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the enrollment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the enrollment.
+                        status:
+                          type: string
+                          description: The status of the enrollment.
+                          enum:
+                            - invite_declined
+                        event:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the event.
+                            created:
+                              type: string
+                              format: date-time
+                              description: The creation time of the event.
+                            updated:
+                              type: string
+                              format: date-time
+                              description: The last updated time of the event.
+                            status:
+                              type: string
+                              description: The status of the event.
+                              enum:
+                                - published
+                                - unpublished
+                            label:
+                              type: string
+                              description: The label of the event.
+                            visibility:
+                              $ref: '#/components/schemas/Common.Visibility'
+                            type:
+                              type: string
+                              nullable: true
+                              description: The type of the event.
+                            group:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.GroupRef'
+                              nullable: true
+                              description: The group reference.
+                            author:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.UserRef'
+                              description: The author reference.
+                            allDay:
+                              type: boolean
+                              description: Indicates if the event lasts all day.
+                            start:
+                              type: string
+                              format: date-time
+                              description: The start time of the event.
+                            end:
+                              type: string
+                              format: date-time
+                              description: The end time of the event.
+                            timezone:
+                              type: string
+                              description: The timezone of the event.
+                            address:
+                              allOf:
+                                - $ref: '#/components/schemas/Common.Address'
+                              nullable: true
+                              description: The address of the event.
+                            enrollment:
+                              type: object
+                              properties:
+                                enabled:
+                                  type: boolean
+                                  description: Indicates if enrollment is enabled.
+                                method:
+                                  type: string
+                                  description: The method of enrollment.
+                                  enum:
+                                    - open
+                                    - invite
+                                    - request
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the user (empty if anonymous).
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email of the user (present if anonymous).
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+operations:
+  onEventCreate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventCreate'
+  onEventDelete:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventDelete'
+  onEventPublish:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventPublish'
+  onEventUnpublish:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventUnpublish'
+  onEventUpdate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventUpdate'
+  onEventEnrollmentCreate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentCreate'
+  onEventEnrollmentCancel:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentCancel'
+  onEventEnrollmentRequestToJoin:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentRequestToJoin'
+  onEventEnrollmentRequestToJoinCancel:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentRequestToJoinCancel'
+  onEventEnrollmentRequestToJoinAccept:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentRequestToJoinAccept'
+  onEventEnrollmentRequestToJoinDecline:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentRequestToJoinDecline'
+  onEventEnrollmentInviteToJoin:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentInviteToJoin'
+  onEventEnrollmentInviteToJoinCancel:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentInviteToJoinCancel'
+  onEventEnrollmentInviteToJoinAccept:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentInviteToJoinAccept'
+  onEventEnrollmentInviteToJoinDecline:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/eventEnrollmentInviteToJoinDecline'

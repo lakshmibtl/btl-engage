@@ -1,0 +1,12 @@
+name: 'Meeting API Scheduler'
+type: module
+description: 'Meeting API module to schedule meetings.'
+package: Meeting API
+core_version_requirement: ^10 || ^11
+dependencies:
+  - meeting_api:meeting_api
+
+# Information added by Drupal.org packaging script on 2026-02-24
+version: '1.0.0-alpha3'
+project: 'meeting_api'
+datestamp: 1771955249

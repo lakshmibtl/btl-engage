@@ -1,0 +1,1017 @@
+channels:
+  groupCreate:
+    address: com.getopensocial.cms.group.v1
+    messages:
+      groupCreate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group.create
+                data:
+                  type: object
+                  properties:
+                    group:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: Unique group ID (UUIDv4)
+                        created:
+                          type: string
+                          format: date-time
+                          description: Creation time of the group
+                        updated:
+                          type: string
+                          format: date-time
+                          description: Last update time of the group
+                        status:
+                          type: string
+                          description: Status of the group (e.g., published or unpublished)
+                          enum:
+                          - published
+                          - unpublished
+                        label:
+                          type: string
+                          description: Label of the group
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        contentVisibility:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Visibility of content
+                              enum:
+                              - public
+                              - community
+                              - group
+                        membership:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Method of membership
+                              enum:
+                              - open
+                              - invite
+                              - request
+                        type:
+                          type: string
+                          nullable: true
+                          description: Type of the group (optional)
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the group.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupUnpublish:
+    address: com.getopensocial.cms.group.v1
+    messages:
+      groupUnpublish:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group.unpublish
+                data:
+                  type: object
+                  properties:
+                    group:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: Unique group ID (UUIDv4)
+                        created:
+                          type: string
+                          format: date-time
+                          description: Creation time of the group
+                        updated:
+                          type: string
+                          format: date-time
+                          description: Last update time of the group
+                        status:
+                          type: string
+                          description: Status of the group (e.g., published or unpublished)
+                          enum:
+                          - published
+                          - unpublished
+                        label:
+                          type: string
+                          description: Label of the group
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        contentVisibility:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Visibility of content
+                              enum:
+                              - public
+                              - community
+                              - group
+                        membership:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Method of membership
+                              enum:
+                              - open
+                              - invite
+                              - request
+                        type:
+                          type: string
+                          nullable: true
+                          description: Type of the group (optional)
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the group.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupPublish:
+    address: com.getopensocial.cms.group.v1
+    messages:
+      groupPublish:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group.publish
+                data:
+                  type: object
+                  properties:
+                    group:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: Unique group ID (UUIDv4)
+                        created:
+                          type: string
+                          format: date-time
+                          description: Creation time of the group
+                        updated:
+                          type: string
+                          format: date-time
+                          description: Last update time of the group
+                        status:
+                          type: string
+                          description: Status of the group (e.g., published or unpublished)
+                          enum:
+                          - published
+                          - unpublished
+                        label:
+                          type: string
+                          description: Label of the group
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        contentVisibility:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Visibility of content
+                              enum:
+                              - public
+                              - community
+                              - group
+                        membership:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Method of membership
+                              enum:
+                              - open
+                              - invite
+                              - request
+                        type:
+                          type: string
+                          nullable: true
+                          description: Type of the group (optional)
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the group.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+
+  groupUpdate:
+    address: com.getopensocial.cms.group.v1
+    messages:
+      groupUpdate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group.update
+                data:
+                  type: object
+                  properties:
+                    group:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: Unique group ID (UUIDv4)
+                        created:
+                          type: string
+                          format: date-time
+                          description: Creation time of the group
+                        updated:
+                          type: string
+                          format: date-time
+                          description: Last update time of the group
+                        status:
+                          type: string
+                          description: Status of the group (e.g., published or unpublished)
+                          enum:
+                          - published
+                          - unpublished
+                        label:
+                          type: string
+                          description: Label of the group
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        contentVisibility:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Visibility of content
+                              enum:
+                              - public
+                              - community
+                              - group
+                        membership:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Method of membership
+                              enum:
+                              - open
+                              - invite
+                              - request
+                        type:
+                          type: string
+                          nullable: true
+                          description: Type of the group (optional)
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the group.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupDelete:
+    address: com.getopensocial.cms.group.v1
+    messages:
+      groupDelete:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group.delete
+                data:
+                  type: object
+                  properties:
+                    group:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: Unique group ID (UUIDv4)
+                        created:
+                          type: string
+                          format: date-time
+                          description: Creation time of the group
+                        updated:
+                          type: string
+                          format: date-time
+                          description: Last update time of the group
+                        status:
+                          type: string
+                          description: Status of the group (e.g., published or unpublished)
+                          enum:
+                          - published
+                          - unpublished
+                        label:
+                          type: string
+                          description: Label of the group
+                        visibility:
+                          $ref: '#/components/schemas/Common.Visibility'
+                        contentVisibility:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Visibility of content
+                              enum:
+                              - public
+                              - community
+                              - group
+                        membership:
+                          type: object
+                          properties:
+                            method:
+                              type: string
+                              description: Method of membership
+                              enum:
+                              - open
+                              - invite
+                              - request
+                        type:
+                          type: string
+                          nullable: true
+                          description: Type of the group (optional)
+                        address:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.Address'
+                          nullable: true
+                          description: The address of the group.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipCreate:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipCreate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.create
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership.
+                        status:
+                          type: string
+                          description: The status of the group membership.
+                          enum:
+                            - active
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipDelete:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipDelete:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.delete
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership.
+                        status:
+                          type: string
+                          description: The status of the group membership.
+                          enum:
+                            - removed
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipRequestCreate:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipRequestCreate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.request.create
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership request.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership request.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership request.
+                        status:
+                          type: string
+                          description: The status of the group membership request.
+                          enum:
+                            - request_pending
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipRequestDelete:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipRequestDelete:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.request.delete
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership request.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership request.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership request.
+                        status:
+                          type: string
+                          description: The status of the group membership request.
+                          enum:
+                            - request_cancelled
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipRequestAccept:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipRequestAccept:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.request.accept
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership request.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership request.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership request.
+                        status:
+                          type: string
+                          description: The status of the group membership request.
+                          enum:
+                            - active
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipRequestDecline:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipRequestDecline:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.request.decline
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership request.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership request.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership request.
+                        status:
+                          type: string
+                          description: The status of the group membership request.
+                          enum:
+                            - request_declined
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipInviteCreate:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipInviteCreate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.invite.create
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership invitation.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership invitation.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership invitation.
+                        status:
+                          type: string
+                          description: The status of the group membership invitation.
+                          enum:
+                            - invite_pending
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipInviteDelete:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipInviteDelete:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.invite.delete
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership invitation.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership invitation.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership invitation.
+                        status:
+                          type: string
+                          description: The status of the group membership invitation.
+                          enum:
+                            - invite_cancelled
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipInviteAccept:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipInviteAccept:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.invite.accept
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership invitation.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership invitation.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership invitation.
+                        status:
+                          type: string
+                          description: The status of the group membership invitation.
+                          enum:
+                            - active
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  groupMembershipInviteDecline:
+    address: com.getopensocial.cms.group_membership.v1
+    messages:
+      groupMembershipInviteDecline:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.group_membership.invite.decline
+                data:
+                  type: object
+                  properties:
+                    groupMembership:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the group membership invitation.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the group membership invitation.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the group membership invitation.
+                        status:
+                          type: string
+                          description: The status of the group membership invitation.
+                          enum:
+                            - invite_declined
+                        roles:
+                          type: array
+                          description: The list of roles for the user in the group.
+                          items:
+                            type: string
+                        group:
+                          $ref: '#/components/schemas/Common.GroupRef'
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              description: The UUID of the user.
+                            displayName:
+                              type: string
+                              description: The display name of the user.
+                            email:
+                              type: string
+                              format: email
+                              nullable: true
+                              description: The email address of the user.
+                            href:
+                              $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+operations:
+  onGroupCreate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupCreate'
+  onGroupUnpublish:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupUnpublish'
+  onGroupPublish:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupPublish'
+  onGroupUpdate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupUpdate'
+  onGroupDelete:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupDelete'
+  onGroupMembershipCreate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipCreate'
+  onGroupMembershipDelete:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipDelete'
+  onGroupMembershipRequestCreate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipRequestCreate'
+  onGroupMembershipRequestDelete:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipRequestDelete'
+  onGroupMembershipRequestAccept:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipRequestAccept'
+  onGroupMembershipRequestDecline:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipRequestDecline'
+  onGroupMembershipInviteCreate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipInviteCreate'
+  onGroupMembershipInviteDelete:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipInviteDelete'
+  onGroupMembershipInviteAccept:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipInviteAccept'
+  onGroupMembershipInviteDecline:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/groupMembershipInviteDecline'

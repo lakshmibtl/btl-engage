@@ -1,0 +1,18 @@
+langcode: en
+status: true
+dependencies:
+  config:
+    - group.type.course_advanced
+  enforced:
+    module:
+      - social_course_advanced
+    config:
+      - user.role.contentmanager
+id: course_advanced-cm-insider
+label: 'Content manager'
+weight: 3
+admin: true
+scope: insider
+global_role: contentmanager
+group_type: course_advanced
+permissions: {  }

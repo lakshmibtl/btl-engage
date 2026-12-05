@@ -1,0 +1,9 @@
+**/node_modules/
+**/.next/
+**/.env
+**/.env.*
+!**/.env.example
+**/cookies.txt
+**/*backup*.sql
+**/sites/default/files/
+**/vendor/

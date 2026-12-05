@@ -1,0 +1,102 @@
+<?php
+
+/**
+ * @file
+ * Install, update and uninstall functions for the meeting_api_scheduler module.
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\Asset\LibrariesDirectoryFileFinder;
+
+/**
+ * Implements hook_requirements().
+ */
+function meeting_api_scheduler_requirements($phase): array {
+  $requirements = [];
+
+  // @todo Should we add also an install phase check?
+  if ($phase !== 'runtime') {
+    return $requirements;
+  }
+
+  $library_finder = \Drupal::service('library.libraries_directory_file_finder');
+  assert($library_finder instanceof LibrariesDirectoryFileFinder);
+  if (!$library_finder->find('fullcalendar/dist/index.global.min.js')) {
+    $requirements['meeting_api_scheduler_libraries'] = [
+      // Library title is not translatable.
+      'title' => 'Fullcalendar.io',
+      'value' => t('Library not found. Please check meeting_api_scheduler/README.md for installation instructions.'),
+      'severity' => REQUIREMENT_ERROR,
+    ];
+  }
+
+  return $requirements;
+}
+
+/**
+ * Implements hook_schema().
+ */
+function meeting_api_scheduler_schema(): array {
+  $schema['meeting_api_scheduler_soft_reservations'] = [
+    'description' => 'Stores soft reservations.',
+    'fields' => [
+      'uuid' => [
+        'description' => 'Unique ID for the reservation, entity UUID if linked.',
+        'type' => 'varchar',
+        'length' => 128,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'server_id' => [
+        'description' => 'Server ID where the reservation was performed.',
+        'type' => 'varchar',
+        'length' => 128,
+        'not null' => TRUE,
+        'default' => '',
+      ],
+      'user_id' => [
+        'description' => 'User ID from the user that performed the reservation.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'start_date' => [
+        'description' => 'Start date for the reservation.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+        'size' => 'big',
+      ],
+      'end_date' => [
+        'description' => 'End date for the reservation.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+        'size' => 'big',
+      ],
+      'attendees_number' => [
+        'description' => 'The number of desired attendees.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+      ],
+      'expiration' => [
+        'description' => 'The time when the reservation expires.',
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+        'size' => 'big',
+      ],
+    ],
+    // @todo Should we add indexes for this? Individual keys vs compositions.
+    'primary key' => ['uuid', 'server_id', 'user_id'],
+  ];
+
+  return $schema;
+}

@@ -1,0 +1,16 @@
+langcode: en
+status: true
+dependencies:
+  module:
+    - meeting_api_bbb
+  enforced:
+    module:
+      - meeting_api_bbb_recordings_example
+id: bbb_example_server
+label: 'BigBlueButton Example'
+description: 'Example BigBlueButton server.'
+backend: bigbluebutton
+backend_config:
+  url: 'https://bigbluebuttonserver.com'
+  key: bbb_example_key
+  algorithm: sha512

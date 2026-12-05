@@ -1,0 +1,6 @@
+services:
+  _defaults:
+    autowire: true
+    autoconfigure: true
+
+  Drupal\meeting_api_bbb_recordings_example\EventSubscriber\RecordingReadyEventSubscriber: {}

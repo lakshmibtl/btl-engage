@@ -1,0 +1,31 @@
+{% extends "@social_core/preview-popup.html.twig" %}
+
+{% block preview_popup_logo %}
+    {{ content.field_profile_image }}
+{% endblock %}
+
+{% block preview_popup_user_link %}
+  <a href="{{ profile_home }}" rel="bookmark">
+    {{ profile_name }}
+    {{ profile_name_extra }}
+  </a>
+{% endblock %}
+
+{% block preview_popup_user_number %}{% endblock %}
+
+{% block preview_popup_type %}
+  {% if content.primary_affiliation_function|render %}
+    <div class="preview-popup-types--wrapper">
+      <span>
+        {{ content.primary_affiliation_function }}
+      </span>
+    </div>
+  {% endif %}
+  {% if content.primary_affiliation_name|render %}
+    {{ '@' ~ content.primary_affiliation_name|render }}
+  {% endif %}
+{% endblock %}
+
+{% block preview_popup_description %}{% if profile.field_profile_summary.isEmpty() %}{{ content.field_profile_self_introduction }}{% else %}{{ content.field_profile_summary }}{% endif %}{% endblock %}
+
+{% block preview_popup_buttons %}{% if content.flag_follow_user or content.private_message_link %}{% if following_enabled %}{{ content.flag_follow_user }}{% endif %}{{ content.private_message_link }}{% endif %}{% endblock %}

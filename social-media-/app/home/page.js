@@ -1,0 +1,2028 @@
+'use client';
+
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useRouter, usePathname } from 'next/navigation';
+import { ThumbsUp, MessageCircle, Image, Globe, Users, Calendar, MapPin, Plus, Hand, ChevronDown, ArrowRight, CornerDownRight, Trophy, X, Smile, UserPlus, Cake, Pencil, Trash2 } from 'lucide-react';
+import useResponsive from '../../lib/useResponsive';
+import AppShell from '../../components/Appshell';
+import { C, G, S as STheme, P } from '../../lib/theme';
+import { getApiUrl } from '../../lib/config';
+import { toast } from '../../lib/toast';
+import { followUser } from '../../lib/drupalFollow';
+import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
+import { sendNotification, notifyFollowers } from '../../lib/notifications';
+import {
+  assertAuthenticated,
+  ensurePostVideoField,
+  friendlyMediaError,
+  isVideoFile,
+  uploadPostBinary,
+} from '../../lib/postMedia';
+import { isPostOwner, patchPostText, deletePostEntity } from '../../lib/postCrud';
+import MediaUploadModal from '../../components/MediaUploadModal';
+
+/** Avatar img that falls back to initials on load failure. */
+function SafeAvatar({ src, alt, style, fallback }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+  if (!src || failed) return fallback;
+  return (
+    <img
+      key={src}
+      src={src}
+      alt={alt}
+      style={style}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+/** Build a thread tree from flat Open Social comments (pid = parent). */
+function nestComments(flat = []) {
+  const byId = {};
+  flat.forEach((c) => {
+    byId[c.id] = { ...c, replies: [] };
+  });
+  const roots = [];
+  flat.forEach((c) => {
+    const node = byId[c.id];
+    if (c.parentId && byId[c.parentId]) {
+      byId[c.parentId].replies.push(node);
+    } else {
+      roots.push(node);
+    }
+  });
+  return roots;
+}
+
+const renderContentWithTags = (content) => {
+  if (!content) return '';
+  const parts = content.split(/(@[a-zA-Z0-9_\-\.]+)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('@')) {
+      const username = part.substring(1);
+      return (
+        <a
+          key={idx}
+          href={`/messages?chat=${encodeURIComponent(username)}`}
+          style={{ color: C.primary, fontWeight: '700', textDecoration: 'none', cursor: 'pointer' }}
+        >
+          {part}
+        </a>
+      );
+    }
+    return part;
+  });
+};
+
+// ✅ Detect old demo/fake posts so we can purge them
+const isDemoPost = (p) =>
+  p?.id === 'p1' ||
+  p?.author === 'Sarah Johnson' ||
+  p?.tag === 'ANNOUNCEMENT' ||
+  (p?.id || '').startsWith('demo-');
+
+const FEED_PAGE_SIZE = 20;
+
+function isPublicFeedPost(item) {
+  const v = String(item.attributes?.field_visibility ?? '1');
+  return v === '1' || v === '2';
+}
+
+function mergeIncluded(json, usersMap, filesMap) {
+  if (!json?.included) return;
+  json.included.forEach((inc) => {
+    if (inc.type === 'user--user') {
+      const parsedName = inc.attributes?.display_name || inc.attributes?.name;
+      const internalUid =
+        inc.attributes?.drupal_internal__uid ??
+        inc.meta?.drupal_internal__target_id ??
+        null;
+      const prev = typeof usersMap[inc.id] === 'object' ? usersMap[inc.id] : null;
+      usersMap[inc.id] = {
+        name: parsedName || prev?.name || 'Community Member',
+        uid: internalUid ?? prev?.uid ?? null,
+      };
+    }
+    if (inc.type === 'file--file' && inc.id) {
+      filesMap[inc.id] = `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(inc.id)}`;
+    }
+  });
+}
+
+function buildCommentsGrouped(commentsJson, usersMap) {
+  const grouped = {};
+  if (!commentsJson?.data) return grouped;
+  mergeIncluded(commentsJson, usersMap, {});
+  commentsJson.data.forEach((c) => {
+    const postId = c.relationships?.entity_id?.data?.id;
+    if (!postId) return;
+    if (!grouped[postId]) grouped[postId] = [];
+    const text = (c.attributes?.field_comment_body?.value || c.attributes?.comment_body?.value || '').replace(/(<([^>]+)>)/gi, '');
+    const commentUid = c.relationships?.uid?.data?.id;
+    const commentMetaUid = c.relationships?.uid?.data?.meta?.drupal_internal__target_id ?? null;
+    if (commentUid && commentMetaUid && usersMap[commentUid]) {
+      usersMap[commentUid] = { ...usersMap[commentUid], uid: usersMap[commentUid].uid ?? commentMetaUid };
+    } else if (commentUid && commentMetaUid && !usersMap[commentUid]) {
+      usersMap[commentUid] = { name: 'Community Member', uid: commentMetaUid };
+    }
+    const authorEntry = commentUid ? usersMap[commentUid] : null;
+    const authorName = (typeof authorEntry === 'object' ? authorEntry?.name : authorEntry) || 'Community Member';
+    const authorDrupalUid = (typeof authorEntry === 'object' ? authorEntry?.uid : null) ?? commentMetaUid;
+    grouped[postId].push({
+      id: c.id,
+      author: authorName,
+      avatar: authorDrupalUid ? avatarProxyUrl({ uid: authorDrupalUid }) : null,
+      initials: authorName.substring(0, 2).toUpperCase(),
+      text,
+      parentId: c.relationships?.pid?.data?.id || null,
+      authorDrupalUid: authorDrupalUid || null,
+    });
+  });
+  return grouped;
+}
+
+function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
+  const {
+    usersMap, filesMap, commentsGroupedByPost, likesCountMap, userLikesMap,
+    followingMeta, authorPrefs,
+  } = ctx;
+
+  return items.map((item, idx) => {
+    const uid = item.relationships?.user_id?.data?.id;
+    const metaUid = item.relationships?.user_id?.data?.meta?.drupal_internal__target_id ?? null;
+    if (uid && metaUid) {
+      const prev = typeof usersMap[uid] === 'object' ? usersMap[uid] : null;
+      usersMap[uid] = {
+        name: prev?.name || item.attributes?.field_author_name || 'Community Member',
+        uid: prev?.uid ?? metaUid,
+      };
+    }
+    const authorEntry = uid ? usersMap[uid] : null;
+    const authorName =
+      (typeof authorEntry === 'object' ? authorEntry?.name : authorEntry) ||
+      item.attributes?.field_author_name ||
+      'Community Member';
+    const authorKey = String(authorName || '').trim().toLowerCase();
+    const authorDrupalUid = (typeof authorEntry === 'object' ? authorEntry?.uid : null) ?? metaUid;
+    const role = authorName.toLowerCase() === 'admin' ? 'Administrator' : 'OpenSocial Contributor';
+    const postComments = commentsGroupedByPost[item.id] || [];
+    const likesCount = likesCountMap[item.id] || 0;
+
+    let postImg = null;
+    let postImgs = [];
+    let postVideos = [];
+    if (item.type === 'post--photo') {
+      const fileRel = item.relationships?.field_post_image?.data;
+      const fileIds = Array.isArray(fileRel)
+        ? fileRel.map((r) => r?.id).filter(Boolean)
+        : (fileRel?.id ? [fileRel.id] : []);
+      postImgs = fileIds.map((fid) => filesMap[fid]).filter(Boolean);
+      postImg = postImgs.length > 0 ? postImgs[0] : null;
+
+      const videoRel = item.relationships?.field_post_video?.data;
+      const videoIds = Array.isArray(videoRel)
+        ? videoRel.map((r) => r?.id).filter(Boolean)
+        : (videoRel?.id ? [videoRel.id] : []);
+      postVideos = videoIds.map((fid) => filesMap[fid]).filter(Boolean);
+    }
+
+    const created = item.attributes?.created;
+    return {
+      id: item.id || `db-post-${idx}`,
+      apiType: item.type || 'post--post',
+      visibility: followingMeta[item.id] === 'following' || String(item.attributes?.field_visibility || '1') === '3'
+        ? '3'
+        : String(item.attributes?.field_visibility || '1'),
+      author: authorName,
+      authorUuid: uid || null,
+      authorDrupalUid: authorDrupalUid || null,
+      role,
+      tag: null,
+      avatar: authorDrupalUid ? avatarProxyUrl({ uid: authorDrupalUid }) : null,
+      initials: authorName.substring(0, 2).toUpperCase(),
+      time: created ? new Date(created).toLocaleString() : 'Recently',
+      sortTs: created ? new Date(created).getTime() : 0,
+      content: item.attributes?.field_post?.value || item.attributes?.body?.value || 'Shared an update',
+      image: postImg,
+      images: postImgs,
+      videos: postVideos,
+      allowLikes: authorPrefs[authorKey]?.allow_likes !== false,
+      allowComments: authorPrefs[authorKey]?.allow_comments !== false,
+      userReaction: userLikesMap[item.id] ? 'like' : null,
+      likesCount,
+      dislikesCount: 0,
+      lovesCount: 0,
+      commentsCount: postComments.length,
+      comments: postComments,
+    };
+  });
+}
+
+function mergeFeedPosts(existing, incoming) {
+  const byId = new Map();
+  [...existing, ...incoming].forEach((p) => byId.set(p.id, p));
+  return Array.from(byId.values()).sort((a, b) => (b.sortTs || 0) - (a.sortTs || 0));
+}
+
+async function fetchPostBatch(textOffset, photoOffset, limit) {
+  const jsonHeaders = { Accept: 'application/vnd.api+json' };
+  const [photoRes, postRes] = await Promise.all([
+    fetch(`${getApiUrl()}/jsonapi/post/photo?include=user_id,field_post_image,field_post_video&sort=-created&page[limit]=${limit}&page[offset]=${photoOffset}`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: jsonHeaders,
+    }),
+    fetch(`${getApiUrl()}/jsonapi/post/post?include=user_id&sort=-created&page[limit]=${limit}&page[offset]=${textOffset}`, {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: jsonHeaders,
+    }),
+  ]);
+
+  const usersMap = {};
+  const filesMap = {};
+  let photoItems = [];
+  let textItems = [];
+
+  if (photoRes.ok) {
+    const photoJson = JSON.parse(await photoRes.text());
+    mergeIncluded(photoJson, usersMap, filesMap);
+    photoItems = photoJson.data || [];
+  }
+  if (postRes.ok) {
+    const postJson = JSON.parse(await postRes.text());
+    mergeIncluded(postJson, usersMap, filesMap);
+    textItems = postJson.data || [];
+  }
+
+  const items = [...photoItems, ...textItems]
+    .filter(isPublicFeedPost)
+    .sort((a, b) => new Date(b.attributes?.created || 0) - new Date(a.attributes?.created || 0));
+
+  return {
+    items,
+    textCount: textItems.length,
+    photoCount: photoItems.length,
+    usersMap,
+    filesMap,
+  };
+}
+
+// Auth is resolved from Drupal session via fetchCurrentSessionUser().
+
+export default function MainMasterSocialFrontend() {
+
+  /* ---------- Shell state ---------- */
+  const router = useRouter();
+const pathname = usePathname();
+
+  const { isMobile } = useResponsive();
+  const [toastMsg, setToastMsg] = useState('');
+  const [currentUser, setCurrentUser] = useState({ name: 'Guest', role: 'Member', initials: 'GU', avatar: null });
+
+  /* ---------- Auth guard: open login first if not logged in ---------- */
+  const [authChecked, setAuthChecked] = useState(false);
+
+  useEffect(() => {
+    fetchCurrentSessionUser()
+      .then((me) => {
+        if (!me?.authenticated) {
+          router.replace('/login');
+          return;
+        }
+        setCurrentUser({
+  name: me.name,
+  username: me.username || me.name,
+  role: me.role || 'Employee',
+  initials: me.initials || (me.name || 'GU').substring(0, 2).toUpperCase(),
+  avatar: me.avatar || null,
+  uuid: me.uuid || null,
+  uid: me.uid || null,
+});
+        setAuthChecked(true);
+      })
+      .catch(() => router.replace('/login'));
+  }, [router]);
+
+  useEffect(() => {
+    const onSessionUpdated = async () => {
+      try {
+        const me = await fetchCurrentSessionUser({ force: true });
+        if (!me?.authenticated) return;
+        const uid = me.uid || null;
+        const nextAvatar = uid
+          ? avatarProxyUrl({ uid, v: Date.now() })
+          : (me.avatar || null);
+        setCurrentUser((prev) => ({
+          ...prev,
+          name: me.name || prev.name,
+          username: me.username || prev.username,
+          role: me.role || prev.role,
+          initials: me.initials || prev.initials,
+          avatar: nextAvatar,
+          uuid: me.uuid || prev.uuid,
+          uid: uid || prev.uid,
+        }));
+        if (uid != null) {
+          const bump = (item) => {
+            if (!item) return item;
+            const itemUid = item.uid ?? item.authorDrupalUid ?? item.authorUid ?? item.drupalUid;
+            if (itemUid == null || String(itemUid) !== String(uid)) return item;
+            return { ...item, avatar: nextAvatar };
+          };
+          setPosts((prev) => (prev || []).map((p) => {
+            const next = bump(p);
+            if (!Array.isArray(next.comments)) return next;
+            const mapTree = (nodes) => (nodes || []).map((c) => {
+              const n = bump(c);
+              return { ...n, replies: mapTree(n.replies) };
+            });
+            return { ...next, comments: mapTree(next.comments) };
+          }));
+        }
+      } catch (_) { /* keep */ }
+    };
+    if (typeof window === 'undefined') return undefined;
+    window.addEventListener('openserver:session-updated', onSessionUpdated);
+    return () => window.removeEventListener('openserver:session-updated', onSessionUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (!authChecked || !currentUser?.name) return;
+    const meKey = String(currentUser.name).trim().toLowerCase();
+    if (!meKey) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${getApiUrl()}/recognition_proxy.php`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        const list = Array.isArray(json) ? json : (json.data || []);
+        const mine = list.filter((r) => String(r.recipient || '').trim().toLowerCase() === meKey);
+        if (!mine.length) return;
+        const seenRaw = typeof window !== 'undefined' ? window.localStorage.getItem('openserver_recognition_seen_v1') : '[]';
+        let seen = [];
+        try { seen = JSON.parse(seenRaw || '[]'); } catch (_) { seen = []; }
+        const unseen = mine.find((r) => r.id && !seen.includes(r.id));
+        if (unseen && !cancelled) setRecognitionGreeting(unseen);
+      } catch (_) { /* ignore */ }
+    })();
+    return () => { cancelled = true; };
+  }, [authChecked, currentUser.name]);
+
+  /* ---------- Home state ---------- */
+  const [events, setEvents] = useState([]);
+  const [people, setPeople] = useState([]);
+  const [peopleLoading, setPeopleLoading] = useState(true);
+  const [followingPeople, setFollowingPeople] = useState({});
+  const [birthdays, setBirthdays] = useState([]);
+  const [birthdaysLoading, setBirthdaysLoading] = useState(true);
+
+  useEffect(() => {
+    if (!authChecked) return undefined;
+    let cancelled = false;
+    setBirthdaysLoading(true);
+    (async () => {
+      try {
+        const res = await fetch('/api/birthdays', { cache: 'no-store' });
+        const json = res.ok ? await res.json() : { data: [] };
+        if (!cancelled) setBirthdays(Array.isArray(json.data) ? json.data : []);
+      } catch (_) {
+        if (!cancelled) setBirthdays([]);
+      } finally {
+        if (!cancelled) setBirthdaysLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [authChecked]);
+
+  const [newPostText, setNewPostText] = useState('');
+  const [postVisibility, setPostVisibility] = useState('3');
+  const [isVisibilityMenuOpen, setIsVisibilityMenuOpen] = useState(false);
+  const [editPostId, setEditPostId] = useState(null);
+  const [editPostText, setEditPostText] = useState('');
+  const [newPostImages, setNewPostImages] = useState([]);
+  const [newPostFiles, setNewPostFiles] = useState([]);
+  const [newImageUrlInput, setNewImageUrlInput] = useState('');
+  const [showMediaModal, setShowMediaModal] = useState(false);
+  const [openCommentPostId, setOpenCommentPostId] = useState(null); // ✅ was 'p1' (demo)
+  const [commentInputs, setCommentInputs] = useState({});
+  /** { postId, commentId, author } when replying to a nested comment */
+  const [replyTo, setReplyTo] = useState(null);
+  const [likedAnimationPostId, setLikedAnimationPostId] = useState(null);
+  const [posts, setPosts] = useState([]); // ✅ NO demo data anymore — only real DB posts
+  const [recognitionGreeting, setRecognitionGreeting] = useState(null);
+  const [textOffset, setTextOffset] = useState(0);
+  const [photoOffset, setPhotoOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [feedReloadKey, setFeedReloadKey] = useState(0);
+  const loadMoreRef = useRef(null);
+  const feedContextRef = useRef(null);
+  const loadingMoreRef = useRef(false);
+  const textOffsetRef = useRef(0);
+  const photoOffsetRef = useRef(0);
+  const hasMoreRef = useRef(true);
+
+  useEffect(() => {
+    if (!authChecked) return;
+
+    async function loadFeedMetadata() {
+      const jsonHeaders = { Accept: 'application/vnd.api+json' };
+      const settled = await Promise.allSettled([
+        fetch(`${getApiUrl()}/jsonapi/comment/post_comment?include=uid,pid&sort=created&page[limit]=500`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: jsonHeaders,
+        }),
+        fetch(`${getApiUrl()}/likes_proxy.php?_cb=${Date.now()}`, {
+          credentials: 'include',
+          cache: 'no-store',
+        }),
+        fetch(`${getApiUrl()}/post_meta_proxy.php`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        }),
+        fetch(`${getApiUrl()}/prefs_proxy.php?all=1`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        }),
+      ]);
+
+      const commentsRes = settled[0].status === 'fulfilled' ? settled[0].value : null;
+      const likesRes = settled[1].status === 'fulfilled' ? settled[1].value : null;
+      const metaRes = settled[2].status === 'fulfilled' ? settled[2].value : null;
+      const prefsRes = settled[3].status === 'fulfilled' ? settled[3].value : null;
+
+      const usersMap = {};
+      const filesMap = {};
+      let commentsGroupedByPost = {};
+      if (commentsRes?.ok) {
+        commentsGroupedByPost = buildCommentsGrouped(await commentsRes.json(), usersMap);
+      }
+
+      const currentLoggedUser = currentUser.name || 'admin';
+      const likesCountMap = {};
+      const userLikesMap = {};
+      if (likesRes?.ok) {
+        const likesJson = await likesRes.json();
+        (likesJson.data || []).forEach((like) => {
+          const postId = like.relationships?.entity_id?.data?.id;
+          if (postId) {
+            likesCountMap[postId] = (likesCountMap[postId] || 0) + 1;
+            const likeUser = like.attributes?.username || 'anonymous';
+            if (likeUser.toLowerCase() === currentLoggedUser.toLowerCase()) {
+              userLikesMap[postId] = true;
+            }
+          }
+        });
+      }
+
+      let followingMeta = {};
+      if (metaRes?.ok) {
+        try {
+          const mj = await metaRes.json();
+          followingMeta = mj.data || {};
+        } catch (_) { /* keep empty */ }
+      }
+
+      let authorPrefs = {};
+      if (prefsRes?.ok) {
+        try {
+          const pj = await prefsRes.json();
+          authorPrefs = pj.data || {};
+        } catch (_) { /* keep empty */ }
+      }
+
+      try {
+        const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include', cache: 'no-store' });
+        if (fRes.ok) {
+          const fJson = await fRes.json();
+          const meUuid = (fJson.current_user?.uuid || currentUser.uuid || '').toLowerCase();
+          const meUid = String(fJson.current_user?.uid || currentUser.uid || '');
+          const nextFollows = {};
+          (fJson.data || []).forEach((row) => {
+            const followerUuid = String(row.follower_uuid || '').toLowerCase();
+            const followerUid = String(row.follower_uid || '');
+            const isMine = (meUuid && followerUuid === meUuid) || (meUid && followerUid === meUid);
+            if (!isMine) return;
+            const targetUuid = (row.target_uuid || '').toLowerCase();
+            const targetName = (row.target_name || '').toLowerCase();
+            if (targetUuid) nextFollows[targetUuid] = true;
+            if (targetName) nextFollows[targetName] = true;
+          });
+          const prevKeys = Object.keys(followingPeople).filter((k) => followingPeople[k]).sort().join('|');
+          const nextKeys = Object.keys(nextFollows).filter((k) => nextFollows[k]).sort().join('|');
+          if (prevKeys !== nextKeys) {
+            setFollowingPeople((prev) => ({ ...prev, ...nextFollows }));
+          }
+        }
+      } catch (_) { /* sidebar follow state */ }
+
+      feedContextRef.current = {
+        usersMap,
+        filesMap,
+        commentsGroupedByPost,
+        likesCountMap,
+        userLikesMap,
+        followingMeta,
+        authorPrefs,
+        currentLoggedUser,
+      };
+    }
+
+    async function loadInitialFeed() {
+      setLoadingInitial(true);
+      setPosts([]);
+      setTextOffset(0);
+      setPhotoOffset(0);
+      textOffsetRef.current = 0;
+      photoOffsetRef.current = 0;
+      setHasMore(true);
+      hasMoreRef.current = true;
+
+      try {
+        await loadFeedMetadata();
+        const batch = await fetchPostBatch(0, 0, FEED_PAGE_SIZE);
+        Object.assign(feedContextRef.current.usersMap, batch.usersMap);
+        Object.assign(feedContextRef.current.filesMap, batch.filesMap);
+
+        const mapped = mapApiItemsToFeedPosts(
+          batch.items,
+          feedContextRef.current,
+          currentUser.name || 'admin',
+        );
+        setPosts(mapped);
+
+        const nextTextOffset = FEED_PAGE_SIZE;
+        const nextPhotoOffset = FEED_PAGE_SIZE;
+        textOffsetRef.current = nextTextOffset;
+        photoOffsetRef.current = nextPhotoOffset;
+        setTextOffset(nextTextOffset);
+        setPhotoOffset(nextPhotoOffset);
+
+        const more = batch.textCount >= FEED_PAGE_SIZE || batch.photoCount >= FEED_PAGE_SIZE;
+        setHasMore(more);
+        hasMoreRef.current = more;
+      } catch (err) {
+        console.error('LOAD POSTS ERROR:', err);
+        const msg = err?.message || 'Unknown error';
+        if (!/aborted|cancel/i.test(msg)) {
+          toast.error(`Failed to load posts: ${msg}`);
+        }
+      } finally {
+        setLoadingInitial(false);
+      }
+    }
+
+    loadInitialFeed();
+
+    async function loadWidgetsData() {
+      try {
+        const evtRes = await fetch(`${getApiUrl()}/jsonapi/node/event?sort=-created&page[limit]=3`);
+        if (evtRes.ok) {
+          const evtJson = await evtRes.json();
+          if (evtJson.data?.length > 0) {
+            const apiEvents = evtJson.data.map(item => {
+              const rawDate = item.attributes?.field_event_date?.value
+                || item.attributes?.field_date?.value
+                || item.attributes?.created;
+              const dt = rawDate ? new Date(rawDate) : new Date();
+              const mon = dt.toLocaleString('en-US', { month: 'short' }).toUpperCase();
+              const day = dt.getDate().toString().padStart(2, '0');
+              const timeStr = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              const dateStr = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+              const loc = item.attributes?.field_location || item.attributes?.field_event_location || 'Online';
+              return {
+                id: item.id,
+                m: mon,
+                d: day,
+                title: item.attributes?.title || 'Community Event',
+                meta: `${dateStr} • ${timeStr}`,
+                loc: loc
+              };
+            });
+            setEvents(apiEvents);
+          } else {
+            setEvents([]);
+          }
+        } else {
+          setEvents([]);
+        }
+
+        setPeopleLoading(true);
+        const usrRes = await fetch(`${getApiUrl()}/jsonapi/user/user?sort=-created&page[limit]=10`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache' }
+        });
+        if (usrRes.ok) {
+          const usrJson = await usrRes.json();
+          if (usrJson.data?.length > 0) {
+            const colors = [
+              { bg: C.primarySoft, c: C.primary },
+              { bg: C.accentSoft, c: C.accent },
+              { bg: C.successSoft, c: C.success },
+              { bg: '#f1f5f9', c: '#334155' },
+              { bg: '#e0f2fe', c: '#0369a1' }
+            ];
+            
+const selfName = String(currentUser.name || '')
+  .trim()
+  .toLowerCase();
+
+const selfUsername = String(currentUser.username || '')
+  .trim()
+  .toLowerCase();
+
+const selfUid = String(currentUser.uid || '').trim();
+
+const selfUuid = String(currentUser.uuid || '')
+  .trim()
+  .toLowerCase();
+
+const apiPeople = usrJson.data
+  .filter(u => {
+
+    const username = String(
+      u.attributes?.name || ''
+    )
+      .trim()
+      .toLowerCase();
+
+    const displayName = String(
+      u.attributes?.display_name || ''
+    )
+      .trim()
+      .toLowerCase();
+
+    const uid = String(
+      u.attributes?.drupal_internal__uid ??
+      u.meta?.drupal_internal__target_id ??
+      ''
+    ).trim();
+
+    const uuid = String(
+      u.id || ''
+    )
+      .trim()
+      .toLowerCase();
+
+    // Remove Anonymous
+    if (!username || username === 'anonymous') {
+      return false;
+    }
+
+    // Remove logged-in user by display name
+    if (selfName && displayName === selfName) {
+      return false;
+    }
+
+    // Remove logged-in user by username
+    if (selfUsername && username === selfUsername) {
+      return false;
+    }
+
+    // Remove logged-in user by UID
+    if (selfUid && uid === selfUid) {
+      return false;
+    }
+
+    // Remove logged-in user by UUID
+    if (selfUuid && uuid === selfUuid) {
+      return false;
+    }
+
+    return true;
+  })
+              .slice(0, 20)
+              .map((item, idx) => {
+                const name = item.attributes.display_name || item.attributes.name;
+                const username = item.attributes.name;
+                const initials = name.substring(0, 2).toUpperCase();
+                const uid =
+                  item.attributes?.drupal_internal__uid ??
+                  item.meta?.drupal_internal__target_id ??
+                  null;
+                return { id: item.id, uid, name, username, i: initials, avatar: uid ? avatarProxyUrl({ uid }) : null, ...colors[idx % colors.length] };
+              });
+            setPeople(apiPeople);
+          } else {
+            setPeople([]);
+          }
+        } else {
+          setPeople([]);
+        }
+        setPeopleLoading(false);
+      } catch (err) { }
+    }
+    loadWidgetsData();
+  }, [authChecked, currentUser.name, currentUser.uuid, pathname, feedReloadKey]);
+
+  const loadMorePosts = useCallback(async () => {
+    if (loadingMoreRef.current || !hasMoreRef.current || !feedContextRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const batch = await fetchPostBatch(
+        textOffsetRef.current,
+        photoOffsetRef.current,
+        FEED_PAGE_SIZE,
+      );
+      Object.assign(feedContextRef.current.usersMap, batch.usersMap);
+      Object.assign(feedContextRef.current.filesMap, batch.filesMap);
+
+      const mapped = mapApiItemsToFeedPosts(
+        batch.items,
+        feedContextRef.current,
+        currentUser.name || 'admin',
+      );
+      setPosts((prev) => mergeFeedPosts(prev, mapped));
+
+      textOffsetRef.current += FEED_PAGE_SIZE;
+      photoOffsetRef.current += FEED_PAGE_SIZE;
+      setTextOffset(textOffsetRef.current);
+      setPhotoOffset(photoOffsetRef.current);
+
+      const more = batch.textCount >= FEED_PAGE_SIZE || batch.photoCount >= FEED_PAGE_SIZE;
+      hasMoreRef.current = more;
+      setHasMore(more);
+    } catch (err) {
+      console.error('LOAD MORE POSTS ERROR:', err);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [currentUser.name]);
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !hasMore || loadingInitial) return undefined;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) loadMorePosts();
+      },
+      { rootMargin: '200px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loadMorePosts, hasMore, loadingInitial, posts.length]);
+
+  const savePostsState = (updated) => {
+    setPosts(updated);
+  };
+  const showToast = (msg) => {
+    if (/fail|error|offline|not logged/i.test(msg)) toast.error(msg);
+    else toast.success(msg);
+  };
+
+  const handlePostReaction = async (postId, type) => {
+    const post = posts.find((p) => p.id === postId);
+    if (!post) return;
+    const isOwn = String(post.author || '').toLowerCase() === String(currentUser.name || '').toLowerCase();
+    if (type === 'like' && post.allowLikes === false && !isOwn) {
+      showToast('Likes are disabled on this post.');
+      return;
+    }
+
+    const postTitle = post ? (post.content.length > 30 ? post.content.substring(0, 30) + '...' : post.content) : 'a post';
+    const isRemoving = post.userReaction === type;
+
+    const updated = posts.map((p) => {
+      if (p.id !== postId) return p;
+      let likes = p.likesCount, loves = p.lovesCount, dislikes = p.dislikesCount;
+      if (isRemoving) {
+        if (type === 'like') likes = Math.max(0, likes - 1);
+        if (type === 'love') loves = Math.max(0, loves - 1);
+        if (type === 'dislike') dislikes = Math.max(0, dislikes - 1);
+        return { ...p, userReaction: null, likesCount: likes, lovesCount: loves, dislikesCount: dislikes };
+      }
+      if (type === 'like') likes++; if (type === 'love') loves++; if (type === 'dislike') dislikes++;
+      return { ...p, userReaction: type, likesCount: likes, lovesCount: loves, dislikesCount: dislikes };
+    });
+    savePostsState(updated);
+    showToast(isRemoving ? 'Removed reaction' : 'Reacted to post!');
+
+    if (type === 'like' && post.apiType) {
+      try {
+        const tokenRes = await fetch(`${getApiUrl()}/session/token`, { credentials: 'include' });
+        const csrfToken = await tokenRes.text();
+
+        const currentLoggedUser = currentUser.name || 'admin';
+
+        if (isRemoving) {
+          await fetch(`${getApiUrl()}/likes_proxy.php/${postId}`, {
+            method: 'DELETE', credentials: 'include',
+            headers: {
+              'X-CSRF-Token': csrfToken,
+              'X-Logged-In-User': currentLoggedUser
+            }
+          });
+        } else {
+          const body = { data: { type: 'vote--like', relationships: { entity_id: { data: { type: post.apiType, id: postId } } } } };
+          const res = await fetch(`${getApiUrl()}/likes_proxy.php`, {
+            method: 'POST', credentials: 'include',
+            headers: {
+              'Content-Type': 'application/vnd.api+json',
+              Accept: 'application/vnd.api+json',
+              'X-CSRF-Token': csrfToken,
+              'X-Logged-In-User': currentLoggedUser
+            },
+            body: JSON.stringify(body)
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => null);
+            const errMsg = errData?.errors?.[0]?.detail || res.statusText || 'Forbidden/Access Denied';
+            showToast(`Like Database Error: ${errMsg}`);
+            setPosts(prev => prev.map(p => p.id === postId ? {
+              ...p,
+              userReaction: null,
+              likesCount: Math.max(0, p.likesCount - 1)
+            } : p));
+          }
+        }
+      } catch (e) {
+        console.error('Like API failed', e);
+        showToast('Backend Offline: Like saved locally only.');
+      }
+    }
+
+    const actionText = type === 'like' ? 'liked the post' : type === 'love' ? 'loved the post' : 'disliked the post';
+    if (!isRemoving) {
+      recordActivityLog(currentUser.name, actionText + ':', postTitle, 'like', post.image || null);
+    }
+   async function recordActivityLog(
+    user,
+    action,
+    target,
+    icon = 'zap',
+     postImage = null
+) {
+    try {
+
+        const cleanUser = String(user || 'Someone').trim();
+        const cleanAction = String(action || 'performed an action').trim();
+        const cleanTarget = String(target || '').trim();
+
+        let text = `${cleanUser} ${cleanAction}`;
+
+        if (cleanTarget) {
+            text += ` "${cleanTarget}"`;
+        }
+
+        if (postImage) {
+            text += ` [img:${postImage}]`;
+        }
+
+        console.log('ACTIVITY TEXT:', text);
+
+        const res = await fetch(
+            `${getApiUrl()}/activity_proxy.php`,
+            {
+                method: 'POST',
+
+                credentials: 'include',
+
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                },
+
+                body: JSON.stringify({
+                    message: text,
+                    output: text
+                })
+            }
+        );
+
+        const result = await res.json();
+
+        console.log(
+            'ACTIVITY CREATE RESPONSE:',
+            result
+        );
+
+        if (!res.ok) {
+
+            console.error(
+                'Activity API error:',
+                result
+            );
+
+            return false;
+        }
+
+        return true;
+
+    } catch (error) {
+
+        console.error(
+            'Activity log failed:',
+            error
+        );
+
+        return false;
+    }
+}
+    if (!isRemoving && (type === 'like' || type === 'love')) {
+      const isOwn = String(post.author || '').toLowerCase() === String(currentUser.name || '').toLowerCase();
+      sendNotification('create_like_node_or_post', `${currentUser.name} ${actionText} "${postTitle}"`, isOwn ? null : post.authorDrupalUid);
+    }
+  };
+
+  const handlePublishPost = async (e, override = null) => {
+    e?.preventDefault();
+    const textToPost = override?.text != null ? String(override.text) : newPostText;
+    const filesToPost = override?.files != null ? override.files : newPostFiles;
+    const reportProgress = typeof override?.onProgress === 'function' ? override.onProgress : null;
+
+    if (!String(textToPost || '').trim() && filesToPost.length === 0) {
+      showToast('Please enter some text or select a photo/video.');
+      return;
+    }
+
+    try {
+      reportProgress?.({ label: 'Checking session…', percent: 0 });
+      await assertAuthenticated(getApiUrl());
+
+      reportProgress?.({ label: 'Preparing…', percent: 1 });
+      const tokenRes = await fetch(`${getApiUrl()}/session/token`, { credentials: 'include' });
+      const token = await tokenRes.text();
+      const imageIds = [];
+      const videoIds = [];
+
+      const hasVideo = filesToPost.some((f) => isVideoFile(f));
+      if (hasVideo) {
+        reportProgress?.({ label: 'Preparing video…', percent: 2 });
+        await ensurePostVideoField(getApiUrl());
+      }
+
+      if (filesToPost.length > 0) {
+        const total = filesToPost.length;
+        for (let i = 0; i < filesToPost.length; i += 1) {
+          const file = filesToPost[i];
+          const fileLabel = `Uploading ${i + 1}/${total}`;
+          reportProgress?.({
+            label: `${fileLabel}…`,
+            percent: Math.round((i / total) * 90),
+            fileIndex: i,
+            fileTotal: total,
+            filePercent: 0,
+          });
+          const onFileProgress = (pct) => {
+            const overall = Math.round(((i + pct / 100) / total) * 90);
+            reportProgress?.({
+              label: `${fileLabel}… ${pct}%`,
+              percent: overall,
+              fileIndex: i,
+              fileTotal: total,
+              filePercent: pct,
+            });
+          };
+          if (isVideoFile(file)) {
+            const id = await uploadPostBinary(getApiUrl(), 'field_post_video', file, token, {
+              onProgress: onFileProgress,
+            });
+            videoIds.push(id);
+          } else {
+            const id = await uploadPostBinary(getApiUrl(), 'field_post_image', file, token, {
+              onProgress: onFileProgress,
+            });
+            imageIds.push(id);
+          }
+          reportProgress?.({
+            label: `${fileLabel}… done`,
+            percent: Math.round(((i + 1) / total) * 90),
+            fileIndex: i,
+            fileTotal: total,
+            filePercent: 100,
+          });
+        }
+      }
+
+      const isPhoto = imageIds.length > 0 || videoIds.length > 0;
+
+      const body = {
+        data: {
+          type: isPhoto ? 'post--photo' : 'post--post',
+          attributes: {
+            field_post: {
+              value: String(textToPost || '').trim() || (videoIds.length ? 'Shared a video' : 'Shared an image'),
+              format: 'basic_html'
+            },
+            field_visibility: postVisibility === '3' ? '2' : postVisibility
+          }
+        }
+      };
+
+      if (isPhoto) {
+        body.data.relationships = {};
+        if (imageIds.length > 0) {
+          body.data.relationships.field_post_image = {
+            data: imageIds.map(id => ({
+              type: 'file--file',
+              id
+            }))
+          };
+        }
+        if (videoIds.length > 0) {
+          body.data.relationships.field_post_video = {
+            data: videoIds.map(id => ({
+              type: 'file--file',
+              id
+            }))
+          };
+        }
+      }
+
+      reportProgress?.({ label: 'Publishing…', percent: 95 });
+      const res = await fetch(`${getApiUrl()}/jsonapi/post/${isPhoto ? 'photo' : 'post'}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/vnd.api+json', Accept: 'application/vnd.api+json', 'X-CSRF-Token': token },
+        body: JSON.stringify(body)
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        console.error('Failed to post to API', errJson);
+        let errMsg = errJson?.errors?.[0]?.detail || 'Unknown error occurred while posting.';
+        if (/add post entities/i.test(errMsg)) {
+          errMsg = 'Sign in again to upload';
+        }
+        const apiErr = new Error(errMsg);
+        apiErr.__toasted = true;
+        const friendly = friendlyMediaError(apiErr);
+        setToastMsg(friendly);
+        setTimeout(() => setToastMsg(''), 6000);
+        throw apiErr;
+      }
+
+      const json = await res.json();
+      reportProgress?.({ label: 'Uploaded!', percent: 100 });
+
+      // Only clear composer / close modal after a successful create.
+      setNewPostText('');
+      setNewPostImages([]);
+      setNewPostFiles([]);
+      setNewImageUrlInput('');
+      setShowMediaModal(false);
+      showToast('Post published successfully!');
+
+      const preview =
+        String(textToPost || '').trim() ||
+        (videoIds.length ? 'Shared a video' : isPhoto ? 'Shared an image' : 'Shared an update');
+      recordActivityLog(
+        currentUser.name,
+        'created a new post:',
+        preview.length > 30 ? preview.substring(0, 30) + '...' : preview,
+        'edit',
+        null
+      );
+      notifyFollowers(
+        'create_post_profile',
+        `${currentUser.name} created a new post: "${preview.length > 30 ? preview.substring(0, 30) + '...' : preview}"`
+      );
+
+      const realId = json.data?.id;
+      if (realId && postVisibility === '3') {
+        fetch(`${getApiUrl()}/post_meta_proxy.php`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ id: realId, visibility: 'following' }),
+        }).catch(() => {});
+      }
+
+      // Reload feed so media uses post_image.php URLs (not blob: previews).
+      setFeedReloadKey((k) => k + 1);
+    } catch (err) {
+      console.error('API Error during post publish', err);
+      if (!err?.__toasted) {
+        const friendly = friendlyMediaError(err);
+        setToastMsg(friendly);
+        setTimeout(() => setToastMsg(''), 5000);
+      }
+      throw err;
+    }
+  };
+
+  const handleAddComment = async (postId, parentCommentId = null) => {
+    const text = commentInputs[postId];
+    if (!text?.trim()) return;
+    const post = posts.find((p) => p.id === postId);
+    if (!post) return;
+    const isOwn = String(post.author || '').toLowerCase() === String(currentUser.name || '').toLowerCase();
+    if (post.allowComments === false && !isOwn) {
+      showToast('Comments are disabled on this post.');
+      return;
+    }
+    const parentId = parentCommentId || (replyTo?.postId === postId ? replyTo.commentId : null) || null;
+    const tempCommentId = 'c-' + Date.now();
+    const newComment = {
+      id: tempCommentId,
+      author: currentUser.name,
+      avatar: currentUser.avatar || null,
+      initials: currentUser.initials,
+      text: text.trim(),
+      parentId: parentId,
+    };
+    const updated = posts.map((p) => p.id === postId ? {
+      ...p, commentsCount: p.commentsCount + 1,
+      comments: [...(p.comments || []), newComment]
+    } : p);
+    savePostsState(updated);
+    setCommentInputs({ ...commentInputs, [postId]: '' });
+    setReplyTo(null);
+    showToast(parentId ? 'Reply added!' : 'Comment added!');
+
+    recordActivityLog(
+      currentUser.name,
+      parentId ? 'replied on a comment:' : 'commented on the post:',
+      text.length > 30 ? text.substring(0, 30) + '...' : text,
+      'comment',
+      post.image
+    );
+    sendNotification(
+      'create_comment_author_node_post',
+      `${currentUser.name} ${parentId ? 'replied on' : 'commented on'} a post: "${text.length > 30 ? text.substring(0, 30) + '...' : text}"`,
+      isOwn ? null : post.authorDrupalUid
+    );
+    if (parentId) {
+      const parentComment = (post.comments || []).find((c) => c.id === parentId);
+      const parentAuthorUid = parentComment?.authorDrupalUid || parentComment?.uid || null;
+      if (
+        parentAuthorUid &&
+        String(parentAuthorUid) !== String(post.authorDrupalUid || '') &&
+        String(parentComment?.author || '').toLowerCase() !== String(currentUser.name || '').toLowerCase()
+      ) {
+        sendNotification(
+          'create_comment_author_node_post',
+          `${currentUser.name} replied to your comment: "${text.length > 30 ? text.substring(0, 30) + '...' : text}"`,
+          parentAuthorUid
+        );
+      }
+    }
+
+    if (post.apiType) {
+      try {
+        const tokenRes = await fetch(`${getApiUrl()}/session/token`, { credentials: 'include' });
+        const csrfToken = await tokenRes.text();
+        const relationships = {
+          entity_id: { data: { type: post.apiType, id: postId } }
+        };
+        if (parentId) {
+          relationships.pid = { data: { type: 'comment--post_comment', id: parentId } };
+        }
+        const body = {
+          data: {
+            type: 'comment--post_comment',
+            attributes: {
+              field_comment_body: { value: text.trim(), format: 'basic_html' },
+              entity_type: 'post',
+              field_name: 'field_post_comments'
+            },
+            relationships
+          }
+        };
+        const res = await fetch(`${getApiUrl()}/jsonapi/comment/post_comment`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/vnd.api+json',
+            'Accept': 'application/vnd.api+json',
+            'X-CSRF-Token': csrfToken
+          },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => null);
+          const errMsg = errData?.errors?.[0]?.detail || res.statusText || 'Forbidden/Access Denied';
+          showToast(`Backend Sync Failed: ${errMsg}`);
+          setPosts(prev => prev.map(p => p.id === postId ? {
+            ...p, commentsCount: Math.max(0, p.commentsCount - 1),
+            comments: p.comments.filter(c => c.id !== tempCommentId)
+          } : p));
+        } else {
+          const json = await res.json();
+          const realCommentId = json.data?.id;
+          if (realCommentId) {
+            setPosts(prev => prev.map(p => p.id === postId ? {
+              ...p,
+              comments: p.comments.map(c => c.id === tempCommentId ? { ...c, id: realCommentId } : c)
+            } : p));
+          }
+        }
+      } catch (e) {
+        console.error('Comment API failed', e);
+        showToast('Backend Offline: Comment saved locally only.');
+      }
+    } else {
+      showToast('Local Post: Comment saved in browser session only.');
+    }
+  };
+
+  const renderCommentThread = (comment, postId, depth = 0) => (
+    <div key={comment.id} style={{ marginLeft: depth > 0 ? Math.min(depth * 18, 54) : 0 }}>
+      <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+        <SafeAvatar
+          src={comment.avatar}
+          alt={comment.author}
+          style={{ width: '28px', height: '28px', borderRadius: '50%' }}
+          fallback={<div style={{ ...S.avatarBlue, width: '28px', height: '28px', fontSize: '10px' }}>{comment.initials || 'U'}</div>}
+        />
+        <div style={{ backgroundColor: depth > 0 ? C.primarySoft : '#f8fbff', padding: '8px 12px', borderRadius: '10px', flex: 1, borderLeft: depth > 0 ? `3px solid ${C.primarySoft}` : 'none' }}>
+          <span style={{ fontWeight: 800, fontSize: '12px', display: 'block' }}>{comment.author}</span>
+          <span style={{ fontSize: '13px', color: '#334155' }}>{renderContentWithTags(comment.text)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setOpenCommentPostId(postId);
+              setReplyTo({ postId, commentId: comment.id, author: comment.author });
+            }}
+            style={{
+              marginTop: '6px', background: 'none', border: 'none', padding: 0,
+              color: C.primary, fontSize: '12px', fontWeight: 700, cursor: 'pointer',
+              display: 'inline-flex', alignItems: 'center', gap: '4px'
+            }}
+          >
+            <CornerDownRight size={12} /> Reply
+          </button>
+        </div>
+      </div>
+      {(comment.replies || []).length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}>
+          {comment.replies.map((r) => renderCommentThread(r, postId, depth + 1))}
+        </div>
+      )}
+    </div>
+  );
+
+ async function recordActivityLog(user, action, target, icon = 'zap', postImage = null) {
+  try {
+    let text = `${user} ${action} "${target}"`;
+
+    if (postImage) {
+      text += ` [img:${postImage}]`;
+    }
+
+    const res = await fetch(`${getApiUrl()}/activity_proxy.php`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        message: text,
+        output: text
+      })
+    });
+
+    const result = await res.json();
+
+    console.log('ACTIVITY CREATE RESPONSE:', result);
+
+    if (!res.ok) {
+      console.error('Activity API error:', result);
+    }
+
+  } catch (err) {
+    console.error('Activity log failed:', err);
+  }
+}
+
+  const deletePost = async (id) => {
+    const post = posts.find((p) => p.id === id);
+    if (!post) return;
+    if (!isPostOwner(post, currentUser)) {
+      showToast('You can only delete your own posts.');
+      return;
+    }
+    if (!confirm('Delete this post?')) return;
+
+    const previous = posts;
+    const postTitle = post.content.length > 30 ? post.content.substring(0, 30) + '...' : post.content;
+    savePostsState(posts.filter((p) => p.id !== id));
+
+    try {
+      if (post.apiType || post.id) {
+        const res = await deletePostEntity({
+          apiBase: getApiUrl(),
+          id,
+          type: post.apiType || 'post--post',
+        });
+        if (!res.ok && res.status !== 204) {
+          savePostsState(previous);
+          showToast('Could not delete post. Please try again.');
+          return;
+        }
+      }
+      showToast('Post deleted');
+      recordActivityLog(currentUser.name, 'deleted a post:', postTitle, 'delete');
+    } catch (e) {
+      console.error('Delete failed', e);
+      savePostsState(previous);
+      showToast('Could not delete post. Please try again.');
+    }
+  };
+
+  const handleEditPostSubmit = async (id) => {
+    const post = posts.find((p) => p.id === id);
+    if (!post || !editPostText.trim()) return;
+    if (!isPostOwner(post, currentUser)) {
+      showToast('You can only edit your own posts.');
+      return;
+    }
+
+    const previous = posts;
+    const nextText = editPostText;
+    savePostsState(posts.map((p) => (p.id === id ? { ...p, content: nextText } : p)));
+    setEditPostId(null);
+
+    try {
+      if (post.apiType || post.id) {
+        const res = await patchPostText({
+          apiBase: getApiUrl(),
+          id,
+          type: post.apiType || 'post--post',
+          text: nextText,
+        });
+        if (!res.ok) {
+          savePostsState(previous);
+          showToast('Could not update post. Please try again.');
+          return;
+        }
+      }
+      showToast('Post updated');
+    } catch (e) {
+      console.error('Edit failed', e);
+      savePostsState(previous);
+      showToast('Could not update post. Please try again.');
+    }
+  };
+
+  const trends = ['#Innovation', '#CompanyNews', '#Leadership', '#Wellness', '#CustomerFirst', '#AI', '#Diversity'];
+
+  const handleFollowPerson = async (username) => {
+    const key = username.toLowerCase();
+    const personObj = people.find(p => (p.username || p.name).toLowerCase() === key);
+    const targetUuid = personObj?.id;
+    const uuidKey = (targetUuid || '').toLowerCase();
+
+    const isCurrentlyFollowing = followingPeople[key] || (uuidKey && followingPeople[uuidKey]);
+    const nextState = !isCurrentlyFollowing;
+    setFollowingPeople(prev => {
+      const next = { ...prev };
+      if (key) next[key] = nextState;
+      if (uuidKey) next[uuidKey] = nextState;
+      return next;
+    });
+    if (targetUuid) {
+      followUser({
+        targetUuid,
+        targetUid: personObj?.uid,
+        targetName: username,
+        follow: nextState
+      }).catch((err) => {
+        console.error('Drupal follow sync failed:', err);
+        setFollowingPeople(prev => {
+          const next = { ...prev };
+          if (key) next[key] = !nextState;
+          if (uuidKey) next[uuidKey] = !nextState;
+          return next;
+        });
+      });
+    }
+    if (nextState) {
+      sendNotification('join_to_group', `${currentUser.name} is now following you`, personObj?.uid);
+    }
+  };
+
+
+  if (!authChecked) return null;
+
+  return (
+    <AppShell>
+      {recognitionGreeting && (
+        <div
+          role="dialog"
+          aria-label="Recognition greeting"
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', zIndex: 2000,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
+          }}
+          onClick={() => {
+            try {
+              const raw = window.localStorage.getItem('openserver_recognition_seen_v1');
+              const seen = raw ? JSON.parse(raw) : [];
+              if (recognitionGreeting.id && !seen.includes(recognitionGreeting.id)) {
+                window.localStorage.setItem('openserver_recognition_seen_v1', JSON.stringify([...seen, recognitionGreeting.id]));
+              }
+            } catch (_) { /* ignore */ }
+            setRecognitionGreeting(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#fff', borderRadius: 24, padding: '32px 28px', maxWidth: 440, width: '100%',
+              textAlign: 'center', boxShadow: '0 24px 60px rgba(0,0,0,0.25)', position: 'relative',
+            }}
+          >
+            <button
+              aria-label="Dismiss greeting"
+              onClick={() => {
+                try {
+                  const raw = window.localStorage.getItem('openserver_recognition_seen_v1');
+                  const seen = raw ? JSON.parse(raw) : [];
+                  if (recognitionGreeting.id && !seen.includes(recognitionGreeting.id)) {
+                    window.localStorage.setItem('openserver_recognition_seen_v1', JSON.stringify([...seen, recognitionGreeting.id]));
+                  }
+                } catch (_) { /* ignore */ }
+                setRecognitionGreeting(null);
+              }}
+              style={{ position: 'absolute', top: 12, right: 12, border: 'none', background: '#f1f5f9', borderRadius: 10, width: 32, height: 32, cursor: 'pointer' }}
+            >
+              <X size={16} />
+            </button>
+            <div style={{ width: 64, height: 64, borderRadius: '50%', background: '#fef3c7', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+              <Trophy size={32} />
+            </div>
+            <h2 style={{ margin: '0 0 8px', fontSize: 22, color: C.heading }}>Congratulations!</h2>
+            <p style={{ margin: '0 0 12px', color: C.muted, fontSize: 14, fontWeight: 600 }}>
+              You were recognized{recognitionGreeting.sender ? ` by ${recognitionGreeting.sender}` : ''}
+              {recognitionGreeting.badge ? ` — ${recognitionGreeting.badge}` : ''}.
+            </p>
+            {recognitionGreeting.message && (
+              <p style={{ margin: 0, color: C.heading, fontSize: 15, lineHeight: 1.5 }}>"{recognitionGreeting.message}"</p>
+            )}
+          </div>
+        </div>
+      )}
+      <div style={{ ...S.pageGrid, gridTemplateColumns: isMobile ? '1fr' : '1fr 360px', gap: isMobile ? '16px' : '24px' }}>
+        {/* CENTER */}
+        <div style={S.centerCol}>
+          <div style={S.hero}>
+            <div>
+              <div style={S.heroKicker}>Good Morning, {currentUser.name.split(' ')[0]}!</div>
+              <h1 style={S.heroTitle}>Welcome back! Let&apos;s make today productive and impactful.</h1>
+              <div style={S.heroDate}>
+                {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.9 }}>
+              <Globe size={72} color="#fff" strokeWidth={1.2} />
+            </div>
+          </div>
+
+          {/* Composer */}
+          <div style={S.card}>
+            <div style={{ display: 'flex', gap: '14px', alignItems: 'center', marginBottom: '14px' }}>
+              {currentUser.avatar ? (
+                <SafeAvatar
+                  src={currentUser.avatar}
+                  alt={currentUser.name}
+                  style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                  fallback={<div style={S.avatarBlue}>{currentUser.initials}</div>}
+                />
+              ) : (
+                <div style={S.avatarBlue}>{currentUser.initials}</div>
+              )}
+              <input value={newPostText} onChange={(e) => setNewPostText(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handlePublishPost(e)}
+                placeholder="Share an update with your team..." style={S.composerInput} />
+            </div>
+            <div style={S.composerActions}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button type="button" onClick={() => setShowMediaModal(true)} style={S.chip}><Image size={14} style={{ marginRight: '5px' }} />Photo / Video</button>
+                <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><Smile size={14} style={{ marginRight: '5px' }} />Feeling / Activity</button>
+                <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><MapPin size={14} style={{ marginRight: '5px' }} />Check-in</button>
+                <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><UserPlus size={14} style={{ marginRight: '5px' }} />Tag People</button>
+              </div>
+              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative' }}>
+                  <button
+                    onClick={() => setIsVisibilityMenuOpen(!isVisibilityMenuOpen)}
+                    style={{
+                      padding: '8px 16px', borderRadius: '20px', border: `1px solid ${C.border}`,
+                      backgroundColor: C.primarySoft, fontSize: '13px', fontWeight: 600,
+                      color: C.heading, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px'
+                    }}
+                  >
+                    
+                    <ChevronDown size={14} color={C.muted} />
+                  </button>
+                  {isVisibilityMenuOpen && (
+                    <div style={{
+                      position: 'absolute', bottom: '100%', left: '0', marginBottom: '8px',
+                      backgroundColor: '#fff', border: `1px solid ${C.border}`, borderRadius: '12px',
+                      boxShadow: '0 10px 25px rgba(0,0,0,0.1)', overflow: 'hidden', minWidth: '180px', zIndex: 100
+                    }}>
+                      <div onClick={() => { setPostVisibility('1'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', borderBottom: `1px solid ${C.borderLight}`, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '1' ? 700 : 500, backgroundColor: postVisibility === '1' ? C.primarySoft : '#fff', color: C.heading }}><Globe size={15} /> Public</div>
+                      <div onClick={() => { setPostVisibility('3'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '3' ? 700 : 500, backgroundColor: postVisibility === '3' ? C.primarySoft : '#fff', color: C.heading }}><Users size={15} /> Following Users</div>
+                    </div>
+                  )}
+                </div>
+                <button
+  type="button"
+  onClick={handlePublishPost}
+  style={S.postBtn}
+>
+  Post
+</button>
+              </div>
+            </div>
+          </div>
+
+          {/* Posts — ONLY real database posts now */}
+          {loadingInitial && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {[1, 2, 3].map((n) => (
+                <div key={n} style={{ ...S.card, padding: '20px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '14px' }}>
+                    <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', flexShrink: 0 }} />
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ height: '12px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '40%' }} />
+                      <div style={{ height: '10px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '25%' }} />
+                    </div>
+                  </div>
+                  <div style={{ height: '12px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '90%', marginBottom: '8px' }} />
+                  <div style={{ height: '12px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '70%' }} />
+                </div>
+              ))}
+            </div>
+          )}
+          {!loadingInitial && posts.length === 0 && (
+            <div style={{ ...S.card, textAlign: 'center', padding: '40px 20px', color: C.muted }}>
+              <div style={{ fontSize: '36px', marginBottom: '8px' }}>📰</div>
+              <div style={{ fontWeight: 700, color: C.heading }}>No posts yet</div>
+              <div style={{ fontSize: '13px', marginTop: '4px' }}>Be the first to share something!</div>
+            </div>
+          )}
+          {posts.map((post) => (
+            <article
+              key={post.id}
+              style={S.card}
+              onDoubleClick={(e) => {
+                if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT' || e.target.tagName === 'A' || e.target.tagName === 'TEXTAREA') return;
+                const isOwn = String(post.author || '').toLowerCase() === String(currentUser.name || '').toLowerCase();
+                if (post.allowLikes === false && !isOwn) return;
+                if (post.userReaction !== 'like') {
+                  handlePostReaction(post.id, 'like');
+                }
+                setLikedAnimationPostId(post.id);
+                setTimeout(() => setLikedAnimationPostId(null), 800);
+              }}
+            >
+              <div style={S.postHead}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <SafeAvatar
+                    src={post.avatar}
+                    alt={post.author}
+                    style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover' }}
+                    fallback={<div style={S.avatarBlue}>{post.initials || 'CM'}</div>}
+                  />
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <a
+                        href={`/profile?username=${encodeURIComponent(post.author)}`}
+                        style={{ fontWeight: 800, fontSize: '14px', color: 'inherit', textDecoration: 'none', cursor: 'pointer' }}
+                        onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'}
+                        onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}
+                      >
+                        {post.author}
+                      </a>
+                      <span style={S.roleTag}>{post.role}</span>
+                    </div>
+                    <span style={{ fontSize: '11px', color: C.faint }}>{post.time}</span>
+                  </div>
+                </div>
+                {isPostOwner(post, currentUser) && editPostId !== post.id && (
+                  <div style={{ display: 'flex', gap: '6px', marginLeft: 'auto', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      title="Edit"
+                      onClick={() => {
+                        setEditPostId(post.id);
+                        setEditPostText(post.content || '');
+                      }}
+                      style={{
+                        border: `1px solid ${C.borderLight}`,
+                        background: '#fff',
+                        color: C.muted,
+                        borderRadius: 8,
+                        padding: '6px 8px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      title="Delete"
+                      onClick={() => deletePost(post.id)}
+                      style={{
+                        border: `1px solid ${C.borderLight}`,
+                        background: '#fff',
+                        color: '#b91c1c',
+                        borderRadius: 8,
+                        padding: '6px 8px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
+              {post.tag && post.tag !== 'UPDATE' && post.tag !== 'NEW' && (
+                <span style={S.badgePurple}>{post.tag}</span>
+              )}
+              {editPostId === post.id ? (
+                <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <textarea value={editPostText} onChange={(e) => setEditPostText(e.target.value)} style={{ width: '100%', minHeight: '60px', borderRadius: '8px', border: `1px solid ${C.borderLight}`, padding: '8px' }} />
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                    <button onClick={() => setEditPostId(null)} style={{ padding: '6px 12px', borderRadius: '8px', border: `1px solid ${C.borderLight}`, backgroundColor: '#fff', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>Cancel</button>
+                    <button onClick={() => handleEditPostSubmit(post.id)} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: G.brand, color: '#fff', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>Save</button>
+                  </div>
+                </div>
+              ) : (
+                <p style={S.postBody}>{renderContentWithTags(post.content)}</p>
+              )}
+              {((post.images?.length ? post.images : post.image ? [post.image] : []).length > 0 || (post.videos || []).length > 0) && (
+                <div style={{ ...S.media, position: 'relative', cursor: 'pointer', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {(post.images?.length ? post.images : post.image ? [post.image] : []).map((img, idx) => (
+                    <div key={`img-${idx}`} style={{ position: 'relative', flex: (post.images?.length || 0) + (post.videos?.length || 0) > 1 ? '1 1 45%' : '1 1 100%', minWidth: (post.images?.length || 0) + (post.videos?.length || 0) > 1 ? '220px' : '100%' }}>
+                      <img src={img} alt="Media" style={{ ...S.mediaImg, width: '100%', height: (post.images?.length || 0) + (post.videos?.length || 0) > 1 ? '220px' : 'auto', objectFit: (post.images?.length || 0) + (post.videos?.length || 0) > 1 ? 'cover' : 'contain' }} />
+                    </div>
+                  ))}
+                  {(post.videos || []).map((vid, idx) => {
+                    const multi = (post.images?.length || 0) + (post.videos?.length || 0) > 1;
+                    return (
+                      <div
+                        key={`vid-${idx}`}
+                        style={{
+                          position: 'relative',
+                          flex: multi ? '1 1 45%' : '1 1 100%',
+                          minWidth: multi ? '220px' : '100%',
+                          display: 'flex',
+                          justifyContent: 'center',
+                          background: '#000',
+                          borderRadius: 8,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <video
+                          key={vid}
+                          src={vid}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          style={{
+                            ...S.mediaImg,
+                            width: multi ? '100%' : 'auto',
+                            maxWidth: '100%',
+                            maxHeight: multi ? '280px' : '70vh',
+                            margin: '0 auto',
+                            objectFit: 'contain',
+                            background: '#000',
+                            display: 'block',
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                  {likedAnimationPostId === post.id && (
+                    <div style={{
+                      position: 'absolute',
+                      top: '50%',
+                      left: '50%',
+                      transform: 'translate(-50%, -50%)',
+                      zIndex: 10,
+                      animation: 'heart-pop 0.8s ease-out forwards',
+                      pointerEvents: 'none',
+                      color: '#ef4444'
+                    }}>
+                      <svg width="80" height="80" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                        <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+                      </svg>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div style={S.actions}>
+                {(() => {
+                  const isOwn = String(post.author || '').toLowerCase() === String(currentUser.name || '').toLowerCase();
+                  const likesOn = post.allowLikes !== false || isOwn;
+                  const commentsOn = post.allowComments !== false || isOwn;
+                  return (
+                    <>
+                <button
+                  disabled={!likesOn}
+                  onClick={() => likesOn && handlePostReaction(post.id, 'like')}
+                  style={post.userReaction === 'like' ? { ...S.actionPill, color: C.primary, fontWeight: 800, backgroundColor: C.primarySoft, borderColor: C.border, opacity: likesOn ? 1 : 0.45 } : { ...S.actionPill, opacity: likesOn ? 1 : 0.45, cursor: likesOn ? 'pointer' : 'not-allowed' }}
+                >
+                  <ThumbsUp size={15} fill={post.userReaction === 'like' ? C.primary : 'none'} style={{ marginRight: '6px' }} />
+                  {likesOn ? (post.userReaction === 'like' ? 'Liked' : 'Like') : 'Likes off'} ({post.likesCount})
+                </button>
+                <button
+                  disabled={!commentsOn}
+                  onClick={() => commentsOn && setOpenCommentPostId(openCommentPostId === post.id ? null : post.id)}
+                  style={{ ...S.actionPill, opacity: commentsOn ? 1 : 0.45, cursor: commentsOn ? 'pointer' : 'not-allowed' }}
+                >
+                  <MessageCircle size={15} style={{ marginRight: '6px' }} />
+                  {commentsOn ? 'Comment' : 'Comments off'} ({post.commentsCount})
+                </button>
+                    </>
+                  );
+                })()}
+              </div>
+              {openCommentPostId === post.id && (
+                <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: `1px solid ${C.borderLight}` }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '12px' }}>
+                    {nestComments(post.comments || []).map((c) => renderCommentThread(c, post.id, 0))}
+                  </div>
+                  {replyTo?.postId === post.id && (
+                    <div style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                      marginBottom: '8px', padding: '6px 10px', borderRadius: '8px',
+                      background: C.primarySoft, fontSize: '12px', color: C.heading, fontWeight: 600
+                    }}>
+                      <span>Replying to {replyTo.author}</span>
+                      <button
+                        type="button"
+                        onClick={() => setReplyTo(null)}
+                        style={{ background: 'none', border: 'none', color: C.primary, fontWeight: 800, cursor: 'pointer', fontSize: '12px' }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input value={commentInputs[post.id] || ''}
+                      onChange={(e) => setCommentInputs({ ...commentInputs, [post.id]: e.target.value })}
+                      onKeyDown={(e) => e.key === 'Enter' && handleAddComment(post.id)}
+                      placeholder={replyTo?.postId === post.id ? `Reply to ${replyTo.author}...` : 'Write a comment...'}
+                      style={S.textInput} />
+                    <button onClick={() => handleAddComment(post.id)} style={S.postBtn}>
+                      {replyTo?.postId === post.id ? 'Reply' : 'Send'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </article>
+          ))}
+          {!loadingInitial && hasMore && (
+            <div ref={loadMoreRef} style={{ padding: '24px', textAlign: 'center', color: C.muted, fontSize: '14px' }}>
+              {loadingMore ? 'Loading more posts…' : ''}
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT WIDGETS */}
+        <div style={S.rightWidgets}>
+          <div style={S.widgetCard}>
+            <div style={S.widgetHead}>
+              <span style={S.widgetTitle}>Trending Topics</span>
+            </div>
+            {[
+              { tag: '#Teamwork', count: '142 posts' },
+              { tag: '#Innovation', count: '98 posts' },
+              { tag: '#CompanyCulture', count: '76 posts' },
+              { tag: '#Leadership', count: '54 posts' },
+            ].map((t, idx, arr) => (
+              <div
+                key={t.tag}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  padding: '12px 0',
+                  borderBottom: idx < arr.length - 1 ? `1px solid ${C.borderLight}` : 'none',
+                  fontSize: '14px',
+                  fontWeight: 600,
+                  color: C.heading,
+                }}
+              >
+                <span>{t.tag}</span>
+                <span style={{ color: C.muted, fontWeight: 500 }}>{t.count}</span>
+              </div>
+            ))}
+          </div>
+
+          <div style={S.widgetCard}>
+            <div style={S.widgetHead}>
+              <span style={S.widgetTitle}>Upcoming Birthdays</span>
+              {!birthdaysLoading && birthdays.length > 0 && (
+                <span style={{ fontSize: '12px', color: C.muted, fontWeight: 600 }}>{birthdays.length}</span>
+              )}
+            </div>
+            {birthdaysLoading ? (
+              <div style={{ padding: '12px 0', fontSize: '13px', color: C.muted }}>Loading…</div>
+            ) : birthdays.length === 0 ? (
+              <div style={{ padding: '12px 0', fontSize: '13px', color: C.muted }}>No upcoming birthdays</div>
+            ) : (
+              <div style={{ maxHeight: '320px', overflowY: birthdays.length > 8 ? 'auto' : undefined }}>
+                {birthdays.map((b, idx, arr) => (
+                  <div
+                    key={b.id || `${b.name}-${b.day}`}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: '12px',
+                      padding: '10px 0',
+                      borderBottom: idx < arr.length - 1 ? `1px solid ${C.borderLight}` : 'none',
+                    }}
+                  >
+                    <div style={{ ...S.avatarBlue, width: '38px', height: '38px', fontSize: '13px' }}>
+                      {(b.name || '?').charAt(0).toUpperCase()}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: '13px', fontWeight: 600, color: C.heading, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.name}</div>
+                      <div style={{ fontSize: '11px', color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{b.role}</div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', color: C.primary, fontWeight: 600, flexShrink: 0 }}>
+                      <Cake size={14} /> {b.date}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={S.widgetCard}>
+            <div style={S.widgetHead}>
+              <span style={S.widgetTitle}>People You May Know</span>
+              <a href="/search" style={{ fontSize: '12px', color: C.primary, fontWeight: 700, textDecoration: 'none' }}>View All</a>
+            </div>
+            {peopleLoading ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {[1, 2, 3].map(n => (
+                  <div key={n} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ width: '38px', height: '38px', borderRadius: '50%', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', flexShrink: 0 }} />
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ height: '12px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '70%' }} />
+                      <div style={{ height: '10px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '45%' }} />
+                    </div>
+                    <div style={{ width: '58px', height: '26px', borderRadius: '8px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', flexShrink: 0 }} />
+                  </div>
+                ))}
+              </div>
+            ) : people.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '18px 0', color: C.faint, fontSize: '13px' }}>
+                <div style={{ marginBottom: '6px', display: 'flex', justifyContent: 'center' }}><Users size={30} color={C.faint} /></div>
+                <div style={{ fontWeight: 600 }}>No users in database yet</div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {people.map((p) => (
+                  <div key={p.id || p.i} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <a href={`/profile?username=${encodeURIComponent(p.username || p.name)}`} style={{ textDecoration: 'none', flexShrink: 0 }}>
+                      <div style={{ width: '38px', height: '38px', borderRadius: '50%', backgroundColor: p.bg, color: p.c, fontWeight: 800, fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>{p.i}</div>
+                    </a>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <a href={`/profile?username=${encodeURIComponent(p.username || p.name)}`} style={{ textDecoration: 'none', color: 'inherit' }}>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: C.heading, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name || p.username}</div>
+                        <div style={{ fontSize: '11px', color: C.faint, fontWeight: 600 }}>@{p.username || p.i.toLowerCase()}</div>
+                      </a>
+                    </div>
+                    <button
+                      onClick={() => handleFollowPerson(p.username || p.name)}
+                      style={{
+                        flexShrink: 0,
+                        border: (followingPeople[(p.username || p.name).toLowerCase()] || followingPeople[(p.id || '').toLowerCase()]) ? `1.5px solid ${C.borderLight}` : 'none',
+                        background: (followingPeople[(p.username || p.name).toLowerCase()] || followingPeople[(p.id || '').toLowerCase()]) ? '#fff' : G.brand,
+                        color: (followingPeople[(p.username || p.name).toLowerCase()] || followingPeople[(p.id || '').toLowerCase()]) ? C.heading : '#fff',
+                        borderRadius: '14px', padding: '5px 12px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {(followingPeople[(p.username || p.name).toLowerCase()] || followingPeople[(p.id || '').toLowerCase()]) ? 'Following' : '+ Follow'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={S.widgetCard}>
+            <div style={S.widgetHead}>
+              <span style={S.widgetTitle}>Upcoming Events</span>
+              <a href="/events" style={{ fontSize: '12px', color: C.primary, fontWeight: 700, cursor: 'pointer', textDecoration: 'none' }}>View All</a>
+            </div>
+            {events.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '18px 0', color: C.faint, fontSize: '13px' }}>
+                <div style={{ marginBottom: '6px', display: 'flex', justifyContent: 'center' }}><Calendar size={30} color={C.faint} /></div>
+                <div style={{ fontWeight: 600 }}>No upcoming events</div>
+                <a href="/events" style={{ fontSize: '11px', color: C.primary, fontWeight: 700, textDecoration: 'none', marginTop: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}>Schedule one <ArrowRight size={14} /></a>
+              </div>
+            ) : (
+              events.map((ev) => (
+                <a key={ev.id || ev.title} href="/events" style={{ display: 'flex', gap: '12px', marginBottom: '14px', textDecoration: 'none', color: 'inherit' }}>
+                  <div style={S.dateBox}><span style={S.dateM}>{ev.m}</span><span style={S.dateD}>{ev.d}</span></div>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 800, color: C.heading }}>{ev.title}</div>
+                    <div style={{ fontSize: '11px', color: C.muted }}>{ev.meta}</div>
+                    <div style={{ fontSize: '11px', color: C.faint, display: 'flex', alignItems: 'center', gap: '4px' }}><MapPin size={11} /> {ev.loc}</div>
+                  </div>
+                </a>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      <button onClick={() => setShowMediaModal(true)} style={{ ...S.fab, bottom: isMobile ? '88px' : '28px', right: isMobile ? '16px' : '28px' }} aria-label="New post"><Plus size={26} /></button>
+      <MediaUploadModal
+        open={showMediaModal}
+        onClose={() => setShowMediaModal(false)}
+        initialCaption={newPostText}
+        showToast={showToast}
+        onShare={async ({ files, caption, onProgress }) => {
+          await handlePublishPost(null, { text: caption, files: files || [], onProgress });
+        }}
+      />
+    </AppShell>
+  );
+}
+
+/* ================= STYLES ================= */
+const S = {
+  wrap: { minHeight: '100vh', backgroundColor: C.bg, color: C.text, fontFamily: "var(--font-body), 'Inter', system-ui, sans-serif" },
+  toast: { position: 'fixed', bottom: '24px', right: '24px', backgroundColor: C.heading, color: '#fff', padding: '14px 24px', borderRadius: '8px', fontWeight: 600, fontSize: '14px', zIndex: 9999, boxShadow: STheme.cardHover },
+  pageGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr) 320px',
+    gap: '20px',
+    alignItems: 'start',
+    width: '100%',
+    maxWidth: '1200px',
+    margin: '0 auto',
+    padding: '0',
+    boxSizing: 'border-box',
+    minWidth: 0,
+  },
+  centerCol: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '20px',
+    minWidth: 0,
+    width: '100%',
+    boxSizing: 'border-box',
+  },
+  rightWidgets: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '16px',
+    minWidth: 0,
+    width: '100%',
+    boxSizing: 'border-box',
+  },
+
+  hero: { ...P.hero, borderRadius: '12px', padding: '28px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
+  heroKicker: { fontSize: '14px', color: 'rgba(255,255,255,0.9)', fontWeight: 600, marginBottom: '8px' },
+  heroTitle: { fontSize: '22px', fontWeight: 700, color: '#fff', margin: '0 0 10px', maxWidth: '520px', lineHeight: 1.4 },
+  heroDate: { fontSize: '13px', color: 'rgba(255,255,255,0.85)', fontWeight: 500 },
+
+  card: { ...P.card, padding: '20px' },
+
+  avatarBlue: { width: '48px', height: '48px', borderRadius: '50%', background: C.primary, color: '#fff', fontWeight: 700, fontSize: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  composerInput: { flex: 1, backgroundColor: '#fff', border: `1px solid ${C.border}`, borderRadius: '8px', padding: '12px 16px', fontSize: '14px', color: C.text, outline: 'none', boxSizing: 'border-box' },
+  photoPanel: { padding: '16px', backgroundColor: C.primarySoft, borderRadius: '8px', border: `1px solid ${C.borderLight}`, marginBottom: '16px' },
+  fileUploadBtn: { ...P.btnGhost, padding: '10px 16px', fontSize: '13px' },
+  textInput: { flex: 1, backgroundColor: '#fff', border: `1px solid ${C.border}`, borderRadius: '8px', padding: '10px 14px', fontSize: '14px', color: C.text, outline: 'none', boxSizing: 'border-box' },
+
+  composerActions: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', paddingTop: '14px', borderTop: `1px solid ${C.borderLight}` },
+  chip: { backgroundColor: 'transparent', border: 'none', borderRadius: '8px', padding: '8px 12px', fontSize: '13px', fontWeight: 500, color: C.muted, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' },
+  postBtn: { ...P.btn, padding: '8px 20px', fontSize: '14px' },
+
+  postHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' },
+  roleTag: { fontSize: '11px', color: C.primary, backgroundColor: C.primarySoft, padding: '3px 8px', borderRadius: '6px', fontWeight: 600 },
+  badgePurple: { display: 'inline-block', background: C.primary, color: '#fff', fontSize: '11px', fontWeight: 700, padding: '3px 10px', borderRadius: '6px', marginBottom: '12px', letterSpacing: '0.3px', textTransform: 'uppercase' },
+  postBody: { fontSize: '15px', color: C.text, lineHeight: 1.6, marginBottom: '16px', whiteSpace: 'pre-line' },
+  media: { borderRadius: '8px', overflow: 'hidden', marginBottom: '16px', maxHeight: '500px', backgroundColor: C.primarySoft, display: 'flex', justifyContent: 'center', alignItems: 'center' },
+  mediaImg: { maxWidth: '100%', maxHeight: '500px', objectFit: 'contain', display: 'block' },
+
+  actions: { display: 'flex', gap: '8px', paddingTop: '14px', borderTop: `1px solid ${C.borderLight}`, flexWrap: 'wrap' },
+  actionPill: { backgroundColor: 'transparent', border: 'none', borderRadius: '8px', padding: '8px 12px', fontSize: '13px', fontWeight: 500, color: C.muted, cursor: 'pointer', display: 'inline-flex', alignItems: 'center' },
+
+  widgetCard: { ...P.card, padding: '16px 18px' },
+  widgetHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' },
+  widgetTitle: { fontSize: '15px', fontWeight: 700, color: C.heading },
+  dateBox: { display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: '44px', padding: '6px 8px', borderRadius: '8px', backgroundColor: C.primary, color: '#fff' },
+  dateM: { fontSize: '10px', fontWeight: 700, textTransform: 'uppercase' },
+  dateD: { fontSize: '16px', fontWeight: 700 },
+
+  fab: { position: 'fixed', bottom: '35px', right: '40px', width: '56px', height: '56px', borderRadius: '50%', background: C.primary, color: '#fff', border: 'none', cursor: 'pointer', boxShadow: STheme.cardHover, zIndex: 99, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+};

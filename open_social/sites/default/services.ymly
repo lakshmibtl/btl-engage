@@ -1,0 +1,67 @@
+
+parameters:
+  security.enable_super_user: true
+  session.storage.options:
+    gc_probability: 1
+    gc_divisor: 100
+    gc_maxlifetime: 200000
+    cookie_lifetime: 2000000
+    cookie_samesite: Lax
+    sid_length: 48
+    sid_bits_per_character: 6
+    name_suffix: ''
+  twig.config:
+    debug: false
+    auto_reload: null
+    cache: true
+    allowed_file_extensions:
+    - css
+    - html
+    - js
+    - svg
+    - twig
+  renderer.config:
+    required_cache_contexts:
+    - languages:language_interface
+    - theme
+    - user.permissions
+    auto_placeholder_conditions:
+      max-age: 0
+      contexts:
+      - session
+      - user
+      tags: []
+    debug: false
+  http.response.debug_cacheability_headers: false
+  factory.keyvalue: {}
+  factory.keyvalue.expirable: {}
+  filter_protocols:
+  - http
+  - https
+  - ftp
+  - news
+  - nntp
+  - tel
+  - telnet
+  - mailto
+  - irc
+  - ssh
+  - sftp
+  - webcal
+  - rtsp
+  cors.config:
+    enabled: true
+    allowedHeaders:
+    - '*' 
+
+    allowedMethods:
+    - '*'
+    allowedOrigins:
+    - http://172.30.0.190:3002
+    - http://localhost:3002
+    allowedOriginsPatterns: []
+    exposedHeaders: false
+    maxAge: false
+    supportsCredentials: true
+  queue.config:
+    suspendMaximumWait: 30

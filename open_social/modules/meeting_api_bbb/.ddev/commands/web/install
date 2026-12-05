@@ -1,0 +1,18 @@
+#!/bin/bash
+
+## Description: Install Drupal and enable the module
+## Usage: install
+## Example: "ddev install"
+
+vendor/bin/drush site:install minimal install_configure_form.enable_update_status_emails=NULL --yes
+vendor/bin/drush pm:install toolbar field_ui --yes
+vendor/bin/drush theme:enable olivero claro --yes
+vendor/bin/drush config-set system.theme default olivero --yes
+vendor/bin/drush config-set system.theme admin claro --yes
+vendor/bin/drush config-set system.logging error_level verbose --yes
+vendor/bin/drush pm:install meeting_api_bbb --yes
+
+# Allow to enable tests modules.
+LINE='$settings["extension_discovery_scan_tests"] = TRUE;'
+FILE='web/sites/default/settings.php'
+grep -qF -- "$LINE" "$FILE" || echo "$LINE" >> "$FILE"

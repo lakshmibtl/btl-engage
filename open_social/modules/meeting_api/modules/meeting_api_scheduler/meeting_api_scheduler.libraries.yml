@@ -1,0 +1,19 @@
+fullcalendar:
+  remote: https://github.com/fullcalendar/fullcalendar
+  version: 6.1.19
+  license:
+    name: MIT
+    url: https://raw.githubusercontent.com/fullcalendar/fullcalendar/refs/tags/v6.1.19/LICENSE.md
+    gpl-compatible: true
+  js:
+    /libraries/fullcalendar/dist/index.global.min.js: { minified: true }
+
+period-schedule:
+  js:
+    js/period-schedule.js: {}
+  dependencies:
+    - core/drupal
+    - core/drupalSettings
+    - core/once
+    - core/jquery
+    - meeting_api_scheduler/fullcalendar

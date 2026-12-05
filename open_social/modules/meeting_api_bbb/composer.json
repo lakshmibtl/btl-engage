@@ -1,0 +1,29 @@
+{
+    "name": "drupal/meeting_api_bbb",
+    "description": "BigBlueButton implementation for Meeting API module",
+    "type": "drupal-module",
+    "require": {
+        "bigbluebutton/bigbluebutton-api-php": "^2.3",
+        "drupal/key": "^1.19",
+        "drupal/meeting_api": "^1.0.0-alpha3",
+        "firebase/php-jwt": "^7"
+    },
+    "require-dev": {
+        "drush/drush": "^12.5 || ^13",
+        "drupal/http_request_mock": "^1.2",
+        "ext-simplexml": "*"
+    },
+    "repositories": [
+        {
+            "type": "composer",
+            "url": "https://packages.drupal.org/8"
+        }
+    ],
+    "minimum-stability": "dev",
+    "config": {
+        "allow-plugins": {
+            "php-http/discovery": false,
+            "tbachert/spi": false
+        }
+    }
+}

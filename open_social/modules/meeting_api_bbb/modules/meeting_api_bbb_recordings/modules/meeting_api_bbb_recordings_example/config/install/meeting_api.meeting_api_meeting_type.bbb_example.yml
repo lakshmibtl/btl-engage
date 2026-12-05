@@ -1,0 +1,12 @@
+langcode: en
+status: true
+dependencies:
+  config:
+    - meeting_api.meeting_api_server.bbb_example_server
+  enforced:
+    module:
+      - meeting_api_bbb_recordings_example
+id: bbb_example
+label: BigBlueButton
+description: 'Example BigBlueButton meeting type.'
+server_id: bbb_example_server

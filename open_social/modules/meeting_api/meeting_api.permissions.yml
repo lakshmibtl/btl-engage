@@ -1,0 +1,12 @@
+administer meeting_api_server:
+  title: 'Administer Meeting API'
+  description: 'Create and configure Meeting API servers.'
+
+administer meeting_api_meeting types:
+  title: 'Administer meeting types'
+  description: 'Maintain the types of meeting entity.'
+  restrict access: true
+
+administer meeting_api_meeting entities:
+  title: 'Administer meetings'
+  description: 'Execute all CRUD operations on meeting entities.'

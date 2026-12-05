@@ -1,0 +1,5073 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import AppShell from '../../components/Appshell';
+import {
+  CalendarDays,
+  Clock,
+  Plus,
+  X,
+  Rocket,
+  Pencil,
+  Trash2,
+  Check,
+  Lightbulb
+} from 'lucide-react';
+
+import useResponsive from '../../lib/useResponsive';
+import { C, G, S, P } from '../../lib/theme';
+import { getApiUrl } from '../../lib/config';
+import { toast, apiErrorMessage } from '../../lib/toast';
+import { isAdminPortalRole } from '../../lib/authRole';
+import { fetchCurrentSessionUser } from '../../lib/session';
+import { notifyFollowers } from '../../lib/notifications';
+
+/** Build Drupal datetime value from date (YYYY-MM-DD) + time (HH:mm). */
+function eventDateTimeValue(dateStr, timeStr, fallbackTime = '09:00') {
+  const date = String(dateStr || '').trim();
+  if (!date) return '';
+  let time = String(timeStr || '').trim();
+  if (!time) time = fallbackTime;
+  // Accept HH:mm or HH:mm:ss
+  if (/^\d{1,2}:\d{2}$/.test(time)) {
+    time = `${time}:00`;
+  } else if (!/^\d{1,2}:\d{2}:\d{2}$/.test(time)) {
+    time = `${fallbackTime}:00`;
+  }
+  // Normalize to HH:mm:ss
+  const parts = time.split(':');
+  const hh = String(parts[0] || '0').padStart(2, '0');
+  const mm = String(parts[1] || '0').padStart(2, '0');
+  const ss = String(parts[2] || '0').padStart(2, '0');
+  return `${date}T${hh}:${mm}:${ss}`;
+}
+
+function extractTimeFromIso(iso) {
+  if (!iso || typeof iso !== 'string') return '';
+  const m = iso.match(/T(\d{2}:\d{2})/);
+  return m ? m[1] : '';
+}
+
+
+// ======================================================
+// CSRF TOKEN
+// ======================================================
+
+async function getCsrfToken() {
+
+  const response = await fetch(
+    `${getApiUrl()}/session/token`,
+    {
+      credentials: 'include',
+      cache: 'no-store',
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      'Could not get CSRF token'
+    );
+  }
+
+  return response.text();
+}
+
+
+// ======================================================
+// ACTIVITY LOG
+// ======================================================
+
+async function recordActivityLog(message) {
+
+  try {
+
+    const csrfToken =
+      await getCsrfToken();
+
+    await fetch(
+      `${getApiUrl()}/jsonapi/activity/activity`,
+      {
+        method: 'POST',
+
+        credentials: 'include',
+
+        headers: {
+          'Content-Type':
+            'application/vnd.api+json',
+
+          'Accept':
+            'application/vnd.api+json',
+
+          'X-CSRF-Token':
+            csrfToken
+        },
+
+        body: JSON.stringify({
+          data: {
+            type:
+              'activity--activity',
+
+            attributes: {
+              field_activity_message:
+                message,
+
+              field_activity_output:
+                message
+            }
+          }
+        })
+      }
+    );
+
+  } catch (err) {
+
+    console.error(
+      'Failed to post activity to Drupal:',
+      err
+    );
+
+  }
+
+}
+
+
+// ======================================================
+// MONTHS
+// ======================================================
+
+const monthNames = [
+  'JAN',
+  'FEB',
+  'MAR',
+  'APR',
+  'MAY',
+  'JUN',
+  'JUL',
+  'AUG',
+  'SEP',
+  'OCT',
+  'NOV',
+  'DEC'
+];
+
+
+// ======================================================
+// EVENTS PAGE
+// ======================================================
+
+export default function EventsPage() {
+
+  const {
+    isMobile
+  } = useResponsive();
+
+
+  // ====================================================
+  // EVENTS
+  // ====================================================
+
+  const [
+    events,
+    setEvents
+  ] = useState([]);
+
+
+  const [
+    loading,
+    setLoading
+  ] = useState(true);
+
+
+  const [
+    searchQuery,
+    setSearchQuery
+  ] = useState('');
+
+
+  const [
+    showCreateModal,
+    setShowCreateModal
+  ] = useState(false);
+
+
+  const [
+    editingEvent,
+    setEditingEvent
+  ] = useState(null);
+
+
+  // ====================================================
+  // EDIT STATE
+  // ====================================================
+
+  const [
+    editTitle,
+    setEditTitle
+  ] = useState('');
+
+
+  const [
+    editLocation,
+    setEditLocation
+  ] = useState('');
+
+
+  const [
+    editDate,
+    setEditDate
+  ] = useState('');
+
+
+  const [
+    editEndDate,
+    setEditEndDate
+  ] = useState('');
+
+
+  const [
+    editTime,
+    setEditTime
+  ] = useState('');
+
+  const [
+    editEndTime,
+    setEditEndTime
+  ] = useState('');
+
+
+  const [
+    editDuration,
+    setEditDuration
+  ] = useState('');
+
+
+  const [
+    editDescription,
+    setEditDescription
+  ] = useState('');
+
+
+  const [
+    editOrganizer,
+    setEditOrganizer
+  ] = useState('');
+
+
+  const [
+    editSaving,
+    setEditSaving
+  ] = useState(false);
+
+
+  const [
+    selectedCalendarDate,
+    setSelectedCalendarDate
+  ] = useState(null);
+
+
+  // ====================================================
+  // CREATE FORM STATE
+  // IMPORTANT: ALL EMPTY BY DEFAULT
+  // ====================================================
+
+  const [
+    newTitle,
+    setNewTitle
+  ] = useState('');
+
+
+  const [
+    newLocation,
+    setNewLocation
+  ] = useState('');
+
+
+  const [
+    newDate,
+    setNewDate
+  ] = useState('');
+
+
+  const [
+    newEndDate,
+    setNewEndDate
+  ] = useState('');
+
+
+  const [
+    newTime,
+    setNewTime
+  ] = useState('');
+const [
+  newEndTime,
+  setNewEndTime
+] = useState('');
+
+  const [
+    newDuration,
+    setNewDuration
+  ] = useState('');
+
+
+  const [
+    newOrganizer,
+    setNewOrganizer
+  ] = useState('');
+
+
+  const [
+    newTag,
+    setNewTag
+  ] = useState('');
+
+
+  const [
+    newDescription,
+    setNewDescription
+  ] = useState('');
+
+
+  const [
+    newImage,
+    setNewImage
+  ] = useState('');
+
+
+  // ====================================================
+  // CURRENT USER
+  // ====================================================
+
+  const [
+    currentUser,
+    setCurrentUser
+  ] = useState({
+
+    name: '',
+
+    role: 'Employee',
+
+    initials: '??',
+
+    avatar: null
+
+  });
+
+
+  const [
+    isAdmin,
+    setIsAdmin
+  ] = useState(false);
+
+
+  // ====================================================
+  // API ENDPOINT
+  // ====================================================
+
+  const API_ENDPOINT =
+    `${getApiUrl()}/events_proxy.php`;
+
+
+  // ====================================================
+  // LOAD CURRENT USER
+  // ====================================================
+
+  useEffect(() => {
+
+    fetchCurrentSessionUser()
+
+      .then((me) => {
+
+        if (!me?.authenticated) {
+          return;
+        }
+
+
+        setIsAdmin(
+          isAdminPortalRole(
+            me.role,
+            me.name
+          )
+        );
+
+
+        setCurrentUser({
+
+          name:
+            me.name || '',
+
+          role:
+            me.role || 'Employee',
+
+          initials:
+            me.initials ||
+            (
+              me.name ||
+              'U'
+            )
+              .substring(
+                0,
+                2
+              )
+              .toUpperCase(),
+
+          avatar:
+            me.avatar || null
+
+        });
+
+
+        // Automatically use logged-in
+        // user as organizer.
+        setNewOrganizer(
+          me.name || ''
+        );
+
+      })
+
+      .catch((err) => {
+
+        console.error(
+          'Current user error:',
+          err
+        );
+
+      });
+
+  }, []);
+
+
+  // ====================================================
+  // TOAST
+  // ====================================================
+
+  const showToast =
+    (msg) => {
+
+      if (
+        /fail|error|could not/i
+          .test(msg)
+      ) {
+
+        toast.error(msg);
+
+      } else {
+
+        toast.success(msg);
+
+      }
+
+    };
+
+
+  // ====================================================
+  // STRIP HTML
+  // ====================================================
+
+  const stripHtml =
+    (html = '') =>
+
+      String(html || '')
+        .replace(
+          /<[^>]+>/g,
+          ' '
+        )
+        .replace(
+          /\s+/g,
+          ' '
+        )
+        .trim();
+
+
+  // ====================================================
+  // FETCH EVENTS
+  // ====================================================
+
+  const fetchEventsFromAPI =
+    async () => {
+
+      setLoading(true);
+
+
+      try {
+
+        const res =
+          await fetch(
+            API_ENDPOINT,
+            {
+              method: 'GET',
+
+              credentials:
+                'include',
+
+              cache:
+                'no-store',
+
+              headers: {
+                Accept:
+                  'application/json'
+              }
+
+            }
+          );
+
+
+        if (!res.ok) {
+
+          throw new Error(
+            `Failed to load events: ${res.status}`
+          );
+
+        }
+
+
+        const json =
+          await res.json();
+
+
+        const list =
+          Array.isArray(
+            json.data
+          )
+            ? json.data
+            : [];
+
+
+        const mapped =
+          list.map(
+            (item) => {
+
+              const attrs =
+                item.attributes ||
+                item ||
+                {};
+
+
+              const rawDate =
+                attrs
+                  .field_event_date
+                  ?.value ||
+
+                attrs
+                  .field_event_date ||
+
+                attrs.created ||
+
+                item.created;
+
+
+              const dateObj =
+                rawDate
+                  ? new Date(rawDate)
+                  : new Date();
+
+
+              const year =
+                dateObj.getFullYear();
+
+
+              const monthIndex =
+                dateObj.getMonth();
+
+
+              const day =
+                dateObj.getDate();
+
+
+              const month =
+                monthNames[
+                  monthIndex
+                ];
+
+
+              const fullDate =
+                `${year}-${String(
+                  monthIndex + 1
+                ).padStart(
+                  2,
+                  '0'
+                )}-${String(
+                  day
+                ).padStart(
+                  2,
+                  '0'
+                )}`;
+
+
+              const endRaw =
+                attrs
+                  .field_event_date_end
+                  ?.value ||
+
+                attrs
+                  .field_event_date_end ||
+
+                '';
+
+
+              const endDate =
+                endRaw
+                  ? String(
+                      endRaw
+                    ).slice(
+                      0,
+                      10
+                    )
+                  : fullDate;
+
+
+              let time =
+                attrs.field_time ||
+                item.time ||
+                '';
+
+              // Prefer HH:mm from datetime fields for edit form inputs.
+              const startTimeHm = extractTimeFromIso(String(rawDate || ''));
+              const endTimeHm = extractTimeFromIso(String(endRaw || ''));
+              if (startTimeHm && (!time || String(time).includes('M'))) {
+                time = startTimeHm;
+              }
+              if (!time && startTimeHm) {
+                time = startTimeHm;
+              }
+
+
+              return {
+
+                id:
+                  item.id ||
+                  item.uuid,
+
+                uuid:
+                  item.uuid ||
+                  item.id,
+
+                nid:
+                  item.nid ||
+                  null,
+
+                created:
+                  attrs.created ||
+                  item.created ||
+                  null,
+
+                title:
+                  attrs.title ||
+                  item.title ||
+                  'Event',
+
+                description:
+                  stripHtml(
+                    attrs.body?.value ||
+                    item.description ||
+                    ''
+                  ),
+
+                location:
+                  attrs.field_event_location ||
+                  item.location ||
+                  'Virtual Room',
+
+                month,
+
+                day,
+
+                dateString:
+                  `${month} ${day}`,
+
+                fullDate,
+
+                endDate,
+
+                duration:
+                  attrs.field_duration ||
+                  item.duration ||
+                  '',
+
+                time:
+                  time || startTimeHm || '',
+
+                endTime:
+                  endTimeHm || '',
+
+                fullDateTime:
+                  String(rawDate || ''),
+
+                endDateTime:
+                  String(endRaw || ''),
+
+                organizer:
+                  attrs.field_organizer ||
+                  item.organizer ||
+                  '',
+
+                tag:
+                  attrs.field_tag ||
+                  item.tag ||
+                  '',
+
+                attendees:
+                  1,
+
+                attendeeAvatars:
+                  ['SC'],
+
+                going:
+                  true,
+
+                image:
+                  attrs.field_event_image ||
+                  item.imageUrl ||
+                  ''
+
+              };
+
+            }
+          );
+
+
+        mapped.sort(
+          (a, b) => {
+
+            const ta =
+              new Date(
+                a.created || 0
+              ).getTime() ||
+              (
+                a.nid ||
+                0
+              );
+
+
+            const tb =
+              new Date(
+                b.created || 0
+              ).getTime() ||
+              (
+                b.nid ||
+                0
+              );
+
+
+            return tb - ta;
+
+          }
+        );
+
+
+        setEvents(
+          mapped
+        );
+
+      }
+
+      catch (error) {
+
+        console.error(
+          'Fetch events error:',
+          error
+        );
+
+
+        toast.error(
+          error.message ||
+          'Could not load events'
+        );
+
+
+        setEvents([]);
+
+      }
+
+      finally {
+
+        setLoading(false);
+
+      }
+
+    };
+
+
+  // ====================================================
+  // LOAD EVENTS
+  // ====================================================
+
+  useEffect(() => {
+
+    fetchEventsFromAPI();
+
+  }, []);
+
+
+  // ====================================================
+  // RSVP
+  // ====================================================
+
+  const handleToggleGoing =
+    (eventId) => {
+
+      const updated =
+        events.map(
+          (evt) => {
+
+            if (
+              evt.id ===
+              eventId
+            ) {
+
+              const isGoingNow =
+                !evt.going;
+
+
+              const newCount =
+                isGoingNow
+
+                  ? evt.attendees + 1
+
+                  : Math.max(
+                      1,
+                      evt.attendees - 1
+                    );
+
+
+              showToast(
+                isGoingNow
+                  ? '✓ RSVP Confirmed: You are attending!'
+                  : 'RSVP Cancelled'
+              );
+
+
+              return {
+
+                ...evt,
+
+                going:
+                  isGoingNow,
+
+                attendees:
+                  newCount
+
+              };
+
+            }
+
+
+            return evt;
+
+          }
+        );
+
+
+      setEvents(
+        updated
+      );
+
+    };
+
+
+  // ====================================================
+  // FILE UPLOAD
+  // ====================================================
+
+  const handleFileUpload =
+    (e) => {
+
+      const file =
+        e.target.files?.[0];
+
+
+      if (!file) {
+        return;
+      }
+
+
+      const reader =
+        new FileReader();
+
+
+      reader.onload =
+        (uploadEvent) => {
+
+          setNewImage(
+            uploadEvent
+              .target
+              .result
+          );
+
+
+          showToast(
+            `✓ Image "${file.name}" uploaded!`
+          );
+
+        };
+
+
+      reader.readAsDataURL(
+        file
+      );
+
+    };
+
+
+  // ====================================================
+  // CREATE EVENT
+  // ====================================================
+
+  const handleCreateEventSubmit =
+    async (e) => {
+
+      e.preventDefault();
+
+
+      // ----------------------------------------------
+      // REQUIRED TITLE
+      // ----------------------------------------------
+
+      if (
+        !newTitle.trim()
+      ) {
+
+        toast.error(
+          'Event title is required'
+        );
+
+        return;
+
+      }
+
+
+      // ----------------------------------------------
+      // REQUIRED START DATE
+      // ----------------------------------------------
+
+      if (!newDate) {
+
+        toast.error(
+          'Start date is required'
+        );
+
+        return;
+
+      }
+
+
+      try {
+
+        // IMPORTANT:
+        // Do NOT use today's date automatically.
+        const startDate =
+          newDate;
+
+
+        // End date can remain empty.
+        // If empty, use the start date.
+        const endDate =
+          newEndDate ||
+          startDate;
+
+
+        // ------------------------------------------
+        // PAYLOAD
+        // ------------------------------------------
+
+        const payload = {
+
+          data: {
+
+            type:
+              'node--event',
+
+            attributes: {
+
+              title:
+                newTitle.trim(),
+
+              body: {
+
+                value:
+                  newDescription.trim() ||
+                  'Community event meeting.',
+
+                format:
+                  'basic_html'
+
+              },
+
+              field_content_visibility:
+                'public',
+
+              field_event_location:
+                newLocation.trim(),
+
+              field_event_date: {
+
+                value:
+                  eventDateTimeValue(startDate, newTime, '09:00')
+
+              },
+
+              field_event_date_end: {
+
+                value:
+                  eventDateTimeValue(endDate, newEndTime, '17:00')
+
+              },
+
+              // Display helpers for overlay
+              field_time:
+                newTime || '09:00',
+
+              field_duration:
+                newDuration,
+
+              field_organizer:
+                newOrganizer.trim(),
+
+              field_tag:
+                newTag,
+
+              field_event_image:
+                newImage || null
+
+            }
+
+          }
+
+        };
+
+
+        console.log(
+          'CREATE EVENT PAYLOAD:',
+          payload
+        );
+
+
+        // ------------------------------------------
+        // API REQUEST
+        // ------------------------------------------
+
+        const res =
+          await fetch(
+            API_ENDPOINT,
+            {
+              method: 'POST',
+
+              credentials:
+                'include',
+
+              headers: {
+
+                'Content-Type':
+                  'application/json',
+
+                Accept:
+                  'application/json'
+
+              },
+
+              body:
+                JSON.stringify(
+                  payload
+                )
+
+            }
+          );
+
+
+        const json =
+          await res
+            .json()
+            .catch(
+              () => null
+            );
+
+
+        if (!res.ok) {
+
+          throw new Error(
+            apiErrorMessage(
+              json,
+              json?.message ||
+              json?.error ||
+              `Server returned ${res.status}`
+            )
+          );
+
+        }
+
+
+        // ------------------------------------------
+        // SUCCESS
+        // ------------------------------------------
+
+        toast.success(
+          'Event saved successfully'
+        );
+
+
+        recordActivityLog(
+          `New event created: "${newTitle.trim()}"`
+        );
+
+
+        notifyFollowers(
+          'create_event_community',
+
+          `${currentUser.name} created a new event: "${newTitle.trim()}"`
+        );
+
+
+        await fetchEventsFromAPI();
+
+
+        // ------------------------------------------
+        // RESET FORM
+        // ------------------------------------------
+
+        setNewTitle('');
+
+        setNewLocation('');
+
+        setNewDate('');
+
+        setNewEndDate('');
+
+        setNewTime('');
+
+        setNewEndTime('');
+
+        setNewDuration('');
+
+        // Keep organizer as logged-in user
+        setNewOrganizer(
+          currentUser.name || ''
+        );
+
+        setNewTag('');
+
+        setNewDescription('');
+
+        setNewImage('');
+
+
+        setShowCreateModal(
+          false
+        );
+
+      }
+
+      catch (err) {
+
+        console.error(
+          'Create event error:',
+          err
+        );
+
+
+        toast.error(
+          err.message ||
+          'Could not save event'
+        );
+
+      }
+
+    };
+
+
+  // ====================================================
+  // OPEN EDIT
+  // ====================================================
+
+  const openEditEvent =
+    (eventObj) => {
+
+      setEditingEvent(
+        eventObj
+      );
+
+
+      setEditTitle(
+        eventObj.title ||
+        ''
+      );
+
+
+      setEditLocation(
+        eventObj.location ||
+        ''
+      );
+
+
+      setEditDate(
+        eventObj.fullDate ||
+        ''
+      );
+
+
+      setEditEndDate(
+        eventObj.endDate ||
+        eventObj.fullDate ||
+        ''
+      );
+
+
+      setEditTime(
+        eventObj.time ||
+        extractTimeFromIso(eventObj.fullDateTime || eventObj.startIso) ||
+        ''
+      );
+
+      setEditEndTime(
+        eventObj.endTime ||
+        extractTimeFromIso(eventObj.endDateTime || eventObj.endIso) ||
+        ''
+      );
+
+
+      setEditDuration(
+        eventObj.duration ||
+        ''
+      );
+
+
+      setEditDescription(
+        eventObj.description ||
+        ''
+      );
+
+
+      setEditOrganizer(
+        eventObj.organizer ||
+        currentUser.name ||
+        ''
+      );
+
+    };
+
+
+  // ====================================================
+  // UPDATE EVENT
+  // ====================================================
+
+  const handleUpdateEvent =
+    async (e) => {
+
+      e?.preventDefault();
+
+
+      if (!editingEvent) {
+        return;
+      }
+
+
+      setEditSaving(true);
+
+
+      try {
+
+        const startDate =
+          editDate ||
+          editingEvent.fullDate;
+
+
+        const endDate =
+          editEndDate ||
+          startDate;
+
+
+        const eventId =
+          editingEvent.uuid ||
+          editingEvent.id;
+
+
+        const payload = {
+
+          data: {
+
+            type:
+              'node--event',
+
+            id:
+              eventId,
+
+            attributes: {
+
+              title:
+                editTitle.trim() ||
+                editingEvent.title,
+
+              body: {
+
+                value:
+                  editDescription.trim() ||
+                  '',
+
+                format:
+                  'basic_html'
+
+              },
+
+              field_content_visibility:
+                'public',
+
+              field_event_location:
+                (editLocation || '')
+                  .trim() ||
+                'Virtual Room',
+
+              field_event_date: {
+
+                value:
+                  eventDateTimeValue(startDate, editTime, '09:00')
+
+              },
+
+              field_event_date_end: {
+
+                value:
+                  eventDateTimeValue(endDate, editEndTime, '17:00')
+
+              },
+
+              field_time:
+                editTime ||
+                editingEvent.time ||
+                '09:00',
+
+              field_duration:
+                editDuration ||
+                editingEvent.duration,
+
+              field_organizer:
+                (editOrganizer || '')
+                  .trim() ||
+                currentUser.name
+
+            }
+
+          }
+
+        };
+
+
+        const res =
+          await fetch(
+            `${API_ENDPOINT}?id=${encodeURIComponent(
+              eventId
+            )}`,
+            {
+              method: 'PATCH',
+
+              credentials:
+                'include',
+
+              headers: {
+
+                'Content-Type':
+                  'application/json',
+
+                Accept:
+                  'application/json'
+
+              },
+
+              body:
+                JSON.stringify(
+                  payload
+                )
+
+            }
+          );
+
+
+        const json =
+          await res
+            .json()
+            .catch(
+              () => null
+            );
+
+
+        if (!res.ok) {
+
+          throw new Error(
+            apiErrorMessage(
+              json,
+              json?.message ||
+              json?.error ||
+              `Server returned ${res.status}`
+            )
+          );
+
+        }
+
+
+        toast.success(
+          'Event updated'
+        );
+
+
+        recordActivityLog(
+          `Event updated: "${editTitle.trim()}"`
+        );
+
+
+        setEditingEvent(
+          null
+        );
+
+
+        await fetchEventsFromAPI();
+
+      }
+
+      catch (err) {
+
+        console.error(
+          'Update event error:',
+          err
+        );
+
+
+        toast.error(
+          err.message ||
+          'Could not update event'
+        );
+
+      }
+
+      finally {
+
+        setEditSaving(false);
+
+      }
+
+    };
+
+
+  // ====================================================
+  // DELETE EVENT
+  // ====================================================
+
+  const handleDeleteEvent =
+    async (uuid) => {
+
+      if (
+        !confirm(
+          'Are you sure you want to delete this scheduled event?'
+        )
+      ) {
+        return;
+      }
+
+
+      const evtTitle =
+        events.find(
+          (e) =>
+            e.id === uuid ||
+            e.uuid === uuid
+        )?.title ||
+        uuid;
+
+
+      try {
+
+        const res =
+          await fetch(
+            `${API_ENDPOINT}?id=${encodeURIComponent(
+              uuid
+            )}`,
+            {
+              method:
+                'DELETE',
+
+              credentials:
+                'include',
+
+              headers: {
+                Accept:
+                  'application/json'
+              }
+
+            }
+          );
+
+
+        if (
+          !res.ok &&
+          res.status !== 204
+        ) {
+
+          const json =
+            await res
+              .json()
+              .catch(
+                () => null
+              );
+
+
+          throw new Error(
+            apiErrorMessage(
+              json,
+              json?.message ||
+              json?.error ||
+              `Delete failed (${res.status})`
+            )
+          );
+
+        }
+
+
+        toast.success(
+          'Event deleted'
+        );
+
+
+        recordActivityLog(
+          `Event deleted: "${evtTitle}"`
+        );
+
+
+        await fetchEventsFromAPI();
+
+      }
+
+      catch (err) {
+
+        console.error(
+          'Delete event error:',
+          err
+        );
+
+
+        toast.error(
+          err.message ||
+          'Could not delete event'
+        );
+
+      }
+
+    };
+
+
+  // ====================================================
+  // CALENDAR
+  // ====================================================
+
+  const calendarDisplayDate =
+    events.length > 0
+
+      ? new Date(
+          events[0].fullDate ||
+          Date.now()
+        )
+
+      : new Date();
+
+
+  const calendarYear =
+    calendarDisplayDate.getFullYear();
+
+
+  const calendarMonthIndex =
+    calendarDisplayDate.getMonth();
+
+
+  const calendarMonthName =
+    [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December'
+    ][
+      calendarMonthIndex
+    ];
+
+
+  const daysInMonth =
+    new Date(
+      calendarYear,
+      calendarMonthIndex + 1,
+      0
+    ).getDate();
+
+
+  const firstDayOfMonth =
+    new Date(
+      calendarYear,
+      calendarMonthIndex,
+      1
+    ).getDay();
+
+
+  const calendarDays =
+    Array.from(
+      {
+        length:
+          daysInMonth
+      },
+      (_, i) =>
+        i + 1
+    );
+
+
+  const highlightedDays =
+    events
+      .filter(
+        (evt) => {
+
+          const evtDate =
+            new Date(
+              evt.fullDate ||
+              Date.now()
+            );
+
+
+          return (
+            evtDate.getMonth() ===
+              calendarMonthIndex &&
+
+            evtDate.getFullYear() ===
+              calendarYear
+          );
+
+        }
+      )
+      .map(
+        (evt) =>
+          evt.day
+      );
+
+
+  // ====================================================
+  // FILTER
+  // ====================================================
+
+  const filteredEvents =
+    events.filter(
+      (evt) => {
+
+        const matchesSearch =
+
+          evt.title
+            .toLowerCase()
+            .includes(
+              searchQuery
+                .toLowerCase()
+            ) ||
+
+          evt.location
+            .toLowerCase()
+            .includes(
+              searchQuery
+                .toLowerCase()
+            ) ||
+
+          evt.organizer
+            .toLowerCase()
+            .includes(
+              searchQuery
+                .toLowerCase()
+            );
+
+
+        if (!matchesSearch) {
+          return false;
+        }
+
+
+        if (
+          selectedCalendarDate !==
+          null &&
+          evt.day !==
+            selectedCalendarDate
+        ) {
+
+          return false;
+
+        }
+
+
+        return true;
+
+      }
+    );
+
+
+  // ====================================================
+  // RENDER
+  // ====================================================
+
+  return (
+
+    <AppShell>
+
+      <main
+        style={{
+          display:
+            'flex',
+
+          flexDirection:
+            'column',
+
+          gap:
+            '20px'
+        }}
+      >
+
+        {/* ================================================= */}
+        {/* PAGE TITLE */}
+        {/* ================================================= */}
+
+        <div
+          style={{
+            display:
+              'flex',
+
+            justifyContent:
+              'space-between',
+
+            alignItems:
+              'flex-start',
+
+            flexWrap:
+              'wrap',
+
+            gap:
+              '12px'
+          }}
+        >
+
+          <div>
+
+            <h1
+              style={{
+                fontSize:
+                  '24px',
+
+                fontWeight:
+                  '800',
+
+                color:
+                  C.heading,
+
+                margin:
+                  '0 0 4px 0',
+
+                letterSpacing:
+                  '-0.5px'
+              }}
+            >
+
+              Events Calendar
+
+            </h1>
+
+
+            <p
+              style={{
+                fontSize:
+                  '13px',
+
+                color:
+                  C.muted,
+
+                margin:
+                  0
+              }}
+            >
+
+              RSVP to Town Halls,
+              Department standups,
+              and Wellness training sessions.
+
+            </p>
+
+          </div>
+
+
+          {/* ================================================= */}
+          {/* SCHEDULE BUTTON */}
+          {/* ================================================= */}
+
+          <button
+
+            onClick={() => {
+
+              setShowCreateModal(
+                !showCreateModal
+              );
+
+            }}
+
+            style={{
+              ...P.btn,
+
+              padding:
+                '10px 20px',
+
+              fontSize:
+                '13px',
+
+              display:
+                'flex',
+
+              alignItems:
+                'center',
+
+              gap:
+                '8px'
+            }}
+          >
+
+            <span>
+
+              {showCreateModal
+
+                ? (
+                  <>
+                    <X
+                      size={14}
+                    />
+
+                    {' '}
+                    Close Form
+                  </>
+                )
+
+                : (
+                  <>
+                    <Plus
+                      size={16}
+                    />
+
+                    {' '}
+                    Schedule Event
+                  </>
+                )}
+
+            </span>
+
+          </button>
+
+        </div>
+
+
+        {/* ================================================= */}
+        {/* CREATE EVENT FORM */}
+        {/* ================================================= */}
+
+        {showCreateModal && (
+
+          <form
+            onSubmit={
+              handleCreateEventSubmit
+            }
+
+            style={{
+              ...P.card,
+
+              padding:
+                '24px'
+            }}
+          >
+
+            <h2
+              style={{
+                fontSize:
+                  '18px',
+
+                fontWeight:
+                  '800',
+
+                marginBottom:
+                  '16px',
+
+                color:
+                  C.heading,
+
+                display:
+                  'flex',
+
+                alignItems:
+                  'center',
+
+                gap:
+                  '8px'
+              }}
+            >
+
+              <CalendarDays
+                size={20}
+                color="#07518a"
+              />
+
+              Schedule a New Event
+
+            </h2>
+
+
+            {/* EVENT TITLE */}
+
+            <div
+              style={{
+                marginBottom:
+                  '14px'
+              }}
+            >
+
+              <label
+                style={{
+                  display:
+                    'block',
+
+                  fontSize:
+                    '12px',
+
+                  fontWeight:
+                    '700',
+
+                  color:
+                    '#0f172a',
+
+                  marginBottom:
+                    '6px'
+                }}
+              >
+
+                Event Title
+
+              </label>
+
+
+              <input
+
+                type="text"
+
+                placeholder=
+                  "e.g. Global Town Hall Q3 2026"
+
+                value={
+                  newTitle
+                }
+
+                onChange={(e) =>
+                  setNewTitle(
+                    e.target.value
+                  )
+                }
+
+                style={{
+                  width:
+                    '100%',
+
+                  backgroundColor:
+                    '#ffffff',
+
+                  border:
+                    '1px solid #a99fd0',
+
+                  borderRadius:
+                    '10px',
+
+                  padding:
+                    '10px 14px',
+
+                  fontSize:
+                    '13px',
+
+                  color:
+                    C.heading,
+
+                  outline:
+                    'none',
+
+                  boxSizing:
+                    'border-box'
+                }}
+
+                required
+
+              />
+
+            </div>
+
+
+            {/* DATE / TIME / DURATION / TAG */}
+
+            <div
+              style={{
+                display:
+                  'grid',
+
+                gridTemplateColumns:
+                  isMobile
+                    ? '1fr'
+                    : '1fr 1fr 1fr 1fr',
+
+                gap:
+                  '14px',
+
+                marginBottom:
+                  '14px'
+              }}
+            >
+
+              {/* START DATE */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      '12px',
+
+                    fontWeight:
+                      '700',
+
+                    color:
+                      '#0f172a',
+
+                    marginBottom:
+                      '6px'
+                  }}
+                >
+
+                  From date
+
+                </label>
+
+
+                <input
+
+                  type="date"
+
+                  value={
+                    newDate
+                  }
+
+                  onChange={(e) =>
+                    setNewDate(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    backgroundColor:
+                      '#ffffff',
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    borderRadius:
+                      '10px',
+
+                    padding:
+                      '9px 14px',
+
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.heading,
+
+                    outline:
+                      'none',
+
+                    boxSizing:
+                      'border-box',
+
+                    fontFamily:
+                      'inherit'
+                  }}
+
+                  required
+
+                />
+
+              </div>
+
+
+              {/* END DATE */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      '12px',
+
+                    fontWeight:
+                      '700',
+
+                    color:
+                      '#0f172a',
+
+                    marginBottom:
+                      '6px'
+                  }}
+                >
+
+                  End date
+
+                </label>
+
+
+                <input
+
+                  type="date"
+
+                  value={
+                    newEndDate
+                  }
+
+                  onChange={(e) =>
+                    setNewEndDate(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    backgroundColor:
+                      '#ffffff',
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    borderRadius:
+                      '10px',
+
+                    padding:
+                      '9px 14px',
+
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.heading,
+
+                    outline:
+                      'none',
+
+                    boxSizing:
+                      'border-box',
+
+                    fontFamily:
+                      'inherit'
+                  }}
+
+                />
+
+              </div>
+
+
+              {/* TIME */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      '12px',
+
+                    fontWeight:
+                      '700',
+
+                    color:
+                      '#0f172a',
+
+                    marginBottom:
+                      '6px'
+                  }}
+                >
+
+                  Start Time
+
+                </label>
+
+
+                <input
+
+                  type="time"
+
+                  value={
+                    newTime
+                  }
+
+                  onChange={(e) =>
+                    setNewTime(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    backgroundColor:
+                      '#ffffff',
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    borderRadius:
+                      '10px',
+
+                    padding:
+                      '10px 14px',
+
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.heading,
+
+                    outline:
+                      'none',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+              {/* END TIME */}
+
+<div>
+
+  <label
+    style={{
+      display: 'block',
+      fontSize: '12px',
+      fontWeight: '700',
+      color: '#0f172a',
+      marginBottom: '6px'
+    }}
+  >
+    End Time
+  </label>
+
+  <input
+    type="time"
+    value={newEndTime}
+    onChange={(e) =>
+      setNewEndTime(e.target.value)
+    }
+    style={{
+      width: '100%',
+      backgroundColor: '#ffffff',
+      border: '1px solid #a99fd0',
+      borderRadius: '10px',
+      padding: '10px 14px',
+      fontSize: '13px',
+      color: C.heading,
+      outline: 'none',
+      boxSizing: 'border-box'
+    }}
+  />
+
+</div>
+
+
+              {/* DURATION */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      '12px',
+
+                    fontWeight:
+                      '700',
+
+                    color:
+                      '#0f172a',
+
+                    marginBottom:
+                      '6px'
+                  }}
+                >
+
+                  Duration
+
+                </label>
+
+
+                <input
+
+                  type="text"
+
+                  placeholder=
+                    "e.g. 60 mins"
+
+                  value={
+                    newDuration
+                  }
+
+                  onChange={(e) =>
+                    setNewDuration(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    backgroundColor:
+                      '#ffffff',
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    borderRadius:
+                      '10px',
+
+                    padding:
+                      '10px 14px',
+
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.heading,
+
+                    outline:
+                      'none',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+
+
+              {/* TAG */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      '12px',
+
+                    fontWeight:
+                      '700',
+
+                    color:
+                      '#0f172a',
+
+                    marginBottom:
+                      '6px'
+                  }}
+                >
+
+                  Department / Tag
+
+                </label>
+
+
+                <input
+
+                  type="text"
+
+                  placeholder=
+                    "e.g. HR Team / ENG Team"
+
+                  value={
+                    newTag
+                  }
+
+                  onChange={(e) =>
+                    setNewTag(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    backgroundColor:
+                      '#ffffff',
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    borderRadius:
+                      '10px',
+
+                    padding:
+                      '10px 14px',
+
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.heading,
+
+                    outline:
+                      'none',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+
+            </div>
+
+
+            {/* LOCATION + ORGANIZER */}
+
+            <div
+              style={{
+                display:
+                  'grid',
+
+                gridTemplateColumns:
+                  isMobile
+                    ? '1fr'
+                    : '1fr 1fr',
+
+                gap:
+                  '14px',
+
+                marginBottom:
+                  '14px'
+              }}
+            >
+
+              {/* LOCATION */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      '12px',
+
+                    fontWeight:
+                      '700',
+
+                    color:
+                      '#0f172a',
+
+                    marginBottom:
+                      '6px'
+                  }}
+                >
+
+                  Location / Room
+
+                </label>
+
+
+                <input
+
+                  type="text"
+
+                  placeholder=
+                    "e.g. Main Conference Hall / Zoom"
+
+                  value={
+                    newLocation
+                  }
+
+                  onChange={(e) =>
+                    setNewLocation(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    backgroundColor:
+                      '#ffffff',
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    borderRadius:
+                      '10px',
+
+                    padding:
+                      '10px 14px',
+
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.heading,
+
+                    outline:
+                      'none',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+
+
+              {/* ORGANIZER */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      '12px',
+
+                    fontWeight:
+                      '700',
+
+                    color:
+                      '#0f172a',
+
+                    marginBottom:
+                      '6px'
+                  }}
+                >
+
+                  Organizer Name
+
+                </label>
+
+
+                <input
+
+                  type="text"
+
+                  placeholder=
+                    "e.g. Amanda Brooks"
+
+                  value={
+                    newOrganizer
+                  }
+
+                  onChange={(e) =>
+                    setNewOrganizer(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    backgroundColor:
+                      '#ffffff',
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    borderRadius:
+                      '10px',
+
+                    padding:
+                      '10px 14px',
+
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.heading,
+
+                    outline:
+                      'none',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+
+            </div>
+
+
+            {/* DESCRIPTION */}
+
+            <div
+              style={{
+                marginBottom:
+                  '16px'
+              }}
+            >
+
+              <label
+                style={{
+                  display:
+                    'block',
+
+                  fontSize:
+                    '12px',
+
+                  fontWeight:
+                    '700',
+
+                  color:
+                    '#0f172a',
+
+                  marginBottom:
+                    '6px'
+                }}
+              >
+
+                Event Summary & Description
+
+              </label>
+
+
+              <textarea
+
+                placeholder=
+                  "Provide overview details..."
+
+                value={
+                  newDescription
+                }
+
+                onChange={(e) =>
+                  setNewDescription(
+                    e.target.value
+                  )
+                }
+
+                rows={3}
+
+                style={{
+                  width:
+                    '100%',
+
+                  backgroundColor:
+                    '#ffffff',
+
+                  border:
+                    '1px solid #a99fd0',
+
+                  borderRadius:
+                    '10px',
+
+                  padding:
+                    '10px 14px',
+
+                  fontSize:
+                    '13px',
+
+                  color:
+                    C.heading,
+
+                  outline:
+                    'none',
+
+                  boxSizing:
+                    'border-box'
+                }}
+
+              />
+
+            </div>
+
+
+            {/* IMAGE */}
+
+            <div
+              style={{
+                marginBottom:
+                  '20px'
+              }}
+            >
+
+              <label
+                style={{
+                  display:
+                    'block',
+
+                  fontSize:
+                    '12px',
+
+                  fontWeight:
+                    '700',
+
+                  color:
+                    '#0f172a',
+
+                  marginBottom:
+                    '6px'
+                }}
+              >
+
+                Event Cover Image
+
+              </label>
+
+
+              <div
+                style={{
+                  display:
+                    'flex',
+
+                  gap:
+                    '12px',
+
+                  alignItems:
+                    'center',
+
+                  backgroundColor:
+                    '#f8fafc',
+
+                  padding:
+                    '12px',
+
+                  borderRadius:
+                    '12px',
+
+                  border:
+                    '1px dashed #a99fd0'
+                }}
+              >
+
+                <input
+
+                  type="file"
+
+                  accept="image/*"
+
+                  onChange={
+                    handleFileUpload
+                  }
+
+                  style={{
+                    fontSize:
+                      '13px',
+
+                    color:
+                      '#0f172a'
+                  }}
+
+                />
+
+
+                {newImage && (
+
+                  <img
+
+                    src={
+                      newImage
+                    }
+
+                    alt="Preview"
+
+                    style={{
+                      width:
+                        '60px',
+
+                      height:
+                        '60px',
+
+                      borderRadius:
+                        '8px',
+
+                      objectFit:
+                        'cover',
+
+                      border:
+                        '1px solid #a99fd0'
+                    }}
+
+                  />
+
+                )}
+
+              </div>
+
+            </div>
+
+
+            {/* SUBMIT */}
+
+            <button
+
+              type="submit"
+
+              style={{
+                ...P.btn,
+
+                padding:
+                  '10px 24px',
+
+                fontSize:
+                  '13px',
+
+                display:
+                  'flex',
+
+                alignItems:
+                  'center',
+
+                gap:
+                  '6px'
+              }}
+            >
+
+              <Rocket
+                size={15}
+              />
+
+              Schedule Event
+
+            </button>
+
+          </form>
+
+        )}
+
+
+        {/* ================================================= */}
+        {/* CONTENT GRID */}
+        {/* ================================================= */}
+
+        <div
+          style={{
+            display:
+              'grid',
+
+            gridTemplateColumns:
+              isMobile
+                ? '1fr'
+                : '1fr 300px',
+
+            gap:
+              isMobile
+                ? '16px'
+                : '24px',
+
+            alignItems:
+              'start'
+          }}
+        >
+
+          {/* ================================================= */}
+          {/* EVENTS LIST */}
+          {/* ================================================= */}
+
+          <div
+            style={{
+              display:
+                'flex',
+
+              flexDirection:
+                'column',
+
+              gap:
+                '16px'
+            }}
+          >
+
+            <div
+              style={{
+                display:
+                  'flex',
+
+                justifyContent:
+                  'space-between',
+
+                alignItems:
+                  'center'
+              }}
+            >
+
+              <h2
+                style={{
+                  fontSize:
+                    '15px',
+
+                  fontWeight:
+                    '800',
+
+                  color:
+                    C.heading,
+
+                  margin:
+                    0
+                }}
+              >
+
+                {selectedCalendarDate
+
+                  ? `Events for ${calendarMonthName} ${selectedCalendarDate}, ${calendarYear}`
+
+                  : 'All Upcoming Events'}
+
+              </h2>
+
+
+              {selectedCalendarDate !==
+                null && (
+
+                <button
+
+                  onClick={() =>
+                    setSelectedCalendarDate(
+                      null
+                    )
+                  }
+
+                  style={{
+                    backgroundColor:
+                      '#f1f5f9',
+
+                    border:
+                      'none',
+
+                    borderRadius:
+                      '12px',
+
+                    padding:
+                      '4px 12px',
+
+                    fontSize:
+                      '11px',
+
+                    fontWeight:
+                      '700',
+
+                    color:
+                      '#07518a',
+
+                    cursor:
+                      'pointer'
+                  }}
+                >
+
+                  Clear Filter
+                  {' '}
+                  (Show All)
+
+                </button>
+
+              )}
+
+            </div>
+
+
+            {/* LOADING */}
+
+            {loading ? (
+
+              <div
+                style={{
+                  ...P.card,
+
+                  padding:
+                    '40px',
+
+                  textAlign:
+                    'center'
+                }}
+              >
+
+                <p
+                  style={{
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.muted
+                  }}
+                >
+
+                  Loading events…
+
+                </p>
+
+              </div>
+
+            ) : filteredEvents.length === 0 ? (
+
+              <div
+                style={{
+                  ...P.card,
+
+                  padding:
+                    '40px',
+
+                  textAlign:
+                    'center'
+                }}
+              >
+
+                <div
+                  style={{
+                    fontSize:
+                      '40px',
+
+                    marginBottom:
+                      '12px',
+
+                    display:
+                      'flex',
+
+                    justifyContent:
+                      'center'
+                  }}
+                >
+
+                  <CalendarDays
+                    size={40}
+                    color="#a99fd0"
+                  />
+
+                </div>
+
+
+                <h3
+                  style={{
+                    fontSize:
+                      '16px',
+
+                    fontWeight:
+                      '800',
+
+                    color:
+                      C.heading,
+
+                    marginBottom:
+                      '4px'
+                  }}
+                >
+
+                  No Events Scheduled
+
+                </h3>
+
+
+                <p
+                  style={{
+                    fontSize:
+                      '13px',
+
+                    color:
+                      C.muted
+                  }}
+                >
+
+                  Select another date on
+                  the calendar or schedule
+                  a new event.
+
+                </p>
+
+              </div>
+
+            ) : (
+
+              filteredEvents.map(
+                (evt) => (
+
+                  <div
+
+                    key={
+                      evt.id
+                    }
+
+                    style={{
+                      ...P.card,
+
+                      display:
+                        'flex',
+
+                      flexDirection:
+                        isMobile
+                          ? 'column'
+                          : 'row',
+
+                      overflow:
+                        'hidden',
+
+                      transition:
+                        'transform 0.2s ease, boxShadow 0.2s ease'
+                    }}
+                  >
+
+                    {/* DATE */}
+
+                    <div
+                      style={{
+                        width:
+                          isMobile
+                            ? '100%'
+                            : '84px',
+
+                        background:
+                          G.hero,
+
+                        color:
+                          '#ffffff',
+
+                        display:
+                          'flex',
+
+                        flexDirection:
+                          isMobile
+                            ? 'row'
+                            : 'column',
+
+                        alignItems:
+                          'center',
+
+                        justifyContent:
+                          'center',
+
+                        padding:
+                          isMobile
+                            ? '10px 16px'
+                            : '16px 8px',
+
+                        flexShrink:
+                          0,
+
+                        gap:
+                          isMobile
+                            ? '8px'
+                            : 0
+                      }}
+                    >
+
+                      <span
+                        style={{
+                          fontSize:
+                            '11px',
+
+                          fontWeight:
+                            '800',
+
+                          letterSpacing:
+                            '1px',
+
+                          opacity:
+                            0.9
+                        }}
+                      >
+
+                        {evt.month}
+
+                      </span>
+
+
+                      <span
+                        style={{
+                          fontSize:
+                            '24px',
+
+                          fontWeight:
+                            '900',
+
+                          lineHeight:
+                            '1'
+                        }}
+                      >
+
+                        {evt.day}
+
+                      </span>
+
+                    </div>
+
+
+                    {/* EVENT CONTENT */}
+
+                    <div
+                      style={{
+                        padding:
+                          '16px 20px',
+
+                        flex:
+                          1,
+
+                        display:
+                          'flex',
+
+                        flexDirection:
+                          'column',
+
+                        justifyContent:
+                          'space-between',
+
+                        gap:
+                          '12px'
+                      }}
+                    >
+
+                      <div>
+
+                        {/* TITLE */}
+
+                        <div
+                          style={{
+                            display:
+                              'flex',
+
+                            justifyContent:
+                              'space-between',
+
+                            alignItems:
+                              'flex-start',
+
+                            marginBottom:
+                              '6px'
+                          }}
+                        >
+
+                          <h3
+                            style={{
+                              fontSize:
+                                '16px',
+
+                              fontWeight:
+                                '800',
+
+                              color:
+                                C.heading,
+
+                              margin:
+                                0
+                            }}
+                          >
+
+                            {evt.title}
+
+                          </h3>
+
+
+                          {evt.tag && (
+
+                            <span
+                              style={{
+                                fontSize:
+                                  '10px',
+
+                                fontWeight:
+                                  '800',
+
+                                color:
+                                  C.primary,
+
+                                backgroundColor:
+                                  C.primarySoft,
+
+                                padding:
+                                  '2px 8px',
+
+                                borderRadius:
+                                  '4px'
+                              }}
+                            >
+
+                              {evt.tag}
+
+                            </span>
+
+                          )}
+
+                        </div>
+
+
+                        {/* DESCRIPTION */}
+
+                        <div
+                          style={{
+                            fontSize:
+                              '12px',
+
+                            color:
+                              C.muted,
+
+                            lineHeight:
+                              '1.5',
+
+                            margin:
+                              '0 0 10px 0'
+                          }}
+
+                          dangerouslySetInnerHTML={{
+                            __html:
+                              evt.description
+                          }}
+
+                        />
+
+
+                        {/* TIME */}
+
+                        <div
+                          style={{
+                            display:
+                              'flex',
+
+                            flexWrap:
+                              'wrap',
+
+                            gap:
+                              '14px',
+
+                            fontSize:
+                              '11px',
+
+                            color:
+                              C.muted,
+
+                            fontWeight:
+                              '600'
+                          }}
+                        >
+
+                          {(evt.duration ||
+                            evt.time) && (
+
+                            <span
+                              style={{
+                                display:
+                                  'flex',
+
+                                alignItems:
+                                  'center',
+
+                                gap:
+                                  '4px'
+                              }}
+                            >
+
+                              <Clock
+                                size={11}
+                              />
+
+                              {evt.duration}
+
+                              {evt.duration &&
+                                evt.time
+                                ? ' | '
+                                : ''}
+
+                              {evt.time}
+
+                            </span>
+
+                          )}
+
+                        </div>
+
+                      </div>
+
+
+                      {/* FOOTER */}
+
+                      <div
+                        style={{
+                          display:
+                            'flex',
+
+                          justifyContent:
+                            'space-between',
+
+                          alignItems:
+                            'center',
+
+                          paddingTop:
+                            '10px',
+
+                          borderTop:
+                            '1px solid #f1f5f9'
+                        }}
+                      >
+
+                        {/* ATTENDEES */}
+
+                        <div
+                          style={{
+                            display:
+                              'flex',
+
+                            alignItems:
+                              'center',
+
+                            gap:
+                              '8px'
+                          }}
+                        >
+
+                          <div
+                            style={{
+                              display:
+                                'flex',
+
+                              marginLeft:
+                                '4px'
+                            }}
+                          >
+
+                            {(
+                              evt.attendeeAvatars ||
+                              ['SC', 'AB']
+                            )
+                              .slice(
+                                0,
+                                3
+                              )
+                              .map(
+                                (
+                                  initials,
+                                  idx
+                                ) => (
+
+                                  <div
+
+                                    key={
+                                      idx
+                                    }
+
+                                    style={{
+                                      width:
+                                        '22px',
+
+                                      height:
+                                        '22px',
+
+                                      borderRadius:
+                                        '50%',
+
+                                      backgroundColor:
+                                        idx === 0
+                                          ? '#10b981'
+                                          : idx === 1
+                                            ? '#ef4444'
+                                            : '#f59e0b',
+
+                                      color:
+                                        '#ffffff',
+
+                                      fontSize:
+                                        '9px',
+
+                                      fontWeight:
+                                        '800',
+
+                                      display:
+                                        'flex',
+
+                                      alignItems:
+                                        'center',
+
+                                      justifyContent:
+                                        'center',
+
+                                      border:
+                                        '2px solid #ffffff',
+
+                                      marginLeft:
+                                        idx > 0
+                                          ? '-6px'
+                                          : '0'
+                                    }}
+                                  >
+
+                                    {initials}
+
+                                  </div>
+
+                                )
+                              )}
+
+                          </div>
+
+
+                          <span
+                            style={{
+                              fontSize:
+                                '11px',
+
+                              color:
+                                C.muted,
+
+                              fontWeight:
+                                '600'
+                            }}
+                          >
+
+                            {evt.attendees}
+                            {' '}
+                            attending
+
+                          </span>
+
+                        </div>
+
+
+                        {/* ACTIONS */}
+
+                        <div
+                          style={{
+                            display:
+                              'flex',
+
+                            alignItems:
+                              'center',
+
+                            gap:
+                              '8px'
+                          }}
+                        >
+
+                          {/* RSVP */}
+
+                          <button
+
+                            onClick={() =>
+                              handleToggleGoing(
+                                evt.id
+                              )
+                            }
+
+                            style={{
+                              backgroundColor:
+                                evt.going
+                                  ? '#f8fafc'
+                                  : G.brand,
+
+                              color:
+                                evt.going
+                                  ? '#0f172a'
+                                  : '#ffffff',
+
+                              border:
+                                evt.going
+                                  ? '1px solid #a99fd0'
+                                  : 'none',
+
+                              borderRadius:
+                                '16px',
+
+                              padding:
+                                '5px 14px',
+
+                              fontSize:
+                                '11px',
+
+                              fontWeight:
+                                '700',
+
+                              cursor:
+                                'pointer',
+
+                              display:
+                                'flex',
+
+                              alignItems:
+                                'center',
+
+                              gap:
+                                '4px'
+                            }}
+                          >
+
+                            {evt.going
+
+                              ? (
+                                <>
+                                  <Check
+                                    size={11}
+                                  />
+
+                                  Going
+                                </>
+                              )
+
+                              : (
+                                <>
+                                  <Plus
+                                    size={11}
+                                  />
+
+                                  RSVP
+                                </>
+                              )}
+
+                          </button>
+
+
+                          {/* EDIT + DELETE */}
+
+                          {(
+                            isAdmin ||
+
+                            evt.organizer
+                              ?.toLowerCase() ===
+                              currentUser.name
+                                ?.toLowerCase()
+                          ) && (
+
+                            <>
+
+                              <button
+
+                                onClick={() =>
+                                  openEditEvent(
+                                    evt
+                                  )
+                                }
+
+                                style={{
+                                  backgroundColor:
+                                    '#f1f5f9',
+
+                                  border:
+                                    'none',
+
+                                  borderRadius:
+                                    '12px',
+
+                                  padding:
+                                    '5px 10px',
+
+                                  fontSize:
+                                    '10px',
+
+                                  fontWeight:
+                                    '700',
+
+                                  color:
+                                    '#334155',
+
+                                  cursor:
+                                    'pointer',
+
+                                  display:
+                                    'flex',
+
+                                  alignItems:
+                                    'center',
+
+                                  gap:
+                                    '4px'
+                                }}
+                              >
+
+                                <Pencil
+                                  size={10}
+                                />
+
+                                PATCH
+
+                              </button>
+
+
+                              <button
+
+                                onClick={() =>
+                                  handleDeleteEvent(
+                                    evt.uuid ||
+                                    evt.id
+                                  )
+                                }
+
+                                style={{
+                                  backgroundColor:
+                                    '#fee2e2',
+
+                                  border:
+                                    'none',
+
+                                  borderRadius:
+                                    '12px',
+
+                                  padding:
+                                    '5px 10px',
+
+                                  fontSize:
+                                    '10px',
+
+                                  fontWeight:
+                                    '700',
+
+                                  color:
+                                    '#dc2626',
+
+                                  cursor:
+                                    'pointer',
+
+                                  display:
+                                    'flex',
+
+                                  alignItems:
+                                    'center',
+
+                                  gap:
+                                    '4px'
+                                }}
+                              >
+
+                                <Trash2
+                                  size={10}
+                                />
+
+                                DELETE
+
+                              </button>
+
+                            </>
+
+                          )}
+
+                        </div>
+
+                      </div>
+
+                    </div>
+
+
+                    {/* IMAGE */}
+
+                    {evt.image && (
+
+                      <div
+                        style={{
+                          width:
+                            isMobile
+                              ? '100%'
+                              : '160px',
+
+                          height:
+                            isMobile
+                              ? '140px'
+                              : '100%',
+
+                          flexShrink:
+                            0,
+
+                          borderLeft:
+                            isMobile
+                              ? 'none'
+                              : `1px solid ${C.border}`,
+
+                          borderTop:
+                            isMobile
+                              ? `1px solid ${C.border}`
+                              : 'none',
+
+                          overflow:
+                            'hidden'
+                        }}
+                      >
+
+                        <img
+
+                          src={
+                            evt.image
+                          }
+
+                          alt={
+                            evt.title
+                          }
+
+                          style={{
+                            width:
+                              '100%',
+
+                            height:
+                              '100%',
+
+                            objectFit:
+                              'cover'
+                          }}
+
+                        />
+
+                      </div>
+
+                    )}
+
+                  </div>
+
+                )
+              )
+
+            )}
+
+          </div>
+
+
+          {/* ================================================= */}
+          {/* CALENDAR */}
+          {/* ================================================= */}
+
+          <div
+            style={{
+              ...P.card,
+
+              padding:
+                '20px'
+            }}
+          >
+
+            <div
+              style={{
+                display:
+                  'flex',
+
+                justifyContent:
+                  'space-between',
+
+                alignItems:
+                  'center',
+
+                marginBottom:
+                  '16px'
+              }}
+            >
+
+              <h3
+                style={{
+                  fontSize:
+                    '15px',
+
+                  fontWeight:
+                    '800',
+
+                  color:
+                    C.heading,
+
+                  margin:
+                    0
+                }}
+              >
+
+                {calendarMonthName}
+                {' '}
+                {calendarYear}
+
+              </h3>
+
+
+              <span
+                style={{
+                  fontSize:
+                    '10px',
+
+                  fontWeight:
+                    '700',
+
+                  color:
+                    C.faint
+                }}
+              >
+
+                Interactive
+
+              </span>
+
+            </div>
+
+
+            {/* DAYS HEADER */}
+
+            <div
+              style={{
+                display:
+                  'grid',
+
+                gridTemplateColumns:
+                  'repeat(7, 1fr)',
+
+                gap:
+                  '4px',
+
+                textAlign:
+                  'center',
+
+                fontSize:
+                  '10px',
+
+                fontWeight:
+                  '700',
+
+                color:
+                  C.faint,
+
+                marginBottom:
+                  '8px'
+              }}
+            >
+
+              <span>Sun</span>
+              <span>Mon</span>
+              <span>Tue</span>
+              <span>Wed</span>
+              <span>Thu</span>
+              <span>Fri</span>
+              <span>Sat</span>
+
+            </div>
+
+
+            {/* DAYS */}
+
+            <div
+              style={{
+                display:
+                  'grid',
+
+                gridTemplateColumns:
+                  'repeat(7, 1fr)',
+
+                gap:
+                  '4px',
+
+                textAlign:
+                  'center'
+              }}
+            >
+
+              {Array.from({
+                length:
+                  firstDayOfMonth
+              }).map(
+                (_, i) => (
+
+                  <div
+                    key={
+                      `empty-${i}`
+                    }
+                  />
+
+                )
+              )}
+
+
+              {calendarDays.map(
+                (d) => {
+
+                  const isEventDay =
+                    highlightedDays
+                      .includes(d);
+
+
+                  const isSelected =
+                    selectedCalendarDate ===
+                    d;
+
+
+                  return (
+
+                    <button
+
+                      key={
+                        d
+                      }
+
+                      onClick={() =>
+                        setSelectedCalendarDate(
+                          isSelected
+                            ? null
+                            : d
+                        )
+                      }
+
+                      style={{
+                        height:
+                          '32px',
+
+                        display:
+                          'flex',
+
+                        flexDirection:
+                          'column',
+
+                        alignItems:
+                          'center',
+
+                        justifyContent:
+                          'center',
+
+                        borderRadius:
+                          '16px',
+
+                        border:
+                          isSelected
+                            ? '2px solid #07518a'
+                            : isEventDay
+                              ? `1px solid ${C.border}`
+                              : 'none',
+
+                        backgroundColor:
+                          isSelected
+                            ? G.brand
+                            : isEventDay
+                              ? '#e2e8f0'
+                              : 'transparent',
+
+                        color:
+                          isSelected
+                            ? '#ffffff'
+                            : isEventDay
+                              ? '#1e293b'
+                              : '#334155',
+
+                        fontSize:
+                          '11px',
+
+                        fontWeight:
+                          isEventDay ||
+                          isSelected
+                            ? '800'
+                            : '600',
+
+                        cursor:
+                          'pointer',
+
+                        position:
+                          'relative'
+                      }}
+                    >
+
+                      <span>
+                        {d}
+                      </span>
+
+
+                      {isEventDay &&
+                        !isSelected && (
+
+                          <span
+                            style={{
+                              width:
+                                '3px',
+
+                              height:
+                                '3px',
+
+                              borderRadius:
+                                '50%',
+
+                              backgroundColor:
+                                '#07518a',
+
+                              marginTop:
+                                '1px'
+                            }}
+                          />
+
+                        )}
+
+                    </button>
+
+                  );
+
+                }
+              )}
+
+            </div>
+
+
+            {/* LEGEND */}
+
+            <div
+              style={{
+                marginTop:
+                  '16px',
+
+                paddingTop:
+                  '12px',
+
+                borderTop:
+                  '1px solid #f1f5f9',
+
+                fontSize:
+                  '10px',
+
+                color:
+                  C.muted,
+
+                textAlign:
+                  'center',
+
+                lineHeight:
+                  '1.4',
+
+                display:
+                  'flex',
+
+                alignItems:
+                  'center',
+
+                justifyContent:
+                  'center',
+
+                gap:
+                  '4px'
+              }}
+            >
+
+              <Lightbulb
+                size={11}
+              />
+
+              Click on dates highlighted
+              in purple to view their
+              scheduled occurrences.
+
+            </div>
+
+          </div>
+
+        </div>
+
+      </main>
+
+
+      {/* ================================================= */}
+      {/* FLOATING BUTTON */}
+      {/* ================================================= */}
+
+      <button
+
+        onClick={() =>
+          setShowCreateModal(
+            true
+          )
+        }
+
+        aria-label=
+          "Schedule new event"
+
+        style={{
+          position:
+            'fixed',
+
+          bottom:
+            isMobile
+              ? '20px'
+              : '28px',
+
+          right:
+            isMobile
+              ? '20px'
+              : '28px',
+
+          width:
+            isMobile
+              ? '52px'
+              : '48px',
+
+          height:
+            isMobile
+              ? '52px'
+              : '48px',
+
+          borderRadius:
+            '50%',
+
+          background:
+            G.brand,
+
+          color:
+            '#fff',
+
+          border:
+            'none',
+
+          fontSize:
+            '24px',
+
+          display:
+            'flex',
+
+          alignItems:
+            'center',
+
+          justifyContent:
+            'center',
+
+          cursor:
+            'pointer',
+
+          boxShadow:
+            S.card,
+
+          zIndex:
+            999
+        }}
+      >
+
+        <Plus
+          size={24}
+        />
+
+      </button>
+
+
+      {/* ================================================= */}
+      {/* EDIT EVENT MODAL */}
+      {/* ================================================= */}
+
+      {editingEvent && (
+
+        <div
+          style={{
+            position:
+              'fixed',
+
+            inset:
+              0,
+
+            background:
+              'rgba(15,23,42,0.45)',
+
+            zIndex:
+              10000,
+
+            display:
+              'flex',
+
+            alignItems:
+              'center',
+
+            justifyContent:
+              'center',
+
+            padding:
+              20
+          }}
+        >
+
+          <form
+            onSubmit={
+              handleUpdateEvent
+            }
+
+            style={{
+              background:
+                '#fff',
+
+              borderRadius:
+                16,
+
+              width:
+                '100%',
+
+              maxWidth:
+                560,
+
+              maxHeight:
+                '90vh',
+
+              overflowY:
+                'auto',
+
+              padding:
+                24,
+
+              boxShadow:
+                '0 20px 40px rgba(0,0,0,0.15)'
+            }}
+          >
+
+            <div
+              style={{
+                display:
+                  'flex',
+
+                justifyContent:
+                  'space-between',
+
+                alignItems:
+                  'center',
+
+                marginBottom:
+                  16
+              }}
+            >
+
+              <h3
+                style={{
+                  margin:
+                    0,
+
+                  fontSize:
+                    18,
+
+                  fontWeight:
+                    800,
+
+                  color:
+                    C.heading
+                }}
+              >
+
+                Edit Event
+
+              </h3>
+
+
+              <button
+
+                type="button"
+
+                onClick={() =>
+                  setEditingEvent(
+                    null
+                  )
+                }
+
+                style={{
+                  border:
+                    'none',
+
+                  background:
+                    'transparent',
+
+                  cursor:
+                    'pointer'
+                }}
+              >
+
+                <X
+                  size={18}
+                />
+
+              </button>
+
+            </div>
+
+
+            <div
+              style={{
+                display:
+                  'flex',
+
+                flexDirection:
+                  'column',
+
+                gap:
+                  12
+              }}
+            >
+
+              {/* TITLE */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      12,
+
+                    fontWeight:
+                      700,
+
+                    marginBottom:
+                      4
+                  }}
+                >
+
+                  Title
+
+                </label>
+
+
+                <input
+
+                  required
+
+                  value={
+                    editTitle
+                  }
+
+                  onChange={(e) =>
+                    setEditTitle(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    padding:
+                      '10px 12px',
+
+                    borderRadius:
+                      8,
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+
+
+              {/* DESCRIPTION */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      12,
+
+                    fontWeight:
+                      700,
+
+                    marginBottom:
+                      4
+                  }}
+                >
+
+                  Description
+
+                </label>
+
+
+                <textarea
+
+                  value={
+                    editDescription
+                  }
+
+                  onChange={(e) =>
+                    setEditDescription(
+                      e.target.value
+                    )
+                  }
+
+                  rows={3}
+
+                  style={{
+                    width:
+                      '100%',
+
+                    padding:
+                      '10px 12px',
+
+                    borderRadius:
+                      8,
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+
+
+              {/* LOCATION */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      12,
+
+                    fontWeight:
+                      700,
+
+                    marginBottom:
+                      4
+                  }}
+                >
+
+                  Location
+
+                </label>
+
+
+                <input
+
+                  value={
+                    editLocation
+                  }
+
+                  onChange={(e) =>
+                    setEditLocation(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    padding:
+                      '10px 12px',
+
+                    borderRadius:
+                      8,
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+
+
+              {/* DATES */}
+
+              <div
+                style={{
+                  display:
+                    'grid',
+
+                  gridTemplateColumns:
+                    '1fr 1fr',
+
+                  gap:
+                    12
+                }}
+              >
+
+                <div>
+
+                  <label
+                    style={{
+                      display:
+                        'block',
+
+                      fontSize:
+                        12,
+
+                      fontWeight:
+                        700,
+
+                      marginBottom:
+                        4
+                    }}
+                  >
+
+                    Start date
+
+                  </label>
+
+
+                  <input
+
+                    type="date"
+
+                    value={
+                      editDate
+                    }
+
+                    onChange={(e) =>
+                      setEditDate(
+                        e.target.value
+                      )
+                    }
+
+                    style={{
+                      width:
+                        '100%',
+
+                      padding:
+                        '10px 12px',
+
+                      borderRadius:
+                        8,
+
+                      border:
+                        '1px solid #a99fd0',
+
+                      boxSizing:
+                        'border-box'
+                    }}
+
+                  />
+
+                </div>
+
+
+                <div>
+
+                  <label
+                    style={{
+                      display:
+                        'block',
+
+                      fontSize:
+                        12,
+
+                      fontWeight:
+                        700,
+
+                      marginBottom:
+                        4
+                    }}
+                  >
+
+                    End date
+
+                  </label>
+
+
+                  <input
+
+                    type="date"
+
+                    value={
+                      editEndDate
+                    }
+
+                    onChange={(e) =>
+                      setEditEndDate(
+                        e.target.value
+                      )
+                    }
+
+                    style={{
+                      width:
+                        '100%',
+
+                      padding:
+                        '10px 12px',
+
+                      borderRadius:
+                        8,
+
+                      border:
+                        '1px solid #a99fd0',
+
+                      boxSizing:
+                        'border-box'
+                    }}
+
+                  />
+
+                </div>
+
+              </div>
+
+
+              {/* TIME + DURATION */}
+
+              <div
+                style={{
+                  display:
+                    'grid',
+
+                  gridTemplateColumns:
+                    '1fr 1fr 1fr',
+
+                  gap:
+                    12
+                }}
+              >
+
+                <div>
+
+                  <label
+                    style={{
+                      display:
+                        'block',
+
+                      fontSize:
+                        12,
+
+                      fontWeight:
+                        700,
+
+                      marginBottom:
+                        4
+                    }}
+                  >
+
+                    Start time
+
+                  </label>
+
+
+                  <input
+
+                    type="time"
+
+                    value={
+                      editTime
+                    }
+
+                    onChange={(e) =>
+                      setEditTime(
+                        e.target.value
+                      )
+                    }
+
+                    style={{
+                      width:
+                        '100%',
+
+                      padding:
+                        '10px 12px',
+
+                      borderRadius:
+                        8,
+
+                      border:
+                        '1px solid #a99fd0',
+
+                      boxSizing:
+                        'border-box'
+                    }}
+
+                  />
+
+                </div>
+
+                <div>
+
+                  <label
+                    style={{
+                      display:
+                        'block',
+
+                      fontSize:
+                        12,
+
+                      fontWeight:
+                        700,
+
+                      marginBottom:
+                        4
+                    }}
+                  >
+
+                    End time
+
+                  </label>
+
+
+                  <input
+
+                    type="time"
+
+                    value={
+                      editEndTime
+                    }
+
+                    onChange={(e) =>
+                      setEditEndTime(
+                        e.target.value
+                      )
+                    }
+
+                    style={{
+                      width:
+                        '100%',
+
+                      padding:
+                        '10px 12px',
+
+                      borderRadius:
+                        8,
+
+                      border:
+                        '1px solid #a99fd0',
+
+                      boxSizing:
+                        'border-box'
+                    }}
+
+                  />
+
+                </div>
+
+
+                <div>
+
+                  <label
+                    style={{
+                      display:
+                        'block',
+
+                      fontSize:
+                        12,
+
+                      fontWeight:
+                        700,
+
+                      marginBottom:
+                        4
+                    }}
+                  >
+
+                    Duration
+
+                  </label>
+
+
+                  <input
+
+                    value={
+                      editDuration
+                    }
+
+                    onChange={(e) =>
+                      setEditDuration(
+                        e.target.value
+                      )
+                    }
+
+                    style={{
+                      width:
+                        '100%',
+
+                      padding:
+                        '10px 12px',
+
+                      borderRadius:
+                        8,
+
+                      border:
+                        '1px solid #a99fd0',
+
+                      boxSizing:
+                        'border-box'
+                    }}
+
+                  />
+
+                </div>
+
+              </div>
+
+
+              {/* ORGANIZER */}
+
+              <div>
+
+                <label
+                  style={{
+                    display:
+                      'block',
+
+                    fontSize:
+                      12,
+
+                    fontWeight:
+                      700,
+
+                    marginBottom:
+                      4
+                  }}
+                >
+
+                  Organizer
+
+                </label>
+
+
+                <input
+
+                  value={
+                    editOrganizer
+                  }
+
+                  onChange={(e) =>
+                    setEditOrganizer(
+                      e.target.value
+                    )
+                  }
+
+                  style={{
+                    width:
+                      '100%',
+
+                    padding:
+                      '10px 12px',
+
+                    borderRadius:
+                      8,
+
+                    border:
+                      '1px solid #a99fd0',
+
+                    boxSizing:
+                      'border-box'
+                  }}
+
+                />
+
+              </div>
+
+            </div>
+
+
+            {/* ACTIONS */}
+
+            <div
+              style={{
+                display:
+                  'flex',
+
+                justifyContent:
+                  'flex-end',
+
+                gap:
+                  10,
+
+                marginTop:
+                  20
+              }}
+            >
+
+              <button
+
+                type="button"
+
+                onClick={() =>
+                  setEditingEvent(
+                    null
+                  )
+                }
+
+                style={{
+                  padding:
+                    '10px 16px',
+
+                  borderRadius:
+                    8,
+
+                  border:
+                    '1px solid #cbd5e1',
+
+                  background:
+                    '#fff',
+
+                  cursor:
+                    'pointer'
+                }}
+              >
+
+                Cancel
+
+              </button>
+
+
+              <button
+
+                type="submit"
+
+                disabled={
+                  editSaving
+                }
+
+                style={{
+                  padding:
+                    '10px 16px',
+
+                  borderRadius:
+                    8,
+
+                  border:
+                    'none',
+
+                  background:
+                    G.brand,
+
+                  color:
+                    '#fff',
+
+                  fontWeight:
+                    700,
+
+                  cursor:
+                    editSaving
+                      ? 'wait'
+                      : 'pointer'
+                }}
+              >
+
+                {editSaving
+                  ? 'Saving…'
+                  : 'Save Changes'}
+
+              </button>
+
+            </div>
+
+          </form>
+
+        </div>
+
+      )}
+
+    </AppShell>
+
+  );
+
+}

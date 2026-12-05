@@ -1,0 +1,30 @@
+services:
+  _defaults:
+    autowire: true
+    autoconfigure: true
+
+  Drupal\meeting_api_scheduler\TimeConstraintPluginManager:
+    parent: default_plugin_manager
+    tags:
+      - { name: plugin_manager_cache_clear }
+
+  Drupal\meeting_api_scheduler\Service\TimeConstraintManager: {}
+
+  Drupal\meeting_api_scheduler\Service\EntityTimeConstraintCollector:
+    tags:
+      - { name: Drupal\meeting_api_scheduler\Contract\TimeConstraintCollectorInterface }
+
+  Drupal\meeting_api_scheduler\Service\ServerCapacityManager: {}
+
+  Drupal\meeting_api_scheduler\Service\MeetingSlotCollector: {}
+
+  Drupal\meeting_api_scheduler\Service\SoftReservationSlotCollector: {}
+
+  Drupal\meeting_api_scheduler\Service\SoftReservationManager: {}
+  Drupal\meeting_api_scheduler\Contract\SoftReservationManagerInterface: '@Drupal\meeting_api_scheduler\Service\SoftReservationManager'
+
+  Drupal\meeting_api_scheduler\Service\TimeslotSuggester: {}
+  Drupal\meeting_api_scheduler\Contract\TimeslotSuggesterInterface: '@Drupal\meeting_api_scheduler\Service\TimeslotSuggester'
+
+  # Bridge for procedural hooks in 10.x.
+  Drupal\meeting_api_scheduler\Hook\CronHooks: {}

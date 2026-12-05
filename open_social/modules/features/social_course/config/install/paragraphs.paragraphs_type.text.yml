@@ -1,0 +1,11 @@
+langcode: en
+status: true
+dependencies:
+  enforced:
+    module:
+      - social_course
+id: text
+label: Text
+icon_uuid: null
+description: null
+behavior_plugins: {  }

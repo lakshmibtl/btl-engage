@@ -1,0 +1,8 @@
+meeting_api_bbb_recordings_example.view_recording:
+  path: '/meeting/{meeting_api_meeting}/view-recording'
+  defaults:
+    _controller: '\Drupal\meeting_api_bbb_recordings_example\Controller\ViewRecordingController::viewRecording'
+    _title: 'View recording'
+  requirements:
+    # Note: use a proper logic here, based on your business requirements.
+    _entity_access: 'meeting_api_meeting.view'

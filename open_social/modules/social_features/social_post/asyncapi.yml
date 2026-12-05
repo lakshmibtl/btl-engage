@@ -1,0 +1,352 @@
+channels:
+  postCreate:
+    address: com.getopensocial.cms.post.v1
+    messages:
+      postCreate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.post.create
+                data:
+                  type: object
+                  properties:
+                    post:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the post.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the post.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the post.
+                        status:
+                          type: string
+                          description: The status of the post.
+                          enum:
+                            - published
+                            - unpublished
+                        visibility:
+                          $ref: '#/components/schemas/PostContentVisibility'
+                        stream:
+                          $ref: '#/components/schemas/Stream'
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+
+  postPublish:
+    address: com.getopensocial.cms.post.v1
+    messages:
+      postPublish:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.post.publish
+                data:
+                  type: object
+                  properties:
+                    post:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the post.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the post.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the post.
+                        status:
+                          type: string
+                          description: The status of the post.
+                          enum:
+                            - published
+                        visibility:
+                          $ref: '#/components/schemas/PostContentVisibility'
+                        stream:
+                          $ref: '#/components/schemas/Stream'
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+
+  postUnpublish:
+    address: com.getopensocial.cms.post.v1
+    messages:
+      postUnpublish:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.post.unpublish
+                data:
+                  type: object
+                  properties:
+                    post:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the post.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the post.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the post.
+                        status:
+                          type: string
+                          description: The status of the post.
+                          enum:
+                            - unpublished
+                        visibility:
+                          $ref: '#/components/schemas/PostContentVisibility'
+                        stream:
+                          $ref: '#/components/schemas/Stream'
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+
+  postUpdate:
+    address: com.getopensocial.cms.post.v1
+    messages:
+      postUpdate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.post.update
+                data:
+                  type: object
+                  properties:
+                    post:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the post.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the post.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the post.
+                        status:
+                          type: string
+                          description: The status of the post.
+                          enum:
+                            - published
+                            - unpublished
+                        visibility:
+                          $ref: '#/components/schemas/PostContentVisibility'
+                        stream:
+                          $ref: '#/components/schemas/Stream'
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+
+  postDelete:
+    address: com.getopensocial.cms.post.v1
+    messages:
+      postDelete:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.post.delete
+                data:
+                  type: object
+                  properties:
+                    post:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the post.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the post.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the post.
+                        status:
+                          type: string
+                          description: The status of the post.
+                          enum:
+                            - removed
+                        visibility:
+                          $ref: '#/components/schemas/PostContentVisibility'
+                        stream:
+                          $ref: '#/components/schemas/Stream'
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+
+operations:
+  onPostCreate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/postCreate'
+  onPostPublish:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/postPublish'
+  onPostUnpublish:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/postUnpublish'
+  onPostUpdate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/postUpdate'
+  onPostDelete:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/postDelete'
+
+components:
+  schemas:
+    PostContentVisibility:
+      type: object
+      properties:
+        type:
+          type: string
+          description: The visibility type.
+          enum:
+            - public
+            - community
+            - groups
+            - roles
+      oneOf:
+        - type: object
+          properties:
+            type:
+              type: string
+              enum: [public]
+          required: [type]
+        - type: object
+          properties:
+            type:
+              type: string
+              enum: [community]
+          required: [type]
+        - type: object
+          properties:
+            type:
+              type: string
+              enum: [groups]
+            groups:
+              type: array
+              description: The list of group UUIDs.
+              items:
+                type: string
+          required: [type, groups]
+        - type: object
+          properties:
+            type:
+              type: string
+              enum: [roles]
+            roles:
+              type: array
+              description: The list of role IDs.
+              items:
+                type: string
+          required: [type, roles]
+    Stream:
+      type: object
+      properties:
+        type:
+          type: string
+          description: The stream type.
+          enum:
+            - community
+            - group
+            - user
+      oneOf:
+        - type: object
+          properties:
+            type:
+              type: string
+              enum: [community]
+          required: [type]
+        - type: object
+          properties:
+            type:
+              type: string
+              enum: [group]
+            group:
+              $ref: '#/components/schemas/Common.GroupRef'
+              required: [id, label, href]
+          required: [type, group]
+        - type: object
+          properties:
+            type:
+              type: string
+              enum: [user]
+            user:
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: The UUID of the user.
+                displayName:
+                  type: string
+                  description: The display name of the user.
+                href:
+                  $ref: '#/components/schemas/Common.Href'
+              required: [id, displayName, href]
+          required: [type, user]

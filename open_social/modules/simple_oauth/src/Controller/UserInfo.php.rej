@@ -1,0 +1,41 @@
+--- src/Controller/UserInfo.php	2026-05-05 12:22:26.686075014 +0000
++++ src/Controller/UserInfo.php	2026-05-05 12:22:26.739035021 +0000
+@@ -3,7 +3,6 @@
+ namespace Drupal\simple_oauth\Controller;
+ 
+ use Drupal\Core\Config\ConfigFactoryInterface;
+-use Drupal\Core\Config\ImmutableConfig;
+ use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
+ use Drupal\Core\Session\AccountInterface;
+ use Drupal\Core\Session\AccountProxyInterface;
+@@ -37,10 +36,8 @@
+ 
+   /**
+    * The configuration object.
+-   *
+-   * @var \Drupal\Core\Config\ImmutableConfig
+    */
+-  private ImmutableConfig $config;
++  private ConfigFactoryInterface $configFactory;
+ 
+   /**
+    * UserInfo constructor.
+@@ -55,8 +52,7 @@
+   private function __construct(AccountProxyInterface $user, SerializerInterface $serializer, ConfigFactoryInterface $config_factory) {
+     $this->user = $user->getAccount();
+     $this->serializer = $serializer;
+-    $this->config = $config_factory
+-      ->get('simple_oauth.settings');
++    $this->configFactory = $config_factory;
+   }
+ 
+   /**
+@@ -82,7 +78,7 @@
+     if (!$this->user instanceof TokenAuthUser) {
+       throw new AccessDeniedHttpException('This route is only available for authenticated requests using OAuth2.');
+     }
+-    if ($this->config->get('disable_openid_connect')) {
++    if ($this->configFactory->get('simple_oauth.settings')->get('disable_openid_connect')) {
+       throw new NotFoundHttpException('Not Found');
+     }
+     assert($this->serializer instanceof NormalizerInterface);

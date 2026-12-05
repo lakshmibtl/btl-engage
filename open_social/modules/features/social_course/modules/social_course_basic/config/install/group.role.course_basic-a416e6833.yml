@@ -1,0 +1,18 @@
+langcode: en
+status: true
+dependencies:
+  config:
+    - group.type.course_basic
+  enforced:
+    module:
+      - social_course_basic
+    config:
+      - user.role.administrator
+id: course_basic-a416e6833
+label: Administrator
+weight: 2
+admin: true
+scope: outsider
+global_role: administrator
+group_type: course_basic
+permissions: {  }

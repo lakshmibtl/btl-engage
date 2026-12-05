@@ -1,0 +1,56 @@
+meeting_api.meeting_api_server.*:
+  type: config_entity
+  label: Server
+  constraints:
+    FullyValidatable: ~
+  mapping:
+    id:
+      type: string
+      label: ID
+    label:
+      type: label
+      label: Label
+    uuid:
+      type: string
+    description:
+      type: string
+    backend:
+      type: string
+      label: 'Backend plugin ID'
+      constraints:
+        PluginExists:
+          manager: 'Drupal\meeting_api\BackendPluginManager'
+          interface: '\Drupal\meeting_api\BackendInterface'
+    backend_config:
+      type: plugin.meeting_api_backend.[%parent.backend]
+
+plugin.meeting_api_backend.*:
+  type: mapping
+
+meeting_api.meeting_api_meeting_type.*:
+  type: config_entity
+  label: 'Meeting type config'
+  constraints:
+    FullyValidatable: ~
+  mapping:
+    id:
+      type: string
+      label: 'ID'
+    label:
+      type: label
+      label: 'Label'
+    uuid:
+      type: string
+    description:
+      type: text
+      label: 'Description'
+      nullable: true
+      constraints:
+        NotBlank:
+          allowNull: true
+    server_id:
+      type: string
+      label: 'Server ID'
+      constraints:
+        ConfigExists:
+          prefix: 'meeting_api.meeting_api_server.'

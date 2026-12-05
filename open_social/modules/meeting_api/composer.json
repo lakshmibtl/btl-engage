@@ -1,0 +1,38 @@
+{
+    "name": "drupal/meeting_api",
+    "description": "A module that allows to run meetings through various backend types",
+    "type": "drupal-module",
+    "require": {
+        "drupal/datetime_range_timezone": "^1.0@alpha",
+        "league/period": "^5.3"
+    },
+    "require-dev": {
+        "drush/drush": "^12.5 || ^13",
+        "fullcalendar/fullcalendar": "6.1.19"
+    },
+    "repositories": [
+        {
+            "type": "composer",
+            "url": "https://packages.drupal.org/8"
+        },
+        {
+            "type": "package",
+            "package": {
+                "name": "fullcalendar/fullcalendar",
+                "version": "6.1.19",
+                "type": "drupal-library",
+                "dist": {
+                    "url": "https://github.com/fullcalendar/fullcalendar/releases/download/v6.1.19/fullcalendar-6.1.19.zip",
+                    "type": "zip"
+                }
+            }
+        }
+    ],
+    "minimum-stability": "alpha",
+    "config": {
+        "allow-plugins": {
+            "php-http/discovery": false,
+            "tbachert/spi": false
+        }
+    }
+}

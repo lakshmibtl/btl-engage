@@ -1,0 +1,16 @@
+plugin.meeting_api_time_constraint.simple_plugin:
+  type: mapping
+  mapping:
+    mode:
+      type: string
+      label: Mode
+    ignore_me:
+      type: string
+      label: Ignore me
+
+plugin.meeting_api_time_constraint.another_simple_plugin:
+  type: mapping
+  mapping:
+    url:
+      type: string
+      label: URL

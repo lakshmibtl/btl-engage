@@ -1,0 +1,10 @@
+name: 'Social Profile Fields'
+description: 'Provides hiding fields on a per profile_type basis'
+type: module
+core_version_requirement: ^9 || ^10
+package: Social
+configure: social_profile_fields.settings
+dependencies:
+  - config_modify:config_modify
+  - drupal:user
+  - social:social_profile

@@ -1,0 +1,5 @@
+entity.meeting_api_time_constraint.collection:
+  title: Meeting API time constraints
+  parent: system.admin_config_services
+  description: 'List of meeting api time constraints.'
+  route_name: entity.meeting_api_time_constraint.collection

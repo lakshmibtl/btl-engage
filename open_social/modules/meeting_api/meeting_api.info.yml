@@ -1,0 +1,13 @@
+name: Meeting API
+type: module
+description: A module that allows to run meetings through various backend types
+core_version_requirement: ^10 || ^11
+package: Meeting API
+
+dependencies:
+  - datetime_range_timezone:datetime_range_timezone
+
+# Information added by Drupal.org packaging script on 2026-02-24
+version: '1.0.0-alpha3'
+project: 'meeting_api'
+datestamp: 1771955249

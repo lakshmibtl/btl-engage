@@ -1,0 +1,78 @@
+{
+  "startedAt": "2026-09-02T12:14:23.407Z",
+  "finishedAt": "2026-09-02T12:20:06.052Z",
+  "api": "http://172.30.0.190:8890",
+  "config": {
+    "POST_COUNT": 300,
+    "USER_COUNT": 100,
+    "DELAY_MS": 100,
+    "COMMENTS_PER_POST": 1,
+    "LIKES_PER_POST": 2
+  },
+  "results": {
+    "posts": {
+      "ok": 300,
+      "failed": 0
+    },
+    "comments": {
+      "ok": 330,
+      "failed": 0
+    },
+    "likes": {
+      "ok": 600,
+      "failed": 0
+    }
+  },
+  "verification": [
+    {
+      "name": "Posts created and visible in JSON:API",
+      "pass": true,
+      "expected": "300 seeded (or 50+ visible)",
+      "actual": {
+        "seeded": 300,
+        "recentVisible": 50
+      }
+    },
+    {
+      "name": "Sample posts exist (5 random UUIDs)",
+      "pass": true,
+      "expected": 5,
+      "actual": 5
+    },
+    {
+      "name": "Comments on sample posts",
+      "pass": true,
+      "expected": ">= 1 comment on each of 5 posts",
+      "actual": 5
+    },
+    {
+      "name": "Likes persisted for seeded posts",
+      "pass": true,
+      "expected": ">= 540",
+      "actual": 600
+    },
+    {
+      "name": "Spot login + create post/comment/like (engage.user.050)",
+      "pass": true,
+      "expected": "201 for post and comment, 201/200 for like",
+      "actual": {
+        "post": {
+          "status": 201,
+          "uuid": "fd6b7a70-bea4-4987-ae41-dede24f8ac38"
+        },
+        "comment": {
+          "status": 201
+        },
+        "like": {
+          "status": 201
+        }
+      }
+    }
+  ],
+  "allPassed": true,
+  "failures": {
+    "posts": [],
+    "comments": [],
+    "likes": []
+  }
+}

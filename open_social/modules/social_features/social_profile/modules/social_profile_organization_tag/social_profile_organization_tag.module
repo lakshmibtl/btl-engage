@@ -1,0 +1,111 @@
+<?php
+
+/**
+ * @file
+ * The Social profile organization tag module.
+ */
+
+use Drupal\Core\Form\FormStateInterface;
+use Drupal\Component\Render\FormattableMarkup;
+use Drupal\profile\Entity\ProfileInterface;
+use Drupal\social_post\Entity\Post;
+use Drupal\social_profile_organization_tag\Service\SocialProfileOrganizationTag;
+use Drupal\user\Entity\User;
+
+/**
+ * Implements hook_form_alter().
+ */
+function social_profile_organization_tag_form_alter(array &$form, FormStateInterface $form_state, $form_id) {
+  $profile_forms = [
+    'profile_profile_add_form',
+    'profile_profile_edit_form',
+  ];
+
+  if (in_array($form_id, $profile_forms)) {
+    $user = \Drupal::currentUser();
+    // Check for permission on custom edit profile organization tags,
+    // only CM+ who can actually edit and add profile organization tags.
+    if (!$user->hasPermission('edit profile organization tags')) {
+      $form['field_profile_organization_tag']['#access'] = FALSE;
+    }
+  }
+}
+
+/**
+ * Implements hook_preprocess_profile().
+ */
+function social_profile_organization_tag_preprocess_profile(&$variables) {
+  $variables['profile_name_extra'] = \Drupal::service(SocialProfileOrganizationTag::class)->getTagText($variables['profile']);
+  $variables['#attached']['library'][] = 'social_profile/social_profile_tag';
+}
+
+/**
+ * Implements hook_preprocess_username().
+ */
+function social_profile_organization_tag_preprocess_username(&$variables) {
+  $account = $variables['account'];
+
+  if ($account instanceof User) {
+    /** @var \Drupal\profile\ProfileStorageInterface $storage */
+    $storage = \Drupal::entityTypeManager()->getStorage('profile');
+    if ($user_profile = $storage->loadByUser($account, 'profile')) {
+      $variables['extra'] = \Drupal::service(SocialProfileOrganizationTag::class)->getTagText($user_profile);
+      $variables['#attached']['library'][] = 'social_profile/social_profile_tag';
+    }
+  }
+}
+
+/**
+ * Implements hook_preprocess_post().
+ */
+function social_profile_organization_tag_preprocess_post(array &$variables): void {
+  // Fetch Post Entity Object.
+  $post = $variables['elements']['#post'];
+  if (!$post instanceof Post) {
+    return;
+  }
+  // Fetch User Entity Object.
+  $account = $post->getOwner();
+
+  // Replace organization token and display verified mark for an author of post.
+  if ($account instanceof User) {
+    /** @var \Drupal\profile\ProfileStorageInterface $storage */
+    $storage = \Drupal::entityTypeManager()->getStorage('profile');
+
+    /** @var \Drupal\profile\Entity\ProfileInterface $profile */
+    $profile = $storage->loadByUser($account, 'profile');
+    if ($profile instanceof ProfileInterface) {
+      $org_tag = \Drupal::service(SocialProfileOrganizationTag::class)->getTagText($profile);
+      $token = '[message:author:organization-tag]';
+      $text = &$variables['content']['user_id']['#markup'];
+
+      if ($text && str_contains($text, $token)) {
+        $text = strtr($text, [$token => (string) $org_tag]);
+      }
+
+      $variables['#attached']['library'][] = 'social_profile/social_profile_tag';
+    }
+  }
+}
+
+/**
+ * Remove the organization tag from the options to use in the user registration.
+ */
+function social_profile_organization_tag_social_registration_fields_list_alter(array &$fields): void {
+  if (($key = array_search('field_profile_organization_tag', $fields, TRUE)) !== FALSE) {
+    unset($fields[$key]);
+  }
+}
+
+/**
+ * Function that fetches the extra organizational info for a profile.
+ *
+ * @deprecated in social:13.0.0 and is removed from social:14.0.0.
+ *   Use \Drupal::service(SocialProfileOrganizationTag::class)->getTagText()
+ *   instead.
+ * @see https://www.drupal.org/project/social
+ */
+function social_profile_organization_tag_fetch(ProfileInterface $profile, bool $return_html = TRUE): FormattableMarkup|string {
+  @trigger_error('social_profile_organization_tag_fetch() is deprecated in social:13.0.0 and is removed from social:14.0.0. Use \Drupal::service(SocialProfileOrganizationTag::class)->getTagText() instead. See https://www.drupal.org/node/1234567', E_USER_DEPRECATED);
+  return \Drupal::service(SocialProfileOrganizationTag::class)->getTagText($profile, $return_html);
+}

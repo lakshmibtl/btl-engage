@@ -1,0 +1,12 @@
+name: Social Tagging
+type: module
+description: Content tagging module
+core_version_requirement: ^9 || ^10
+package: Social
+configure: social_tagging.settings
+dependencies:
+  - config_modify:config_modify
+  - drupal:taxonomy
+  - social:social_core
+  - social:social_search
+  - select2:select2

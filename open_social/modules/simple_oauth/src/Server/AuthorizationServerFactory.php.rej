@@ -1,0 +1,32 @@
+--- src/Server/AuthorizationServerFactory.php	2026-05-05 12:22:26.724075014 +0000
++++ src/Server/AuthorizationServerFactory.php	2026-05-05 12:22:26.740753676 +0000
+@@ -26,10 +25,8 @@
+ 
+   /**
+    * The simple_oauth settings config.
+-   *
+-   * @var \Drupal\Core\Config\ImmutableConfig
+    */
+-  protected ImmutableConfig $config;
++  protected ConfigFactoryInterface $configFactory;
+ 
+   /**
+    * The file system service.
+@@ -110,7 +107,7 @@
+     RefreshTokenRepositoryInterface $refresh_token_repository,
+     ?ResponseTypeInterface $response_type,
+   ) {
+-    $this->config = $config_factory->get('simple_oauth.settings');
++    $this->configFactory = $config_factory;
+     $this->fileSystem = $file_system;
+     $this->grantManager = $grant_manager;
+     $this->clientRepository = $client_repository;
+@@ -152,7 +149,7 @@
+    *   If private key is not set.
+    */
+   protected function getPrivateKey(): CryptKey {
+-    $private_key_path = $this->config->get('private_key');
++    $private_key_path = $this->configFactory->get('simple_oauth.settings')->get('private_key');
+     $file_path = $this->fileSystem->realpath($private_key_path) ?: $private_key_path;
+ 
+     $key = file_get_contents($file_path);

@@ -1,0 +1,39 @@
+<response>
+  <returncode>SUCCESS</returncode>
+  <recordings>
+    <recording>
+      <recordID>5678-efgh</recordID>
+      <meetingID>8a14fc72-93b1-45de-92af-1c4e507ad812</meetingID>
+      <internalMeetingID>d4b9a2f7c38e59b0f6172c8a9b53d17e34a9f201-1928457103921</internalMeetingID>
+      <name>Meeting demo</name>
+      <isBreakout>false</isBreakout>
+      <published>true</published>
+      <state>published</state>
+      <startTime>1928457103921</startTime>
+      <endTime>1928457198437</endTime>
+      <participants>4</participants>
+      <rawSize>52834</rawSize>
+      <metadata>
+        <isBreakout>false</isBreakout>
+        <meetingId>random-9347521</meetingId>
+        <meetingName>random-9347521</meetingName>
+      </metadata>
+      <breakout>
+        <parentId>unknown</parentId>
+        <sequence>0</sequence>
+        <freeJoin>false</freeJoin>
+      </breakout>
+      <size>102348</size>
+      <playback>
+        <format>
+          <type>video</type>
+          <url>https://example.org/video.mp4</url>
+          <processingTime>5120</processingTime>
+          <length>3</length>
+          <size>102348</size>
+        </format>
+      </playback>
+      <data/>
+    </recording>
+  </recordings>
+</response>

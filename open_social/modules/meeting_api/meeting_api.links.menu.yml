@@ -1,0 +1,17 @@
+entity.meeting_api_server.collection:
+  title: Meeting API servers
+  parent: system.admin_config_services
+  description: 'List of servers to run meetings.'
+  route_name: entity.meeting_api_server.collection
+
+entity.meeting_api_meeting_type.collection:
+  title: 'Meeting types'
+  description: 'Manage and CRUD actions on Meeting type.'
+  parent: system.admin_structure
+  route_name: entity.meeting_api_meeting_type.collection
+
+entity.meeting_api_meeting.collection:
+  title: 'Meetings'
+  description: 'List of meetings.'
+  route_name: entity.meeting_api_meeting.collection
+  parent: system.admin_content

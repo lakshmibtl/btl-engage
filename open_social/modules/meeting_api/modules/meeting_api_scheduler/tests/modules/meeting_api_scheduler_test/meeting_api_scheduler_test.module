@@ -1,0 +1,21 @@
+<?php
+
+/**
+ * @file
+ * Primary module hooks for Meeting API Scheduler test module.
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\Hook\Attribute\LegacyHook;
+use Drupal\meeting_api_scheduler_test\Hook\PageHooks;
+
+/**
+ * Implements hook_page_attachments_alter().
+ *
+ * @phpstan-ignore-next-line attribute.notFound
+ */
+#[LegacyHook]
+function meeting_api_scheduler_test_page_attachments_alter(array &$attachments) {
+  \Drupal::service(PageHooks::class)->pageAttachments($attachments);
+}

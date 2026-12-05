@@ -1,0 +1,9 @@
+name: Hux Test
+type: module
+description: Tests for HUX.
+package: Testing
+
+# Information added by Drupal.org packaging script on 2025-05-15
+version: '1.6.1'
+project: 'hux'
+datestamp: 1747299709

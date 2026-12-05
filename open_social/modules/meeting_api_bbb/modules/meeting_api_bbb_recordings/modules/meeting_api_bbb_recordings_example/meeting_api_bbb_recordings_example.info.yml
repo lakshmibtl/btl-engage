@@ -1,0 +1,12 @@
+name: Meeting API BigBlueButton recordings example
+type: module
+description: Example module demonstrating how to use meeting_api_bbb_recordings.
+core_version_requirement: ^10 || ^11
+package: Meeting API
+dependencies:
+  - meeting_api_bbb_recordings:meeting_api_bbb_recordings
+
+# Information added by Drupal.org packaging script on 2026-05-07
+version: '1.0.0-alpha7'
+project: 'meeting_api_bbb'
+datestamp: 1778162206

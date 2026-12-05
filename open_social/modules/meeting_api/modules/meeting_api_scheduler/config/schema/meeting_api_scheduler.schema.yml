@@ -1,0 +1,40 @@
+meeting_api_scheduler.meeting_api_time_constraint.*:
+  type: config_entity
+  label: Meeting API Time constraint
+  mapping:
+    id:
+      type: string
+      label: ID
+    label:
+      type: label
+      label: Label
+    uuid:
+      type: string
+    description:
+      type: string
+    server_id:
+      type: string
+      label: 'Server ID'
+      constraints:
+        ConfigExists:
+          prefix: 'meeting_api.meeting_api_server.'
+    plugin_id:
+      type: string
+      label: 'Plugin ID'
+      constraints:
+        PluginExists:
+          manager: Drupal\meeting_api_scheduler\TimeConstraintPluginManager
+          interface: \Drupal\meeting_api_scheduler\Contract\TimeConstraintPluginInterface
+    plugin_config:
+      label: 'Plugin configuration'
+      type: plugin.meeting_api_time_constraint.[%parent.plugin_id]
+
+plugin.meeting_api_time_constraint.*:
+  type: mapping
+
+plugin.meeting_api_time_constraint.server_capacity:
+  type: mapping
+  mapping:
+    users_limit:
+      type: integer
+      label: Concurrent users limit

@@ -1,0 +1,9 @@
+meeting_api_bbb_recordings.recording_ready:
+  path: '/meeting-api/bigbluebutton/recording-ready/{uuid}'
+  defaults:
+    _controller: '\Drupal\meeting_api_bbb_recordings\Controller\RecordingReadyController::response'
+    _title: 'Recording ready callback'
+  methods: [ POST ]
+  requirements:
+    uuid: '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'
+    _access: 'TRUE'

@@ -1,0 +1,55 @@
+{#
+/**
+ * @file
+ *
+ * Default theme implementation for profiles.
+ *
+ * Available variables:
+ * - content: Items for the content of the profile.
+ *   Use 'content' to print them all, or print a subset such as
+ *   'content.title'. Use the following code to exclude the
+ *   printing of a given child element:
+ *   @code
+ *   {{ content|without('title') }}
+ *   @endcode
+ * - attributes: HTML attributes for the wrapper.
+ * - profile: The profile object.
+ * - url: The profile URL.
+ * - avatar_attributes: HTML attributes for the link with an avatar.
+ * - link_attributes: HTML attributes for the link with a username.
+ *
+ * @ingroup themeable
+ */
+#}
+
+{{ attach_library('socialbase/teaser')}}
+
+<div class="teaser--small">
+  <div class="teaser--small__media teaser--small__media--profile">
+    <a href="{{ profile_home }}" {{ avatar_attributes }} title="{% trans %} profile avatar {% endtrans %}">
+      {{ content.field_profile_image }}
+    </a>
+  </div>
+
+  <div class="teaser--small__details small">
+    <div class="card__text teaser--small__title">
+      <a href="{{ profile_home }}" {{ link_attributes }} title="{% trans %} profile information {% endtrans %}">
+        {{ profile_name }}
+        {{ profile_name_extra }}
+      </a>
+    </div>
+
+    {% if content.primary_affiliation_function|render or content.primary_affiliation_name|render %}
+      <div class="teaser--small__meta">
+        {% if content.primary_affiliation_function|render and content.primary_affiliation_name|render %}
+          {{ '@affiliation_function @ <span class="notranslate">@affiliation_name</span>'|t({'@affiliation_function': content.primary_affiliation_function|render, '@affiliation_name': content.primary_affiliation_name|render}) }}
+        {% elseif content.primary_affiliation_function|render %}
+          {{ content.primary_affiliation_function }}
+        {% else %}
+          <span class="notranslate">{{ content.primary_affiliation_name }}</span>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+
+</div>

@@ -1,0 +1,5 @@
+name: 'Social Profile Preview (Deprecated)'
+description: 'Deprecated: Profile preview functionality has been moved into the Social Profile module. This module will be uninstalled automatically during upgrade. Do not use for new installs.'
+type: module
+core_version_requirement: ^9 || ^10
+package: Social (deprecated)

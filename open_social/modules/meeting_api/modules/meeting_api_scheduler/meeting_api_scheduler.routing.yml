@@ -1,0 +1,44 @@
+entity.meeting_api_time_constraint.collection:
+  path: '/admin/config/services/meeting-api-time-constraint'
+  defaults:
+    _entity_list: 'meeting_api_time_constraint'
+    _title: 'Time constraint configuration'
+  requirements:
+    _permission: 'administer meeting_api_time_constraint'
+
+entity.meeting_api_time_constraint.add_form:
+  path: '/admin/config/services/meeting-api-time-constraint/add'
+  defaults:
+    _entity_form: 'meeting_api_time_constraint.add'
+    _title: 'Add time constraint'
+  requirements:
+    _permission: 'administer meeting_api_time_constraint'
+
+entity.meeting_api_time_constraint.edit_form:
+  path: '/admin/config/services/meeting-api-time-constraint/{meeting_api_time_constraint}'
+  defaults:
+    _entity_form: 'meeting_api_time_constraint.edit'
+    _title: 'Edit time constraint'
+  requirements:
+    _permission: 'administer meeting_api_time_constraint'
+
+entity.meeting_api_time_constraint.delete_form:
+  path: '/admin/config/services/meeting-api-time-constraint/{meeting_api_time_constraint}/delete'
+  defaults:
+    _entity_form: 'meeting_api_time_constraint.delete'
+    _title: 'Delete time constraint'
+  requirements:
+    _permission: 'administer meeting_api_time_constraint'
+
+meeting_api_scheduler.period_schedule_events:
+  path: '/meeting-api-scheduler/events/{server}/{settings_key}'
+  methods: [ 'GET' ]
+  defaults:
+    _controller: '\Drupal\meeting_api_scheduler\Controller\PeriodScheduleController::getEvents'
+  requirements:
+    _permission: 'view any meeting_api server schedule'
+  options:
+    parameters:
+      server:
+        type: entity:meeting_api_server
+    no_cache: TRUE

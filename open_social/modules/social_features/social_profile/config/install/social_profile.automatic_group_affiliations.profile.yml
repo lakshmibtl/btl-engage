@@ -1,0 +1,8 @@
+rules:
+  - weight: 20
+    sort:
+      by: created
+      direction: ASC
+    retroactive: false
+    selectors:
+      - type: flexible_group

@@ -1,0 +1,12 @@
+name: Meeting API BigBlueButton parameter alter test
+type: module
+description: A module to test BigBlueButton parameter altering
+core_version_requirement: '*'
+package: Testing
+dependencies:
+  - meeting_api_bbb:meeting_api_bbb
+
+# Information added by Drupal.org packaging script on 2026-05-07
+version: '1.0.0-alpha7'
+project: 'meeting_api_bbb'
+datestamp: 1778162206

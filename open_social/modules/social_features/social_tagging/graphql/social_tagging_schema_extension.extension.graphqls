@@ -1,0 +1,10 @@
+extend type Query {
+  """
+  Get information about a content tag category.
+  """
+  contentTagCategory(id: ID!) : ContentTagCategory
+  """
+  Get information about a specific content tag.
+  """
+  contentTag(id: ID!): ContentTag
+}

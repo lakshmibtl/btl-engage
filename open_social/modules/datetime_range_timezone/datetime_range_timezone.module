@@ -1,0 +1,38 @@
+<?php
+
+/**
+ * @file
+ * Module file.
+ */
+
+/**
+ * Implements hook_theme().
+ */
+function datetime_range_timezone_theme($existing, $type, $theme, $path) {
+  return [
+    'datetime_range_timezone' => [
+      'path' => $path . '/templates',
+      'template' => 'datetime-range-timezone',
+      'variables' => [
+        'start_date' => NULL,
+        'iso_start_date' => NULL,
+        'end_date' => NULL,
+        'iso_end_date' => NULL,
+        'separator' => NULL,
+        'timezone' => NULL,
+      ],
+    ],
+  ];
+}
+
+/**
+ * Implements hook_module_implements_alter().
+ */
+function datetime_range_timezone_module_implements_alter(&$implementations, $hook) {
+  // Ensure our implementation of the hook_token_info_alter() comes last.
+  if ($hook === 'token_info_alter') {
+    $group = $implementations['datetime_range_timezone'];
+    unset($implementations['datetime_range_timezone']);
+    $implementations['datetime_range_timezone'] = $group;
+  }
+}

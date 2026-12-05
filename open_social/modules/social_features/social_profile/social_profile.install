@@ -1,0 +1,690 @@
+<?php
+
+/**
+ * @file
+ * Install, update and uninstall functions for the social_profile module.
+ */
+
+use Drupal\Component\Render\MarkupInterface;
+use Drupal\Core\Config\FileStorage;
+use Drupal\Core\Config\InstallStorage;
+use Drupal\Core\File\FileExists;
+use Drupal\Core\File\FileSystemInterface;
+use Drupal\Core\Site\Settings;
+use Drupal\field\Entity\FieldConfig;
+use Drupal\file\Entity\File;
+use Drupal\file\FileInterface;
+use Drupal\menu_link_content\Entity\MenuLinkContent;
+use Drupal\profile\Entity\Profile;
+use Drupal\profile\Entity\ProfileType;
+use Drupal\social_profile\Entity\ProfileAffiliationInterface;
+use Drupal\social_profile\Form\SocialProfileSettingsForm;
+use Drupal\user\RoleInterface;
+use Symfony\Component\Yaml\Yaml;
+
+/**
+ * Implements hook_install().
+ *
+ * Perform actions related to the installation of social_profile.
+ */
+function social_profile_install() {
+  // Grant the default permissions for this feature.
+  user_role_grant_permissions(
+    RoleInterface::AUTHENTICATED_ID,
+    [
+      'update own profile profile',
+      'view own profile profile',
+    ]
+  );
+  user_role_grant_permissions(
+    'verified',
+    [
+      'view any profile profile',
+    ]
+  );
+  user_role_grant_permissions(
+    'contentmanager',
+    [
+      'view any profile profile',
+      'update any profile profile',
+      'edit profile tags',
+    ]
+  );
+  user_role_grant_permissions(
+    'sitemanager',
+    [
+      'view any profile profile',
+      'update any profile profile',
+      'edit profile tags',
+      'delete terms in profile_tag',
+      'edit terms in profile_tag',
+      'create terms in profile_tag',
+      'administer profile settings',
+      'view profile email',
+      'view profile language',
+    ]
+  );
+  // Add some links.
+  $parents = \Drupal::entityTypeManager()->getStorage('menu_link_content')
+    ->loadByProperties(['menu_name' => 'main', 'title' => 'Explore', 'expanded' => TRUE]);
+  $parent = reset($parents);
+  if ($parent !== FALSE) {
+    MenuLinkContent::create([
+      'title' => t('All members'),
+      'link' => ['uri' => 'internal:/all-members'],
+      'menu_name' => 'main',
+      'expanded' => FALSE,
+      'weight' => 50,
+      'parent' => 'menu_link_content:' . $parent->uuid(),
+    ])->save();
+  }
+
+  // Add default profile image.
+  _social_profile_add_default_profile_image();
+
+  // Create a profile for user 1.
+  Profile::create([
+    'type' => ProfileType::load('profile')->id(),
+    'uid' => 1,
+  ])->save();
+}
+
+/**
+ * Function to set default profile image if not set already.
+ */
+function _social_profile_add_default_profile_image() {
+  $field_image_config = FieldConfig::load('profile.profile.field_profile_image');
+  assert($field_image_config !== NULL, "Trying to set default image for missing field, this is an error in Open Social.");
+  $field_image_config_uuid = $field_image_config->uuid();
+  assert($field_image_config_uuid !== NULL, "Field config that was loaded is unsaved.");
+
+  // Copy the file from our module to the file system. File::create also accepts
+  // a URI directly in our module but that might cause the image to be deleted
+  // from our module which means we have to make a copy.
+  $file_system = \Drupal::service('file_system');
+  $scheme = $field_image_config->getFieldStorageDefinition()->getSetting("uri_scheme");
+  $directory = "$scheme://default_images/";
+  $file_system->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY);
+  $uri = $file_system->copy(
+    \Drupal::service('extension.list.module')->getPath('social_profile') . DIRECTORY_SEPARATOR . 'images' . DIRECTORY_SEPARATOR . 'default-profile-picture.png',
+    // The image must be in `default_images/` since this folder is
+    // special-cased to still allow viewing when in the private filesystem.
+    "{$directory}default-profile-picture.png",
+    FileExists::Replace
+  );
+
+  // Create a file with the UUID that was used in the configuration so the field
+  // config actually works.
+  $media = File::create([
+    'uuid' => $field_image_config->getSetting('default_image')['uuid'],
+    'uri' => $uri,
+    'status' => FileInterface::STATUS_PERMANENT,
+  ]);
+  $media->save();
+
+  // Ensure Drupal tracks whether the file is still needed.
+  \Drupal::service('file.usage')->add($media, 'image', 'default_image', $field_image_config_uuid);
+}
+
+/**
+ * Implements hook_uninstall().
+ */
+function social_profile_uninstall() {
+  \Drupal::service('config.factory')
+    ->getEditable('social_profile.settings')
+    ->delete();
+}
+
+/**
+ * Implements hook_update_last_removed().
+ */
+function social_profile_update_last_removed() : int {
+  return 111101;
+}
+
+/**
+ * Add new permissions for taxonomies.
+ */
+function social_profile_update_121001(): void {
+  // Nothing to do if the module is not installed.
+  if (!\Drupal::moduleHandler()->moduleExists("taxonomy_access_fix")) {
+    return;
+  }
+
+  // Permission to grant.
+  $taxonomy_permissions = [
+    'view terms in interests',
+    'view term names in interests',
+    'select terms in interests',
+    'view terms in expertise',
+    'view term names in expertise',
+    'select terms in expertise',
+    'view terms in profile_tag',
+    'view term names in profile_tag',
+    'select terms in profile_tag',
+  ];
+
+  // Authenticated roles.
+  $authenticated_roles = [
+    'sitemanager',
+    'verified',
+    'contentmanager',
+  ];
+
+  // Load the permission.
+  $entity_type_manager = \Drupal::entityTypeManager();
+  foreach ($authenticated_roles as $role) {
+    /** @var \Drupal\user\RoleInterface $role */
+    $role = $entity_type_manager->getStorage('user_role')->load($role);
+
+    // If the role is not have the permission, grant permission.
+    foreach ($taxonomy_permissions as $taxonomy_permission) {
+      if (!$role->hasPermission($taxonomy_permission)) {
+        $role->grantPermission($taxonomy_permission);
+        $role->save();
+      }
+    }
+  }
+
+  // For anonymous role, we need to check the if Registration Fields is enabled.
+  if (!\Drupal::moduleHandler()->moduleExists("social_registration_fields")) {
+    return;
+  }
+
+  // Load anonymous role.
+  /** @var \Drupal\user\RoleInterface $role */
+  $role = $entity_type_manager->getStorage('user_role')->load('anonymous');
+
+  // If the role is not have the permission, grant permission.
+  foreach ($taxonomy_permissions as $taxonomy_permission) {
+    if (!$role->hasPermission($taxonomy_permission)) {
+      $role->grantPermission($taxonomy_permission);
+      $role->save();
+    }
+  }
+}
+
+/**
+ * Grant permissions for SM to create terms in profile_tag vocabulary.
+ */
+function social_profile_update_130001(): void {
+  user_role_grant_permissions('sitemanager', ['create terms in profile_tag']);
+}
+
+/**
+ * Update views /all-members to hide blocked members.
+ */
+function social_profile_update_130002(): void {
+  $moduleHandler = \Drupal::moduleHandler();
+  if ($moduleHandler->moduleExists('views') === FALSE ||
+    $moduleHandler->moduleExists('user') === FALSE ||
+    $moduleHandler->moduleExists('profile') === FALSE
+  ) {
+    return;
+  }
+
+  $config_file = \Drupal::service('extension.list.module')->getPath('social_profile') . '/config/install/views.view.newest_users.yml';
+  if (file_exists($config_file) === FALSE) {
+    \Drupal::logger('social_profile')->info('Configuration file for view "newest_users" not found.');
+    return;
+  }
+
+  $view_config = Yaml::parseFile($config_file);
+  \Drupal::configFactory()->getEditable('views.view.newest_users')
+    ->setData($view_config)
+    ->save();
+  \Drupal::logger('social_profile')->info('The view "newest_users" has been updated with new configuration.');
+}
+
+/**
+ * Hide path field from Profile Tag, Interests and Expertise taxonomies.
+ */
+function social_profile_update_130003(): void {
+  $taxonomies = [
+    'profile_tag' => 'Profile Tag',
+    'interests' => 'Interests',
+    'expertise' => 'Expertise',
+  ];
+
+  foreach ($taxonomies as $taxonomy_id => $taxonomy_name) {
+    _social_profile_hide_path_field_from_entity_form_display($taxonomy_id, $taxonomy_name);
+  }
+}
+
+/**
+ * Create entity-form-display or hidden path field from a taxonomy.
+ *
+ * @param string $taxonomy_id
+ *   Taxonomy ID.
+ * @param string $taxonomy_name
+ *   Taxonomy Label (Name).
+ *
+ * @throws \Drupal\Component\Plugin\Exception\InvalidPluginDefinitionException
+ * @throws \Drupal\Component\Plugin\Exception\PluginNotFoundException
+ */
+function _social_profile_hide_path_field_from_entity_form_display(string $taxonomy_id, string $taxonomy_name): void {
+  $storage = \Drupal::entityTypeManager()->getStorage('entity_form_display');
+  $form_display = $storage->load(sprintf('taxonomy_term.%s.default', $taxonomy_id));
+
+  // When entity-form-display isn't be created,
+  // It will be created from the install folder.
+  if (empty($form_display)) {
+    // Get file from install folder and check if it exists.
+    $config_file = \Drupal::service('extension.list.module')->getPath('social_profile') . sprintf('/config/install/core.entity_form_display.taxonomy_term.%s.default.yml', $taxonomy_id);
+    if (file_exists($config_file) === FALSE) {
+      $message = sprintf('Configuration file for entity-form-display "%s" not found.', $taxonomy_id);
+      \Drupal::logger('social_profile')->error($message);
+      return;
+    }
+
+    // Apply the configuration to create entity-form-display.
+    $view_config = Yaml::parseFile($config_file);
+    \Drupal::configFactory()
+      ->getEditable(sprintf('core.entity_form_display.taxonomy_term.%s.default', $taxonomy_id))
+      ->setData($view_config)
+      ->save();
+  }
+  else {
+    // Get fields and check if path is already be hidden.
+    $hidden = $form_display->get('hidden');
+    $content = $form_display->get('content');
+    if (in_array('path', array_keys($hidden))) {
+      $message = sprintf('The path field already is hidden on %s taxonomy.', $taxonomy_name);
+      \Drupal::logger('social_profile')->info($message);
+      return;
+    }
+
+    // Manipulate path field to be hidden and save.
+    $hidden['path'] = TRUE;
+    unset($content['path']);
+    $form_display->set('hidden', $hidden)
+      ->set('content', $content)
+      ->save();
+  }
+}
+
+/**
+ * Re-update views /all-members.
+ *
+ * Hide blocked members and display organization filter.
+ */
+function social_profile_update_130004(): string {
+  /** @var \Drupal\update_helper\Updater $updater */
+  $updater = \Drupal::service('update_helper.updater');
+
+  // Execute configuration update definitions with logging of success.
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+
+  // Output logged messages to related channel of update execution.
+  return $updater->logger()->output();
+}
+
+/**
+ * Update access rules to "user/{uid}/information" page.
+ */
+function social_profile_update_130005() : string {
+  /** @var \Drupal\update_helper\Updater $updater */
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Enable paragraphs module as it became social_profile dependency.
+ */
+function social_profile_update_130006(): void {
+  if (!\Drupal::moduleHandler()->moduleExists('paragraphs')) {
+    \Drupal::service('module_installer')->install(['paragraphs']);
+  }
+}
+
+/**
+ * Introduce user affiliation feature.
+ */
+function social_profile_update_130007(): string {
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Introduce affiliation "Function" field storage for group content entity.
+ */
+function social_profile_update_130008(): string {
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Add the internal affiliation fields to profile.
+ */
+function social_profile_update_250001(): string {
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Make none-platform affiliation organization name required.
+ */
+function social_profile_update_250002(): string {
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Typo fix: Change "organisation" to "organization" on affiliation fields.
+ */
+function social_profile_update_250003(): string {
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Migrates affiliation fields from profile entities into paragraph entities.
+ *
+ * This function moves data from the 'field_profile_function' and
+ * 'field_profile_organization' fields of profile entities into a new
+ * paragraph type 'other_affiliations', associating these paragraphs with
+ * the corresponding profiles.
+ *
+ * @param array $sandbox
+ *   A reference to the sandbox array used for batch processing.
+ *
+ * @return \Drupal\Component\Render\MarkupInterface
+ *   A message indicating the number of profiles updated in the current batch
+ *   out of the total profiles to process.
+ *
+ * @throws \Drupal\Component\Plugin\Exception\InvalidPluginDefinitionException
+ * @throws \Drupal\Component\Plugin\Exception\PluginNotFoundException
+ * @throws \Drupal\Core\Entity\EntityStorageException
+ */
+function social_profile_update_250004(array &$sandbox): MarkupInterface {
+  if (\Drupal::state()->get('social_profile_migrate_affiliation_opt_out', FALSE)) {
+    \Drupal::logger('social_profile')->info('Platform has opted out of profile fields migration to affiliation.');
+    return t('Platform has opted out of profile fields migration to affiliation.');
+  }
+
+  if (!isset($sandbox['total'])) {
+    // Count profiles that have at least one of the two fields populated.
+    $count_query = \Drupal::entityQuery('profile')
+      ->accessCheck(FALSE)
+      ->condition('type', 'profile');
+    $or = $count_query->orConditionGroup()
+      ->exists('field_profile_function')
+      ->exists('field_profile_organization');
+    $sandbox['total'] = $count_query->condition($or)->count()->execute();
+
+    $sandbox['processed'] = 0;
+    $sandbox['last'] = 0;
+
+    // Explicitly process 25 items per batch as requested.
+    $sandbox['limit'] = Settings::get('entity_update_batch_size', 25);
+  }
+
+  // Fetch the next batch of profile IDs.
+  $query = \Drupal::entityQuery('profile')
+    ->accessCheck(FALSE)
+    ->condition('type', 'profile')
+    ->condition('profile_id', $sandbox['last'], '>');
+  $or = $query->orConditionGroup()
+    ->exists('field_profile_function')
+    ->exists('field_profile_organization');
+  $ids = (array) $query
+    ->condition($or)
+    ->sort('profile_id')
+    ->range(0, $sandbox['limit'])
+    ->execute();
+
+  if (!$ids) {
+    $sandbox['#finished'] = 1;
+    return t('No profiles to process!');
+  }
+
+  /** @var \Drupal\profile\ProfileStorageInterface $profile_storage */
+  $profile_storage = \Drupal::entityTypeManager()->getStorage('profile');
+  $profiles = $profile_storage->loadMultiple($ids);
+
+  foreach ($profiles as $profile) {
+    if (!$profile instanceof ProfileAffiliationInterface) {
+      continue;
+    }
+
+    $function_value = trim((string) ($profile->get('field_profile_function')->value ?? NULL));
+    $organization_value = trim((string) ($profile->get('field_profile_organization')->value ?? NULL));
+
+    // Only create a paragraph if at least one value is non-empty.
+    if (!$function_value && !$organization_value) {
+      continue;
+    }
+
+    $original = $profile->get('field_other_affiliations')->getValue();
+    $profile->addNonPlatformAffiliation($organization_value, $function_value);
+    // Set an affiliation checkbox as well.
+    $profile->set('field_enable_other_affiliations', TRUE);
+
+    $is_changed = $profile->get('field_other_affiliations')->getValue() !== $original;
+    if ($is_changed) {
+      $profile->save();
+    }
+  }
+
+  $sandbox['processed'] += count($ids);
+  $sandbox['last'] = end($ids);
+  $sandbox['#finished'] = $sandbox['total'] > 0 ? $sandbox['processed'] / $sandbox['total'] : 1;
+
+  return t('Updated affiliations for @count of @total profiles', [
+    '@count' => $sandbox['processed'],
+    '@total' => $sandbox['total'],
+  ]);
+}
+
+/**
+ * Update the profile entity view display to replace deprecated fields.
+ *
+ * This update removes the 'field_profile_function' component from the
+ * 'profile' bundle entity displays and replaces it with a new component
+ * named 'profile_function', preserving the weight and region settings.
+ *
+ * @throws \Drupal\Component\Plugin\Exception\InvalidPluginDefinitionException
+ * @throws \Drupal\Component\Plugin\Exception\PluginNotFoundException
+ * @throws \Drupal\Core\Entity\EntityStorageException
+ */
+function social_profile_update_250005(): void {
+  $displays = \Drupal::entityTypeManager()->getStorage('entity_view_display')
+    ->loadByProperties([
+      'targetEntityType' => 'profile',
+      'bundle' => 'profile',
+    ]);
+
+  $components_mapping = [
+    'field_profile_organization' => 'primary_affiliation_name',
+    'field_profile_function' => 'primary_affiliation_function',
+  ];
+
+  foreach ($displays as $display) {
+    foreach ($components_mapping as $deprecated_name => $new_name) {
+      $deprecated_component = $display->getComponent($deprecated_name);
+      if (!$deprecated_component) {
+        continue;
+      }
+
+      // Remove the old component and set the new one.
+      $display->removeComponent($deprecated_name);
+      $display->setComponent($new_name, [
+        'settings' => [],
+        'third_party_settings' => [],
+        'weight' => $deprecated_component['weight'] ?? 100,
+        'region' => 'content',
+      ]);
+
+      $display->save();
+    }
+  }
+}
+
+/**
+ * Remove deprecated fields from default profile form mode.
+ */
+function social_profile_update_250006(): string {
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Make the none-platform affiliation "Organization Name" optional.
+ */
+function social_profile_update_250007(): string {
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Make the affiliation enabled by default.
+ */
+function social_profile_update_250008(): void {
+  if (\Drupal::service('social_profile.group_affiliation')
+    ->isAffiliationFeatureEnabled()) {
+    return;
+  }
+
+  $config = \Drupal::configFactory()->getEditable(SocialProfileSettingsForm::SETTINGS);
+  $config->set('group_affiliation_status', TRUE);
+  $config->save();
+}
+
+/**
+ * Add a "groups_affiliation_list" extra field to the default profile view mode.
+ */
+function social_profile_update_250009(): string {
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Automatically add affiliation when a member joins a Flexible group.
+ */
+function social_profile_update_250010(): void {
+  $affiliation_rules = 'social_profile.automatic_group_affiliations.profile';
+
+  $config = \Drupal::configFactory()->getEditable($affiliation_rules);
+
+  if ($config->isNew()) {
+    $config_path = \Drupal::service('extension.list.module')->getPath('social_profile')
+      . '/' . InstallStorage::CONFIG_INSTALL_DIRECTORY;
+    $source = new FileStorage($config_path);
+
+    \Drupal::service('config.storage')->write(
+      name: $affiliation_rules,
+      data: (array) $source->read($affiliation_rules)
+    );
+  }
+  else {
+    // If the config exists, just append new data.
+    $rules = $config->get('rules');
+    $rules[] = [
+      'weight' => 20,
+      'sort' => [
+        'by' => 'created',
+        'direction' => 'ASC',
+      ],
+      'retroactive' => FALSE,
+      'selectors' => [
+        ['type' => 'flexible_group'],
+      ],
+    ];
+
+    $config->set('rules', $rules);
+    $config->save();
+  }
+}
+
+/**
+ * Integrate social_profile_preview into social_profile.
+ */
+function social_profile_update_250011(): void {
+  $moduleHandler = \Drupal::moduleHandler();
+  if ($moduleHandler->moduleExists('views') === FALSE ||
+    $moduleHandler->moduleExists('user') === FALSE ||
+    $moduleHandler->moduleExists('profile') === FALSE
+  ) {
+    return;
+  }
+
+  // Uninstall the social_profile_preview module if it exists.
+  if ($moduleHandler->moduleExists('social_profile_preview')) {
+    \Drupal::service('module_installer')->uninstall(['social_profile_preview']);
+    \Drupal::logger('social_profile')->info('The social_profile_preview module has been uninstalled.');
+  }
+
+  $configs_imported = [];
+  $configs_failed = [];
+
+  // Import the profile preview view mode configuration.
+  $view_mode_config_file = \Drupal::service('extension.list.module')->getPath('social_profile') . '/config/install/core.entity_view_mode.profile.preview.yml';
+  if (file_exists($view_mode_config_file)) {
+    $view_mode_config = Yaml::parseFile($view_mode_config_file);
+    \Drupal::configFactory()->getEditable('core.entity_view_mode.profile.preview')
+      ->setData($view_mode_config)
+      ->save();
+    $configs_imported[] = 'view mode';
+  }
+  else {
+    $configs_failed[] = 'view mode';
+  }
+
+  // Import the profile preview view display configuration.
+  $view_display_config_file = \Drupal::service('extension.list.module')->getPath('social_profile') . '/config/install/core.entity_view_display.profile.profile.preview.yml';
+  if (file_exists($view_display_config_file)) {
+    $view_display_config = Yaml::parseFile($view_display_config_file);
+    \Drupal::configFactory()->getEditable('core.entity_view_display.profile.profile.preview')
+      ->setData($view_display_config)
+      ->save();
+    $configs_imported[] = 'view display';
+  }
+  else {
+    $configs_failed[] = 'view display';
+  }
+
+  if (!empty($configs_imported)) {
+    \Drupal::logger('social_profile')->info('Successfully imported profile preview configurations: @configs', ['@configs' => implode(', ', $configs_imported)]);
+  }
+  if (!empty($configs_failed)) {
+    \Drupal::logger('social_profile')->error('Failed to import profile preview configurations: @configs', ['@configs' => implode(', ', $configs_failed)]);
+  }
+}
+
+/**
+ * Add "Summary" field to statistic block on the profile information page.
+ */
+function social_profile_update_250012() : string {
+  /** @var \Drupal\update_helper\Updater $updater */
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}
+
+/**
+ * Update field_profile_self_introduction formatter.
+ *
+ * Update field_profile_self_introduction formatter to use smart_trim with
+ * 140 chars for profile_preview.
+ */
+function social_profile_update_250013(): string {
+  // Ensure smart_trim is installed.
+  $module = 'smart_trim';
+  if (\Drupal::moduleHandler()->moduleExists($module) === FALSE) {
+    \Drupal::service('module_installer')->install([$module]);
+  }
+
+  /** @var \Drupal\update_helper\Updater $updater */
+  $updater = \Drupal::service('update_helper.updater');
+  $updater->executeUpdate('social_profile', __FUNCTION__);
+  return $updater->logger()->output();
+}

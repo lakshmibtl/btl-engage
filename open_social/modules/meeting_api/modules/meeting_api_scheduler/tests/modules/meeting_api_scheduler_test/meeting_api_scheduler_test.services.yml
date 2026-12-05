@@ -1,0 +1,7 @@
+services:
+  Drupal\meeting_api_scheduler_test\StateBasedCollector:
+    autowire: true
+    tags: ['Drupal\meeting_api_scheduler\Contract\TimeConstraintCollectorInterface']
+
+  # Bridge for procedural hooks in 10.x.
+  Drupal\meeting_api_scheduler_test\Hook\PageHooks: { }

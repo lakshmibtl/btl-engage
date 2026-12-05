@@ -1,0 +1,5 @@
+entity.meeting_api_time_constraint.add_form:
+  route_name: 'entity.meeting_api_time_constraint.add_form'
+  title: 'Add time constraint'
+  appears_on:
+    - entity.meeting_api_time_constraint.collection

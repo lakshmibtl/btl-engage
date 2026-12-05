@@ -1,0 +1,309 @@
+channels:
+  commentCreate:
+    address: com.getopensocial.cms.comment.v1
+    messages:
+      commentCreate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.comment.create
+                data:
+                  type: object
+                  properties:
+                    comment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the comment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the comment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the comment.
+                        status:
+                          type: string
+                          description: The status of the comment.
+                          enum:
+                            - published
+                            - unpublished
+                        target:
+                          $ref: '#/components/schemas/Common.TargetRef'
+                        thread:
+                          type: object
+                          properties:
+                            root_id:
+                              type: string
+                              description: The UUID of the root comment in the thread.
+                            parent_id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the parent comment, or null if top-level.
+                            depth:
+                              type: integer
+                              description: The depth of the comment in the thread (0 = top level).
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  commentPublish:
+    address: com.getopensocial.cms.comment.v1
+    messages:
+      commentPublish:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.comment.publish
+                data:
+                  type: object
+                  properties:
+                    comment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the comment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the comment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the comment.
+                        status:
+                          type: string
+                          description: The status of the comment.
+                          enum:
+                            - published
+                        target:
+                          $ref: '#/components/schemas/Common.TargetRef'
+                        thread:
+                          type: object
+                          properties:
+                            root_id:
+                              type: string
+                              description: The UUID of the root comment in the thread.
+                            parent_id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the parent comment, or null if top-level.
+                            depth:
+                              type: integer
+                              description: The depth of the comment in the thread (0 = top level).
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  commentUnpublish:
+    address: com.getopensocial.cms.comment.v1
+    messages:
+      commentUnpublish:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.comment.unpublish
+                data:
+                  type: object
+                  properties:
+                    comment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the comment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the comment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the comment.
+                        status:
+                          type: string
+                          description: The status of the comment.
+                          enum:
+                            - unpublished
+                        target:
+                          $ref: '#/components/schemas/Common.TargetRef'
+                        thread:
+                          type: object
+                          properties:
+                            root_id:
+                              type: string
+                              description: The UUID of the root comment in the thread.
+                            parent_id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the parent comment, or null if top-level.
+                            depth:
+                              type: integer
+                              description: The depth of the comment in the thread (0 = top level).
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  commentUpdate:
+    address: com.getopensocial.cms.comment.v1
+    messages:
+      commentUpdate:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.comment.update
+                data:
+                  type: object
+                  properties:
+                    comment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the comment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the comment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the comment.
+                        status:
+                          type: string
+                          description: The status of the comment.
+                          enum:
+                            - published
+                            - unpublished
+                        target:
+                          $ref: '#/components/schemas/Common.TargetRef'
+                        thread:
+                          type: object
+                          properties:
+                            root_id:
+                              type: string
+                              description: The UUID of the root comment in the thread.
+                            parent_id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the parent comment, or null if top-level.
+                            depth:
+                              type: integer
+                              description: The depth of the comment in the thread (0 = top level).
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+  commentDelete:
+    address: com.getopensocial.cms.comment.v1
+    messages:
+      commentDelete:
+        payload:
+          allOf:
+            - $ref: '#/components/schemas/cloudEventsSchema'
+            - type: object
+              properties:
+                type:
+                  type: string
+                  const: com.getopensocial.cms.comment.delete
+                data:
+                  type: object
+                  properties:
+                    comment:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: The UUID of the comment.
+                        created:
+                          type: string
+                          format: date-time
+                          description: The creation time of the comment.
+                        updated:
+                          type: string
+                          format: date-time
+                          description: The last updated time of the comment.
+                        status:
+                          type: string
+                          description: The status of the comment.
+                          enum:
+                            - removed
+                        target:
+                          $ref: '#/components/schemas/Common.TargetRef'
+                        thread:
+                          type: object
+                          properties:
+                            root_id:
+                              type: string
+                              description: The UUID of the root comment in the thread.
+                            parent_id:
+                              type: string
+                              nullable: true
+                              description: The UUID of the parent comment, or null if top-level.
+                            depth:
+                              type: integer
+                              description: The depth of the comment in the thread (0 = top level).
+                        author:
+                          allOf:
+                            - $ref: '#/components/schemas/Common.UserRef'
+                          description: The author reference.
+                        href:
+                          $ref: '#/components/schemas/Common.Href'
+                    actor:
+                      $ref: '#/components/schemas/Common.Actor'
+operations:
+  onCommentCreate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/commentCreate'
+  onCommentPublish:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/commentPublish'
+  onCommentUnpublish:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/commentUnpublish'
+  onCommentUpdate:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/commentUpdate'
+  onCommentDelete:
+    action: 'receive'
+    channel:
+      $ref: '#/channels/commentDelete'

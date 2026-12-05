@@ -1,0 +1,11 @@
+/recipes/
+/vendor/
+/web/
+/.idea/
+/.editorconfig
+/.gitattributes
+/composer.lock
+/phpunit.xml
+/phpcs.xml.dist
+/phpstan-baseline.neon
+/phpstan.neon

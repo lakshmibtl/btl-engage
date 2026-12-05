@@ -1,0 +1,31 @@
+entity.meeting_api_server.collection:
+  path: '/admin/config/services/meeting-api-server'
+  defaults:
+    _entity_list: 'meeting_api_server'
+    _title: 'Server configuration'
+  requirements:
+    _permission: 'administer meeting_api_server'
+
+entity.meeting_api_server.add_form:
+  path: '/admin/config/services/meeting-api-server/add'
+  defaults:
+    _entity_form: 'meeting_api_server.add'
+    _title: 'Add a server'
+  requirements:
+    _permission: 'administer meeting_api_server'
+
+entity.meeting_api_server.edit_form:
+  path: '/admin/config/services/meeting-api-server/{meeting_api_server}'
+  defaults:
+    _entity_form: 'meeting_api_server.edit'
+    _title: 'Edit a server'
+  requirements:
+    _permission: 'administer meeting_api_server'
+
+entity.meeting_api_server.delete_form:
+  path: '/admin/config/services/meeting-api-server/{meeting_api_server}/delete'
+  defaults:
+    _entity_form: 'meeting_api_server.delete'
+    _title: 'Delete a server'
+  requirements:
+    _permission: 'administer meeting_api_server'

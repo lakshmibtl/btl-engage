@@ -1,0 +1,15 @@
+extend input CreateEventInput {
+  """
+  The organization this event should belong to if any.
+  May optionally be posted to additional organizations.
+  """
+  organizations: ContentInOrganizationInput
+}
+
+extend input UpdateEventInput {
+  """
+  The organizations this event should belong to.
+  Omit = unchanged; null = remove from all; ContentInOrganizationInput = set organizations.
+  """
+  organizations: ContentInOrganizationInput
+}

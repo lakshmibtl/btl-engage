@@ -1,0 +1,12 @@
+name: Meeting API Manual URL
+type: module
+description: Provides a backend that allows to enter manually a URL.
+core_version_requirement: ^10 || ^11
+package: Meeting API
+dependencies:
+  - meeting_api:meeting_api
+
+# Information added by Drupal.org packaging script on 2026-02-24
+version: '1.0.0-alpha3'
+project: 'meeting_api'
+datestamp: 1771955249

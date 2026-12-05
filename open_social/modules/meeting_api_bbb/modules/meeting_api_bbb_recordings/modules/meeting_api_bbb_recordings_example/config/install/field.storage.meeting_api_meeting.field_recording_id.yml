@@ -1,0 +1,23 @@
+langcode: en
+status: true
+dependencies:
+  module:
+    - meeting_api
+  enforced:
+    module:
+      - meeting_api_bbb_recordings_example
+id: meeting_api_meeting.field_recording_id
+field_name: field_recording_id
+entity_type: meeting_api_meeting
+type: string
+settings:
+  max_length: 255
+  case_sensitive: false
+  is_ascii: false
+module: core
+locked: false
+cardinality: 1
+translatable: true
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

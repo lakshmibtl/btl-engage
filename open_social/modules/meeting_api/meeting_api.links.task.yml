@@ -1,0 +1,26 @@
+entity.meeting_api_meeting.view:
+  title: 'View'
+  route_name: entity.meeting_api_meeting.canonical
+  base_route: entity.meeting_api_meeting.canonical
+entity.meeting_api_meeting.edit_form:
+  title: 'Edit'
+  route_name: entity.meeting_api_meeting.edit_form
+  base_route: entity.meeting_api_meeting.canonical
+entity.meeting_api_meeting.delete_form:
+  title: 'Delete'
+  route_name: entity.meeting_api_meeting.delete_form
+  base_route: entity.meeting_api_meeting.canonical
+  weight: 10
+entity.meeting_api_meeting.collection:
+  title: 'Meetings'
+  route_name: entity.meeting_api_meeting.collection
+  base_route: system.admin_content
+  weight: 10
+entity.meeting_api_meeting_type.edit_form:
+  title: 'Edit'
+  route_name: entity.meeting_api_meeting_type.edit_form
+  base_route: entity.meeting_api_meeting_type.edit_form
+entity.meeting_api_meeting_type.collection:
+  title: 'List'
+  route_name: entity.meeting_api_meeting_type.collection
+  base_route: entity.meeting_api_meeting_type.collection

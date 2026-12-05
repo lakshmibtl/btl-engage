@@ -1,0 +1,12 @@
+name: Meeting API BigBlueButton recordings
+type: module
+description: Handles recordings for BigBlueButton.
+core_version_requirement: ^10 || ^11
+package: Meeting API
+dependencies:
+  - meeting_api_bbb:meeting_api_bbb
+
+# Information added by Drupal.org packaging script on 2026-05-07
+version: '1.0.0-alpha7'
+project: 'meeting_api_bbb'
+datestamp: 1778162206

@@ -1,0 +1,10 @@
+services:
+  _defaults:
+    autowire: true
+  Drupal\meeting_api\BackendPluginManager:
+    parent: default_plugin_manager
+    tags:
+      - { name: plugin_manager_cache_clear }
+
+  Drupal\meeting_api\MeetingManagerInterface:
+    class: Drupal\meeting_api\MeetingManager

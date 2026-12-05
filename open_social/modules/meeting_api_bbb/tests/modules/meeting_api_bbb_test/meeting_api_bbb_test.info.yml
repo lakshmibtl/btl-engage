@@ -1,0 +1,13 @@
+name: Meeting API BigBlueButton test
+type: module
+description: A module to test BigBlueButton integration functionality
+core_version_requirement: '*'
+package: Testing
+dependencies:
+  - meeting_api_bbb:meeting_api_bbb
+  - http_request_mock:http_request_mock
+
+# Information added by Drupal.org packaging script on 2026-05-07
+version: '1.0.0-alpha7'
+project: 'meeting_api_bbb'
+datestamp: 1778162206

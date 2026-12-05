@@ -1,0 +1,14 @@
+extend input CreateTopicInput {
+  """
+  The groups this topic should belong to, if any.
+  A topic may be posted to one or more groups.
+  """
+  groups: ContentInGroupInput
+}
+
+extend input UpdateTopicInput {
+  """
+  The groups this topic should belong to. Omit = unchanged; null = remove from all; ContentInGroupInput = set groups.
+  """
+  groups: ContentInGroupInput
+}
