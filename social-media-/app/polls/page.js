@@ -7,6 +7,7 @@ import { C, G, S } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 import { fetchCurrentSessionUser } from '../../lib/session';
+import { isAdminPortalRole } from '../../lib/authRole';
 import { notifyFollowers } from '../../lib/notifications';
 
 const getApiBase = getApiUrl;
@@ -77,6 +78,8 @@ export default function PollsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   const [currentUser, setCurrentUser] = useState({
+    uid: null,
+    username: '',
     name: '',
     role: 'Employee',
     initials: '??',
@@ -89,32 +92,54 @@ export default function PollsPage() {
   const [formErrors, setFormErrors] = useState({});
   const [visibleCount, setVisibleCount] = useState(POLLS_PAGE_SIZE);
 
+  // Edit Poll State
+  const [editingPollId, setEditingPollId] = useState(null);
+  const [editQuestion, setEditQuestion] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+  const [editOptions, setEditOptions] = useState([]);
+  const [editErrors, setEditErrors] = useState({});
+  const [editSaving, setEditSaving] = useState(false);
+
   // ---------- LOAD POLLS + VOTE RESULTS FROM BACKEND ----------
   useEffect(() => {
     fetchCurrentSessionUser()
       .then((me) => {
         if (me?.authenticated && me.name) {
           setCurrentUser({
+            uid: me.uid ?? null,
+            username: me.username || me.name,
             name: me.name,
             role: me.role || 'Employee',
             initials: me.initials || me.name.substring(0, 2).toUpperCase(),
             avatar: me.avatar || null
           });
-          if (me.role === 'Administrator') {
-            fetch(`${getApiUrl()}/jsonapi/user/user?page[limit]=200`, {
-              credentials: 'include',
-              cache: 'no-store',
-              headers: { Accept: 'application/vnd.api+json' }
+          fetch(`${getApiUrl()}/users_proxy.php`, {
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { Accept: 'application/json' }
+          })
+            .then(async (r) => {
+              if (r.ok) return r.json();
+              const fb = await fetch(`${getApiUrl()}/jsonapi/user/user?page[limit]=200`, {
+                credentials: 'include',
+                cache: 'no-store',
+                headers: { Accept: 'application/vnd.api+json' }
+              });
+              return fb.ok ? fb.json() : { data: [] };
             })
-              .then(r => r.ok ? r.json() : { data: [] })
-              .then(json => {
-                const names = (json.data || [])
-                  .map(u => u.attributes?.name)
-                  .filter(n => n && n !== 'Anonymous' && String(n).toLowerCase() !== 'anonymous');
-                setAllUsers(names);
-              })
-              .catch(() => {});
-          }
+            .then((json) => {
+              const list = (json.data || [])
+                .map((u) => {
+                  const attrs = u.attributes || u || {};
+                  const username = String(attrs.username || attrs.name || '').trim();
+                  const displayName = String(attrs.display_name || attrs.name || username || '').trim();
+                  const active = attrs.status !== false && attrs.status !== 0 && attrs.status !== '0';
+                  return { name: displayName || username, username, active };
+                })
+                .filter((u) => u.active && u.name && u.name.toLowerCase() !== 'anonymous');
+              setAllUsers(list);
+            })
+            .catch(() => {});
         }
       })
       .catch(() => {});
@@ -214,10 +239,10 @@ export default function PollsPage() {
   };
 
   // ---------- VALIDATE POLL FORM ----------
-  const validatePollForm = () => {
+  const validatePollFields = (rawQuestion, rawCategory, rawOptions) => {
     const errors = {};
 
-    const question = newQuestion.trim();
+    const question = String(rawQuestion || '').trim();
     if (!question) {
       errors.question = 'Poll Question is required.';
     } else if (question.length < 5) {
@@ -226,14 +251,14 @@ export default function PollsPage() {
       errors.question = 'Poll Question must be 200 characters or less.';
     }
 
-    const category = newCategory.trim();
+    const category = String(rawCategory || '').trim();
     if (!category) {
       errors.category = 'Category is required.';
     } else if (category.length > 60) {
       errors.category = 'Category must be 60 characters or less.';
     }
 
-    const validOptions = newOptions.map(o => o.trim());
+    const validOptions = (rawOptions || []).map(o => String(o || '').trim());
     validOptions.forEach((opt, idx) => {
       const key = `option_${idx}`;
       if (!opt) {
@@ -258,6 +283,91 @@ export default function PollsPage() {
     return errors;
   };
 
+  const validatePollForm = () => validatePollFields(newQuestion, newCategory, newOptions);
+
+  const startEditPoll = (poll) => {
+    setEditingPollId(poll.id);
+    setEditQuestion(poll.question || '');
+    setEditCategory(poll.category || '');
+    setEditOptions(
+      (poll.options || []).map((opt, idx) => ({
+        id: opt.id || `opt-${poll.id}-${idx}`,
+        text: opt.text || '',
+        votes: Number(opt.votes || 0),
+      }))
+    );
+    setEditErrors({});
+  };
+
+  const cancelEditPoll = () => {
+    if (editSaving) return;
+    setEditingPollId(null);
+    setEditQuestion('');
+    setEditCategory('');
+    setEditOptions([]);
+    setEditErrors({});
+  };
+
+  const handleSaveEditPoll = async (e, poll) => {
+    e.preventDefault();
+    if (editSaving) return;
+
+    const errors = validatePollFields(
+      editQuestion,
+      editCategory,
+      editOptions.map((o) => o.text)
+    );
+    setEditErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      showToast(Object.values(errors)[0]);
+      return;
+    }
+
+    const updatedOptions = editOptions.map((opt, idx) => ({
+      id: opt.id || `opt-${poll.id}-${Date.now()}-${idx}`,
+      text: opt.text.trim(),
+      votes: Number(opt.votes || 0),
+    }));
+    const validOptionIds = new Set(updatedOptions.map((o) => o.id));
+    const filteredUserVotes = {};
+    Object.entries(poll.userVotes || {}).forEach(([voter, optId]) => {
+      if (validOptionIds.has(optId)) filteredUserVotes[voter] = optId;
+    });
+    const totalVotes = updatedOptions.reduce((sum, o) => sum + Number(o.votes || 0), 0);
+
+    const payload = {
+      id: poll.id,
+      question: editQuestion.trim(),
+      category: editCategory.trim(),
+      options: updatedOptions,
+      userVotes: filteredUserVotes,
+      totalVotes,
+    };
+
+    setEditSaving(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/polls_proxy.php`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error('Proxy PATCH failed');
+
+      setPolls((prev) =>
+        prev.map((p) => (p.id === poll.id ? { ...p, ...payload } : p))
+      );
+      setEditingPollId(null);
+      setEditErrors({});
+      showToast('Poll updated successfully!');
+    } catch (err) {
+      console.error('Error updating poll:', err);
+      showToast('Failed to update poll');
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
   // ---------- CREATE POLL (saves to backend) ----------
   const handleCreatePollSubmit = async (e) => {
     e.preventDefault();
@@ -276,10 +386,12 @@ export default function PollsPage() {
       id: tempId,
       question: newQuestion.trim(),
       category: newCategory,
+      authorUid: currentUser.uid ?? null,
+      authorUsername: currentUser.username || currentUser.name,
       author: currentUser.name,
       role: currentUser.role,
       avatar: currentUser.avatar,
-      status: currentUser.role === 'Administrator' ? newPollStatus : 'Active',
+      status: isAdminPortalRole(currentUser.role, currentUser.name) ? newPollStatus : 'Active',
       totalVotes: 0,
       userVotes: {},
       options: validOptions.map((t, i) => ({ id: `opt-${tempId}-${i}`, text: t, votes: 0 }))
@@ -370,18 +482,56 @@ export default function PollsPage() {
     }
   };
 
-  // ---------- OPEN VOTERS MODAL (admin only) ----------
+  const canManagePoll = (poll) => {
+    if (!poll) return false;
+    if (isAdminPortalRole(currentUser.role, currentUser.name)) return true;
+    const myUid = currentUser.uid != null ? String(currentUser.uid) : '';
+    const myName = String(currentUser.name || '').trim().toLowerCase();
+    const myUsername = String(currentUser.username || '').trim().toLowerCase();
+    const pUid = poll.authorUid != null ? String(poll.authorUid) : '';
+    const pAuthor = String(poll.author || '').trim().toLowerCase();
+    const pUsername = String(poll.authorUsername || '').trim().toLowerCase();
+    if (myUid && pUid && myUid === pUid) return true;
+    if (pAuthor && ((myName && pAuthor === myName) || (myUsername && pAuthor === myUsername))) return true;
+    if (pUsername && ((myName && pUsername === myName) || (myUsername && pUsername === myUsername))) return true;
+    return false;
+  };
+
+  // ---------- OPEN VOTERS MODAL ----------
   const openPollVoters = (poll) => {
     const userVotes = poll.userVotes || {};
     const voters = Object.keys(userVotes);
-    const voterSet = new Set(voters.map(n => String(n).toLowerCase()));
-    const nonVoters = allUsers.filter(n => !voterSet.has(String(n).toLowerCase()));
+    const voterSet = new Set(voters.map(n => String(n).trim().toLowerCase()));
+    const nonVoters = allUsers
+      .filter((u) => {
+        const label = typeof u === 'string' ? u : u.name;
+        const uname = typeof u === 'string' ? u : u.username;
+        return !voterSet.has(String(label || '').trim().toLowerCase()) &&
+          !voterSet.has(String(uname || '').trim().toLowerCase());
+      })
+      .map((u) => (typeof u === 'string' ? u : u.name));
     const optionLabel = (optId) => {
       const opt = (poll.options || []).find(o => o.id === optId);
       return opt?.text || optId;
     };
+    const optionBreakdown = (poll.options || []).map((opt) => {
+      const optionVoters = voters.filter((name) => userVotes[name] === opt.id);
+      const count = optionVoters.length || Number(opt.votes || 0);
+      const total = Number(poll.totalVotes || voters.length || 0);
+      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+      return {
+        id: opt.id,
+        text: opt.text,
+        count,
+        pct,
+        voters: optionVoters,
+      };
+    });
     setViewingPollVoters({
       question: poll.question,
+      author: poll.author || 'Unknown',
+      totalVotes: Number(poll.totalVotes || voters.length || 0),
+      optionBreakdown,
       voters: voters.map(name => ({ name, option: optionLabel(userVotes[name]) })),
       nonVoters
     });
@@ -519,63 +669,182 @@ export default function PollsPage() {
                 {(poll.status === 'Closed' || poll.status === 'Inactive') && (
                   <span style={{ backgroundColor: '#fef3c7', color: '#b45309', fontSize: '11px', fontWeight: '700', padding: '4px 10px', borderRadius: '6px' }}>{poll.status}</span>
                 )}
-                {currentUser.role === 'Administrator' && (
-                  <div style={{ display: 'flex', gap: '6px', marginLeft: 'auto' }}>
-                    <button
-                      onClick={() => openPollVoters(poll)}
-                      style={{ border: 'none', background: C.primarySoft, color: C.primary, cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
-                      title="View voters"
-                    >
-                      <Users size={13} /> Voters
-                    </button>
-                    {poll.status === 'Active' && (
+                <div style={{ display: 'flex', gap: '6px', marginLeft: 'auto', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => openPollVoters(poll)}
+                    style={{ border: 'none', background: C.primarySoft, color: C.primary, cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
+                    title="View poll details & who voted"
+                  >
+                    <Users size={13} /> Voters ({Object.keys(poll.userVotes || {}).length})
+                  </button>
+                  {canManagePoll(poll) && (
+                    <>
                       <button
-                        onClick={() => handleClosePoll(poll.id)}
-                        style={{ border: 'none', background: '#fef3c7', color: '#b45309', cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
-                        title="Close poll"
+                        type="button"
+                        onClick={() => editingPollId === poll.id ? cancelEditPoll() : startEditPoll(poll)}
+                        style={{ border: 'none', background: '#f1f5f9', color: '#334155', cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
+                        title="Edit poll"
                       >
-                        <ShieldAlert size={13} /> Close
+                        <Pencil size={13} /> {editingPollId === poll.id ? 'Cancel' : 'Edit'}
+                      </button>
+                      {poll.status === 'Active' && (
+                        <button
+                          type="button"
+                          onClick={() => handleClosePoll(poll.id)}
+                          style={{ border: 'none', background: '#fef3c7', color: '#b45309', cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
+                          title="Close poll"
+                        >
+                          <ShieldAlert size={13} /> Close
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePoll(poll.id)}
+                        style={{ border: 'none', background: '#fee2e2', color: '#b91c1c', cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
+                        title="Delete poll"
+                      >
+                        <Trash2 size={13} /> Delete
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {editingPollId === poll.id ? (
+                <form onSubmit={(e) => handleSaveEditPoll(e, poll)} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '16px', padding: '14px', backgroundColor: '#faf8ff', borderRadius: '12px', border: `1px solid ${C.border}` }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#5b5394', marginBottom: '5px' }}>Poll Question</label>
+                    <input
+                      type="text"
+                      value={editQuestion}
+                      onChange={(e) => { setEditQuestion(e.target.value); setEditErrors(prev => ({ ...prev, question: undefined })); }}
+                      disabled={editSaving}
+                      style={{ width: '100%', backgroundColor: '#ffffff', border: `1px solid ${editErrors.question ? '#ef4444' : C.faint}`, borderRadius: '10px', padding: '9px 12px', fontSize: '13px', color: C.heading, outline: 'none', boxSizing: 'border-box' }}
+                    />
+                    {editErrors.question && <div style={{ marginTop: '4px', fontSize: '12px', fontWeight: 600, color: '#dc2626' }}>{editErrors.question}</div>}
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#5b5394', marginBottom: '5px' }}>Category</label>
+                    <input
+                      type="text"
+                      value={editCategory}
+                      onChange={(e) => { setEditCategory(e.target.value); setEditErrors(prev => ({ ...prev, category: undefined })); }}
+                      disabled={editSaving}
+                      style={{ width: '100%', backgroundColor: '#ffffff', border: `1px solid ${editErrors.category ? '#ef4444' : C.faint}`, borderRadius: '10px', padding: '9px 12px', fontSize: '13px', color: C.heading, outline: 'none', boxSizing: 'border-box' }}
+                    />
+                    {editErrors.category && <div style={{ marginTop: '4px', fontSize: '12px', fontWeight: 600, color: '#dc2626' }}>{editErrors.category}</div>}
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#5b5394', marginBottom: '5px' }}>Poll Options</label>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {editOptions.map((opt, idx) => (
+                        <div key={opt.id || idx}>
+                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                            <input
+                              type="text"
+                              value={opt.text}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setEditOptions(prev => prev.map((o, i) => i === idx ? { ...o, text: val } : o));
+                                setEditErrors(prev => ({ ...prev, [`option_${idx}`]: undefined, duplicate: undefined, options: undefined }));
+                              }}
+                              placeholder={`Option ${idx + 1}`}
+                              disabled={editSaving}
+                              style={{ flex: 1, backgroundColor: '#ffffff', border: `1px solid ${editErrors[`option_${idx}`] ? '#ef4444' : C.faint}`, borderRadius: '10px', padding: '9px 12px', fontSize: '13px', color: C.heading, outline: 'none' }}
+                            />
+                            {editOptions.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => setEditOptions(prev => prev.filter((_, i) => i !== idx))}
+                                disabled={editSaving}
+                                style={{ backgroundColor: '#fef2f2', color: '#ef4444', border: 'none', borderRadius: '8px', padding: '8px 10px', fontWeight: 700, cursor: 'pointer' }}
+                              >
+                                <X size={14} />
+                              </button>
+                            )}
+                          </div>
+                          {editErrors[`option_${idx}`] && <div style={{ marginTop: '4px', fontSize: '12px', fontWeight: 600, color: '#dc2626' }}>{editErrors[`option_${idx}`]}</div>}
+                        </div>
+                      ))}
+                    </div>
+                    {editErrors.options && <div style={{ marginTop: '4px', fontSize: '12px', fontWeight: 600, color: '#dc2626' }}>{editErrors.options}</div>}
+                    {editErrors.duplicate && <div style={{ marginTop: '4px', fontSize: '12px', fontWeight: 600, color: '#dc2626' }}>{editErrors.duplicate}</div>}
+                    {editOptions.length < 6 && (
+                      <button
+                        type="button"
+                        onClick={() => setEditOptions(prev => [...prev, { id: `opt-${poll.id}-${Date.now()}-${prev.length}`, text: '', votes: 0 }])}
+                        disabled={editSaving}
+                        style={{ backgroundColor: '#f0ebff', color: '#6d28d9', border: 'none', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, marginTop: '8px', cursor: 'pointer' }}
+                      >
+                        + Add Option
                       </button>
                     )}
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     <button
-                      onClick={() => handleDeletePoll(poll.id)}
-                      style={{ border: 'none', background: '#fee2e2', color: '#b91c1c', cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
-                      title="Delete poll"
+                      type="submit"
+                      disabled={editSaving}
+                      style={{ backgroundColor: C.primary, color: '#fff', border: 'none', borderRadius: '10px', padding: '8px 16px', fontSize: '13px', fontWeight: 700, cursor: editSaving ? 'not-allowed' : 'pointer', opacity: editSaving ? 0.7 : 1 }}
                     >
-                      <Trash2 size={13} /> Delete
+                      {editSaving ? 'Saving...' : 'Save Changes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cancelEditPoll}
+                      disabled={editSaving}
+                      style={{ backgroundColor: '#fff', color: '#475569', border: `1px solid ${C.border}`, borderRadius: '10px', padding: '8px 16px', fontSize: '13px', fontWeight: 700, cursor: editSaving ? 'not-allowed' : 'pointer' }}
+                    >
+                      Cancel
                     </button>
                   </div>
-                )}
-              </div>
+                </form>
+              ) : (
+                <>
+                  <h3 style={{ fontSize: '16px', fontWeight: '800', color: C.heading, marginBottom: '14px' }}>{poll.question}</h3>
 
-              <h3 style={{ fontSize: '16px', fontWeight: '800', color: C.heading, marginBottom: '14px' }}>{poll.question}</h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+                    {(poll.options || []).map((opt) => {
+                      const userVotes = poll.userVotes || {};
+                      const hasVoted = Boolean(userVotes[currentUser.name]);
+                      const isSelected = userVotes[currentUser.name] === opt.id;
+                      const optionVoters = Object.keys(userVotes).filter((u) => userVotes[u] === opt.id);
+                      const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
+                      const locked = poll.status === 'Closed' || poll.status === 'Inactive';
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
-                {(poll.options || []).map((opt) => {
-                  const userVotes = poll.userVotes || {};
-                  const hasVoted = Boolean(userVotes[currentUser.name]);
-                  const isSelected = userVotes[currentUser.name] === opt.id;
-                  const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
-                  const locked = poll.status === 'Closed' || poll.status === 'Inactive';
+                      return (
+                        <button key={opt.id} type="button" disabled={locked} onClick={() => handleVote(poll.id, opt.id)} style={{ width: '100%', borderRadius: '12px', border: isSelected ? `1px solid ${C.primary}` : `1px solid ${C.border}`, backgroundColor: isSelected ? C.primarySoft : '#faf8ff', padding: '12px 16px', textAlign: 'left', cursor: locked ? 'not-allowed' : 'pointer', opacity: locked ? 0.75 : 1 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: (hasVoted || optionVoters.length > 0) ? '6px' : '0', fontSize: '13px', fontWeight: '700', color: C.heading, flexWrap: 'wrap', gap: '6px' }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>{isSelected ? <Check size={14} color={C.primary} /> : null}{opt.text}</span>
+                            {hasVoted && <span style={{ color: C.primary }}>{pct}% ({opt.votes} votes)</span>}
+                          </div>
+                          {hasVoted && (
+                            <div style={{ height: '6px', backgroundColor: C.border, borderRadius: '3px', overflow: 'hidden' }}>
+                              <div style={{ height: '100%', background: G.brand, borderRadius: '3px', width: `${pct}%`, transition: 'width 0.4s ease' }} />
+                            </div>
+                          )}
+                          {optionVoters.length > 0 && (
+                            <div style={{ marginTop: '6px', fontSize: '11px', color: C.muted, fontWeight: 600 }}>
+                              Liked by: {optionVoters.slice(0, 4).join(', ')}
+                              {optionVoters.length > 4 ? ` +${optionVoters.length - 4} more` : ''}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
 
-                  return (
-                    <button key={opt.id} type="button" disabled={locked} onClick={() => handleVote(poll.id, opt.id)} style={{ width: '100%', borderRadius: '12px', border: isSelected ? `1px solid ${C.primary}` : `1px solid ${C.border}`, backgroundColor: isSelected ? C.primarySoft : '#faf8ff', padding: '12px 16px', textAlign: 'left', cursor: locked ? 'not-allowed' : 'pointer', opacity: locked ? 0.75 : 1 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: hasVoted ? '6px' : '0', fontSize: '13px', fontWeight: '700', color: C.heading, flexWrap: 'wrap', gap: '6px' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>{isSelected ? <Check size={14} color={C.primary} /> : null}{opt.text}</span>
-                        {hasVoted && <span style={{ color: C.primary }}>{pct}% ({opt.votes} votes)</span>}
-                      </div>
-                      {hasVoted && (
-                        <div style={{ height: '6px', backgroundColor: C.border, borderRadius: '3px', overflow: 'hidden' }}>
-                          <div style={{ height: '100%', background: G.brand, borderRadius: '3px', width: `${pct}%`, transition: 'width 0.4s ease' }} />
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div style={{ paddingTop: '12px', borderTop: `1px solid ${C.borderLight}`, fontSize: '12px', color: C.muted, fontWeight: '600' }}>
-                <Vote size={14} style={{ verticalAlign: 'middle', marginRight: '6px' }} /> {poll.totalVotes} Total Votes Submitted
+              <div style={{ paddingTop: '12px', borderTop: `1px solid ${C.borderLight}`, fontSize: '12px', color: C.muted, fontWeight: '600', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <span><Vote size={14} style={{ verticalAlign: 'middle', marginRight: '6px' }} /> {poll.totalVotes} Total Votes Submitted</span>
+                <button
+                  type="button"
+                  onClick={() => openPollVoters(poll)}
+                  style={{ border: 'none', background: 'transparent', color: C.primary, fontSize: '12px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                >
+                  View Poll Details
+                </button>
               </div>
             </div>
           ))
@@ -597,50 +866,89 @@ export default function PollsPage() {
         )}
       </main>
 
-      {/* Poll Voters Modal (admin only) */}
+      {/* Poll Details & Voters Modal */}
       {viewingPollVoters && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          zIndex: 9999, padding: '20px'
-        }}>
-          <div style={{
-            backgroundColor: '#fff', borderRadius: '16px', border: `1px solid ${C.border}`,
-            width: '100%', maxWidth: '560px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
-            overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '80vh'
-          }}>
+        <div
+          onClick={() => setViewingPollVoters(null)}
+          style={{
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(4px)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            zIndex: 9999, padding: '20px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#fff', borderRadius: '16px', border: `1px solid ${C.border}`,
+              width: '100%', maxWidth: '620px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
+              overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '85vh'
+            }}
+          >
             <div style={{ padding: '20px 24px', borderBottom: `1px solid ${C.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: C.heading }}>Poll Voters</h3>
-                <div style={{ fontSize: '12px', color: C.muted, marginTop: 4 }}>{viewingPollVoters.question}</div>
+                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: C.heading }}>Poll Details & Voters</h3>
+                <div style={{ fontSize: '13px', color: C.heading, fontWeight: 600, marginTop: 4 }}>{viewingPollVoters.question}</div>
+                <div style={{ fontSize: '11px', color: C.muted, marginTop: 2 }}>
+                  Created by {viewingPollVoters.author} · {viewingPollVoters.totalVotes} total votes
+                </div>
               </div>
               <button onClick={() => setViewingPollVoters(null)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: C.muted }}><X size={16} /></button>
             </div>
-            <div style={{ padding: '20px 24px', overflowY: 'auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+            <div style={{ padding: '20px 24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '18px' }}>
               <div>
-                <div style={{ fontSize: 12, fontWeight: 800, color: '#059669', marginBottom: 8 }}>Voted ({viewingPollVoters.voters.length})</div>
-                {viewingPollVoters.voters.length === 0 ? (
-                  <div style={{ fontSize: 13, color: C.muted }}>No votes yet.</div>
-                ) : (
-                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: C.text }}>
-                    {viewingPollVoters.voters.map((v) => (
-                      <li key={v.name} style={{ marginBottom: 6 }}><strong>{v.name}</strong> — {v.option}</li>
-                    ))}
-                  </ul>
-                )}
+                <div style={{ fontSize: 12, fontWeight: 800, color: C.heading, marginBottom: 10 }}>Votes by Option</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {(viewingPollVoters.optionBreakdown || []).map((opt) => (
+                    <div key={opt.id} style={{ padding: '12px 14px', borderRadius: '12px', border: `1px solid ${C.border}`, background: '#faf8ff' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, fontWeight: 700, color: C.heading, marginBottom: 6 }}>
+                        <span>{opt.text}</span>
+                        <span style={{ color: C.primary }}>{opt.pct}% ({opt.count})</span>
+                      </div>
+                      <div style={{ height: '5px', backgroundColor: C.border, borderRadius: '3px', overflow: 'hidden', marginBottom: 8 }}>
+                        <div style={{ height: '100%', background: G.brand, width: `${opt.pct}%` }} />
+                      </div>
+                      {opt.voters.length === 0 ? (
+                        <div style={{ fontSize: 12, color: C.muted }}>No votes for this option yet.</div>
+                      ) : (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {opt.voters.map((name) => (
+                            <span key={name} style={{ fontSize: 11, fontWeight: 700, background: '#fff', color: C.primaryText, border: `1px solid ${C.border}`, borderRadius: '999px', padding: '3px 10px' }}>
+                              {name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 800, color: '#b45309', marginBottom: 8 }}>Not voted ({viewingPollVoters.nonVoters.length})</div>
-                {viewingPollVoters.nonVoters.length === 0 ? (
-                  <div style={{ fontSize: 13, color: C.muted }}>Everyone has voted.</div>
-                ) : (
-                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: C.text }}>
-                    {viewingPollVoters.nonVoters.map((n) => (
-                      <li key={n} style={{ marginBottom: 6 }}>{n}</li>
-                    ))}
-                  </ul>
-                )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', paddingTop: 6, borderTop: `1px solid ${C.borderLight}` }}>
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: '#059669', marginBottom: 8 }}>Voted ({viewingPollVoters.voters.length})</div>
+                  {viewingPollVoters.voters.length === 0 ? (
+                    <div style={{ fontSize: 13, color: C.muted }}>No votes yet.</div>
+                  ) : (
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: C.text }}>
+                      {viewingPollVoters.voters.map((v) => (
+                        <li key={v.name} style={{ marginBottom: 6 }}><strong>{v.name}</strong> — {v.option}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 800, color: '#b45309', marginBottom: 8 }}>Not voted ({viewingPollVoters.nonVoters.length})</div>
+                  {viewingPollVoters.nonVoters.length === 0 ? (
+                    <div style={{ fontSize: 13, color: C.muted }}>Everyone has voted.</div>
+                  ) : (
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: C.text }}>
+                      {viewingPollVoters.nonVoters.map((n) => (
+                        <li key={n} style={{ marginBottom: 6 }}>{n}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
             </div>
           </div>

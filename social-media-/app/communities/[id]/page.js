@@ -9,6 +9,7 @@ import { C, S, P } from '../../../lib/theme';
 import { getApiUrl } from '../../../lib/config';
 import { fetchCurrentSessionUser } from '../../../lib/session';
 import { isAdminPortalRole } from '../../../lib/authRole';
+import { sendNotification } from '../../../lib/notifications';
 import {
   assertAuthenticated,
   ensurePostVideoField,
@@ -382,6 +383,11 @@ export default function CommunityPage({ params }) {
       });
       if (response.ok) {
         showToast('Member approved successfully!');
+        const groupTitle = groupInfo?.attributes?.label || 'the community';
+        const recipient = member?.name || '';
+        if (recipient) {
+          sendNotification('group_member_approved', `Your request to join "${groupTitle}" was approved`, recipient);
+        }
       } else {
         if (member) setPendingMembers(prev => [...prev, member]);
         setActiveMembers(prev => prev.filter(m => m.id !== memberId));
@@ -412,6 +418,11 @@ export default function CommunityPage({ params }) {
       });
       if (response.ok) {
         showToast('Request rejected.');
+        const groupTitle = groupInfo?.attributes?.label || 'the community';
+        const recipient = member?.name || '';
+        if (recipient) {
+          sendNotification('group_member_rejected', `Your request to join "${groupTitle}" was declined`, recipient);
+        }
       } else {
         if (member) setPendingMembers(prev => [...prev, member]);
         setMemberCount(prev => prev + 1);
@@ -453,11 +464,12 @@ export default function CommunityPage({ params }) {
         .map((u) => {
           const attrs = u.attributes || u || {};
           const uuid = u.id || attrs.uuid || '';
+          const uid = attrs.drupal_internal__uid ?? attrs.drupal_internal_uid ?? null;
           const username = String(attrs.username || attrs.name || '').trim();
           const displayName = String(attrs.display_name || attrs.name || username || '').trim();
           const mail = String(attrs.mail || '').trim();
           const active = attrs.status !== false && attrs.status !== 0 && attrs.status !== '0';
-          return { uuid, username, name: displayName || username, mail, active };
+          return { uuid, uid, username, name: displayName || username, mail, active };
         })
         .filter((u) => u.uuid && u.name && u.active)
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -489,15 +501,20 @@ export default function CommunityPage({ params }) {
     setAddingMember(true);
     try {
       let userUuid = picked?.uuid || '';
+      let userUid = picked?.uid ?? null;
+      let targetUsername = picked?.username || '';
       let userName = picked?.name || picked?.username || nameToAdd;
 
-      if (!userUuid) {
+      if (!userUuid || !userUid) {
         const localMatch = availableUsers.find((u) =>
+          (userUuid && u.uuid === userUuid) ||
           u.username.toLowerCase() === nameToAdd.toLowerCase() ||
           u.name.toLowerCase() === nameToAdd.toLowerCase()
         );
         if (localMatch) {
           userUuid = localMatch.uuid;
+          userUid = localMatch.uid ?? userUid;
+          targetUsername = localMatch.username || targetUsername;
           userName = localMatch.name;
         }
       }
@@ -514,6 +531,8 @@ export default function CommunityPage({ params }) {
           ) || (j.data || [])[0];
           if (match) {
             userUuid = match.id || '';
+            userUid = match.attributes?.drupal_internal__uid ?? match.attributes?.drupal_internal_uid ?? userUid;
+            targetUsername = match.attributes?.name || targetUsername;
             userName = match.attributes?.display_name || match.attributes?.name || nameToAdd;
           }
         }
@@ -575,6 +594,18 @@ export default function CommunityPage({ params }) {
       setAddMemberName('');
       setSelectedUserToAdd(null);
       showToast(`Added ${userName} to the community.`);
+
+      const recipient = userUid || targetUsername || '';
+      if (recipient && String(userUid || '') !== String(sessionUser?.uid || '')) {
+        const groupTitle = groupInfo?.attributes?.label || 'the community';
+        const actorLabel = sessionUser?.name || sessionUser?.username || 'Someone';
+        sendNotification(
+          'group_member_added',
+          `${actorLabel} added you to the community "${groupTitle}"`,
+          recipient
+        );
+      }
+
       await fetchMembersData(groupInfo?.groupType || 'flexible_group', id, sessionUser);
     } catch (err) {
       console.error('Add member error:', err);
@@ -630,6 +661,21 @@ export default function CommunityPage({ params }) {
       });
 
       if (response.ok) {
+        const groupTitle = groupInfo?.attributes?.label || 'the community';
+        const actorLabel = sessionUser?.name || sessionUser?.username || 'Someone';
+        const ownerTarget = groupInfo?.relationships?.uid?.data?.meta?.drupal_internal__target_id || groupInfo?.ownerName || null;
+        const isSelfOwner =
+          (ownerTarget != null && String(ownerTarget) === String(sessionUser?.uid || '')) ||
+          (typeof ownerTarget === 'string' && ownerTarget.toLowerCase() === String(sessionUser?.username || sessionUser?.name || '').toLowerCase());
+        if (ownerTarget && !isSelfOwner) {
+          sendNotification(
+            secret ? 'group_join_request' : 'group_member_joined',
+            secret
+              ? `${actorLabel} requested to join "${groupTitle}"`
+              : `${actorLabel} joined "${groupTitle}"`,
+            ownerTarget
+          );
+        }
         if (secret) {
           setIsJoinPending(true);
           showToast('Request sent! Waiting for admin approval...');
@@ -695,6 +741,20 @@ export default function CommunityPage({ params }) {
       try { result = JSON.parse(text); } catch (e) { /* */ }
 
       if (res.ok) {
+        const groupTitle = groupInfo?.attributes?.label || 'the community';
+        const actorLabel = sessionUser?.name || sessionUser?.username || meName || 'A member';
+        const ownerTarget = groupInfo?.relationships?.uid?.data?.meta?.drupal_internal__target_id || groupInfo?.ownerName || 1;
+        const isSelfOwner =
+          (ownerTarget != null && String(ownerTarget) === String(sessionUser?.uid || '')) ||
+          (typeof ownerTarget === 'string' && ownerTarget.toLowerCase() === String(sessionUser?.username || meName || '').toLowerCase());
+        if (!isSelfOwner) {
+          sendNotification(
+            'group_member_left',
+            `${actorLabel} exited the community "${groupTitle}"`,
+            ownerTarget
+          );
+        }
+
         setIsCurrentUserMember(false);
         setIsJoinPending(false);
         setActiveMembers(prev =>

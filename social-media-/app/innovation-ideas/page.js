@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import AppShell from '../../components/Appshell';
 import { isAdminPortalRole } from '../../lib/authRole';
 import { fetchCurrentSessionUser } from '../../lib/session';
-import { Lightbulb, Rocket, Search, Sprout, Flame, Zap, X } from 'lucide-react';
+import { Lightbulb, Rocket, Search, Sprout, X } from 'lucide-react';
 import { C, G, S, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
@@ -94,6 +94,11 @@ export default function InnovationIdeasPage() {
   const [newDescription, setNewDescription] = useState('');
   const [newImage, setNewImage] = useState(null);
   const [formError, setFormError] = useState('');
+  const [editingIdeaId, setEditingIdeaId] = useState(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -174,6 +179,7 @@ export default function InnovationIdeasPage() {
         item.attributes
           ? {
               ...item,
+              authorUid: item.authorUid ?? item.attributes?.authorUid ?? null,
               authorName: item.authorName || item.author || item.attributes?.authorName || '',
               author: item.author || item.authorName || item.attributes?.authorName || '',
             }
@@ -181,6 +187,7 @@ export default function InnovationIdeasPage() {
               id: item.id,
               attributes: { title: item.title, body: { value: item.description || item.body }, authorName: item.authorName || item.author || '' },
               imageUrl: item.imageUrl || null,
+              authorUid: item.authorUid ?? null,
               authorName: item.authorName || item.author || '',
               author: item.author || item.authorName || '',
             }
@@ -244,8 +251,10 @@ export default function InnovationIdeasPage() {
       imageUrl,
       status: 'New',
       likeCount: 0,
+      authorUid: currentUser?.uid ?? null,
       authorName: currentUser?.name || '',
       author: currentUser?.name || '',
+      authorRole: currentUser?.role || 'Employee',
     };
 
     try {
@@ -296,6 +305,123 @@ export default function InnovationIdeasPage() {
       console.error('Mirror to node/topic failed:', err);
     }
   };
+
+  const startEditIdea = (idea) => {
+    setEditingIdeaId(idea.id);
+    setEditTitle(idea.attributes?.title || idea.title || '');
+    const rawDesc = idea.attributes?.body?.value ?? idea.description ?? idea.body?.value ?? '';
+    setEditDescription(String(rawDesc).replace(/(<([^>]+)>)/gi, ''));
+    setEditError('');
+  };
+
+  const cancelEditIdea = () => {
+    if (editSaving) return;
+    setEditingIdeaId(null);
+    setEditTitle('');
+    setEditDescription('');
+    setEditError('');
+  };
+
+  async function handleSaveIdeaEdit(e, idea) {
+    e.preventDefault();
+    if (editSaving) return;
+
+    const validationError = validateIdeaForm({
+      title: editTitle,
+      description: editDescription,
+      image: null,
+    });
+    if (validationError) {
+      setEditError(validationError);
+      return;
+    }
+
+    const nextTitle = editTitle.trim();
+    const nextDesc = editDescription.trim();
+    setEditError('');
+    setEditSaving(true);
+
+    try {
+      const csrfToken = await getCsrfToken();
+      let nodeUpdated = false;
+      const looksLikeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(idea.id || ''));
+
+      if (looksLikeUuid) {
+        const nodeRes = await fetch(`${getApiUrl()}/jsonapi/node/topic/${encodeURIComponent(idea.id)}`, {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/vnd.api+json',
+            Accept: 'application/vnd.api+json',
+            'X-CSRF-Token': csrfToken,
+          },
+          body: JSON.stringify({
+            data: {
+              type: 'node--topic',
+              id: idea.id,
+              attributes: {
+                title: nextTitle,
+                body: { value: nextDesc, format: 'basic_html' },
+              },
+            },
+          }),
+        }).catch(() => null);
+        nodeUpdated = Boolean(nodeRes?.ok);
+      }
+
+      const proxyRes = await fetch(`${getApiUrl()}/ideas_proxy.php/${encodeURIComponent(idea.id)}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-CSRF-Token': csrfToken,
+        },
+        body: JSON.stringify({
+          title: nextTitle,
+          description: nextDesc,
+          body: { value: nextDesc },
+          attributes: {
+            ...(idea.attributes || {}),
+            title: nextTitle,
+            body: { value: nextDesc },
+          },
+        }),
+      });
+
+      if (!proxyRes.ok && !nodeUpdated) {
+        const errJson = await proxyRes.json().catch(() => ({}));
+        throw new Error(errJson?.error || `Could not update proposal (${proxyRes.status})`);
+      }
+
+      setIdeas((prev) =>
+        prev.map((item) =>
+          item.id === idea.id
+            ? {
+                ...item,
+                title: nextTitle,
+                description: nextDesc,
+                body: { value: nextDesc },
+                attributes: {
+                  ...(item.attributes || {}),
+                  title: nextTitle,
+                  body: { value: nextDesc },
+                },
+              }
+            : item
+        )
+      );
+      setEditingIdeaId(null);
+      setEditTitle('');
+      setEditDescription('');
+      showToast('Proposal updated successfully');
+    } catch (err) {
+      console.error('Edit idea error:', err);
+      setEditError(err?.message || 'Could not update proposal');
+    } finally {
+      setEditSaving(false);
+    }
+  }
 
   // Handle Admin Status Update
   async function handleStatusChange(ideaId, newStatus) {
@@ -529,9 +655,6 @@ export default function InnovationIdeasPage() {
     adminSelect: { padding: '4px 8px', borderRadius: '6px', border: '1px solid #e2e8f0', outline: 'none', fontSize: '12px', fontWeight: '600', cursor: 'pointer' },
     ideaTitle: { margin: '0 0 10px 0', fontSize: '20px', fontWeight: '800', color: '#0f172a' },
     ideaDesc: { margin: '0 0 20px 0', fontSize: '14px', color: '#475569', lineHeight: 1.6 },
-    tagsRow: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '24px' },
-    tagImpact: { background: '#fef2f2', color: '#ef4444', border: '1px solid #fee2e2', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: '700', display: 'inline-flex', alignItems: 'center', gap: '4px' },
-    tagEffort: { background: '#f0fdf4', color: '#16a34a', border: '1px solid #dcfce7', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: '700', display: 'inline-flex', alignItems: 'center', gap: '4px' },
     tagHash: { background: '#f1f5f9', color: '#64748b', padding: '4px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: '600' },
     bottomBar: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #f1f5f9', paddingTop: '20px', flexWrap: 'wrap', gap: '8px' },
     btnGroup: { display: 'flex', gap: '10px', flexWrap: 'wrap' },
@@ -680,8 +803,17 @@ export default function InnovationIdeasPage() {
               idea.attributes?.author?.name ||
               '';
 
-            const isOwnIdea = !!(currentUser?.name && authorName && String(authorName).toLowerCase() === String(currentUser.name).toLowerCase());
+            const meName = String(currentUser?.name || '').trim().toLowerCase();
+            const meUsername = String(currentUser?.username || '').trim().toLowerCase();
+            const meUid = currentUser?.uid != null ? String(currentUser.uid) : '';
+            const ideaUid = idea.authorUid != null ? String(idea.authorUid) : '';
+            const authorLower = String(authorName || '').trim().toLowerCase();
+            const isOwnIdea = Boolean(
+              (meUid && ideaUid && ideaUid === meUid) ||
+              (authorLower && ((meName && authorLower === meName) || (meUsername && authorLower === meUsername)))
+            );
             const canDeleteIdea = isAdmin || isOwnIdea;
+            const canEditIdea = isAdmin || isOwnIdea;
 
             const authorRole =
               idea.authorRole ||
@@ -742,8 +874,59 @@ export default function InnovationIdeasPage() {
                 </div>
 
                 {/* Content */}
-                <h3 style={styles.ideaTitle}>{idea.attributes?.title}</h3>
-                <p style={styles.ideaDesc}>{bodySnippet}</p>
+                {editingIdeaId === idea.id ? (
+                  <form onSubmit={(e) => handleSaveIdeaEdit(e, idea)} style={{ marginBottom: '18px' }}>
+                    {editError && <div style={styles.formError}>{editError}</div>}
+                    <div style={{ marginBottom: '12px' }}>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#475569', marginBottom: '6px' }}>Proposal Title</label>
+                      <input
+                        type="text"
+                        value={editTitle}
+                        onChange={(e) => {
+                          setEditTitle(e.target.value);
+                          if (editError) setEditError('');
+                        }}
+                        disabled={editSaving}
+                        style={{ width: '100%', backgroundColor: '#fff', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '10px 14px', fontSize: '14px', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div style={{ marginBottom: '12px' }}>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#475569', marginBottom: '6px' }}>Detailed Description</label>
+                      <textarea
+                        rows={3}
+                        value={editDescription}
+                        onChange={(e) => {
+                          setEditDescription(e.target.value);
+                          if (editError) setEditError('');
+                        }}
+                        disabled={editSaving}
+                        style={{ width: '100%', backgroundColor: '#fff', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '10px 14px', fontSize: '14px', color: '#0f172a', outline: 'none', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="submit"
+                        disabled={editSaving}
+                        style={{ backgroundColor: C.primary, color: '#fff', border: 'none', borderRadius: '10px', padding: '8px 16px', fontSize: '13px', fontWeight: '700', cursor: editSaving ? 'not-allowed' : 'pointer', opacity: editSaving ? 0.7 : 1 }}
+                      >
+                        {editSaving ? 'Saving...' : 'Save Changes'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelEditIdea}
+                        disabled={editSaving}
+                        style={{ backgroundColor: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '10px', padding: '8px 16px', fontSize: '13px', fontWeight: '700', cursor: editSaving ? 'not-allowed' : 'pointer' }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <h3 style={styles.ideaTitle}>{idea.attributes?.title}</h3>
+                    <p style={styles.ideaDesc}>{bodySnippet}</p>
+                  </>
+                )}
 
                 {/* Attached Image */}
                 {idea.imageUrl && (
@@ -751,12 +934,6 @@ export default function InnovationIdeasPage() {
                     <img src={idea.imageUrl} alt="Attached idea" style={{ maxWidth: '100%', maxHeight: '350px', borderRadius: '12px', objectFit: 'cover', border: '1px solid #e2e8f0' }} />
                   </div>
                 )}
-
-                {/* Tags */}
-                <div style={styles.tagsRow}>
-                  <span style={styles.tagImpact}><Flame size={12} /> Impact: High</span>
-                  <span style={styles.tagEffort}><Zap size={12} /> Effort: Medium</span>
-                </div>
 
                 {/* Bottom Actions */}
                 <div style={styles.bottomBar}>
@@ -782,19 +959,19 @@ export default function InnovationIdeasPage() {
 
                   </div>
 
-                  {/* Admin PATCH; owner or admin DELETE */}
-                  {(isAdmin || canDeleteIdea) && (
+                  {/* Owner or Admin Edit / DELETE */}
+                  {(canEditIdea || canDeleteIdea) && (
                     <div style={styles.btnGroup}>
 
-                      {isAdmin && (
+                      {canEditIdea && (
                         <button
                           style={styles.patchBtn}
                           onClick={() =>
-                            showToast('Use the Admin Action dropdown to update status')
+                            editingIdeaId === idea.id ? cancelEditIdea() : startEditIdea(idea)
                           }
                         >
                           <Icons.Pen />
-                          Edit
+                          {editingIdeaId === idea.id ? 'Cancel' : 'Edit'}
                         </button>
                       )}
 

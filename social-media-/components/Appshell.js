@@ -678,7 +678,7 @@ export default function AppShell({ children }) {
         const hay = (typeOrText || '').toLowerCase();
         if (hay.includes('event') || hay.includes('enroll')) return { Icon: CalendarClock, bg: '#eff6ff', color: '#6366f1' };
         if (hay.includes('poll')) return { Icon: BarChart3, bg: '#ecfeff', color: '#0891b2' };
-        if (hay.includes('group') || hay.includes('join')) return { Icon: UsersRound, bg: '#f0fdf4', color: '#22c55e' };
+        if (hay.includes('group') || hay.includes('join') || hay.includes('community')) return { Icon: UsersRound, bg: '#f0fdf4', color: '#22c55e' };
         if (hay.includes('private message') || hay.includes('message')) return { Icon: MessageSquare, bg: '#f5f3ff', color: '#8b5cf6' };
         if (hay.includes('report')) return { Icon: AlertTriangle, bg: '#fffbeb', color: '#f59e0b' };
         if (hay.includes('comment') || hay.includes('replied')) return { Icon: MessageCircle, bg: '#ecfeff', color: '#06b6d4' };
@@ -697,7 +697,7 @@ export default function AppShell({ children }) {
             router.push('/events');
         } else if (text.includes('poll') || type.includes('poll')) {
             router.push('/polls');
-        } else if (text.includes('group') || text.includes('join')) {
+        } else if (text.includes('group') || text.includes('join') || text.includes('community') || type.includes('group') || type.includes('community')) {
             router.push('/communities');
         } else if (text.includes('private message') || text.includes('message')) {
             router.push('/messages');

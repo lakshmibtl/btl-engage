@@ -400,6 +400,16 @@ const [
 
 
         setCurrentUser({
+          uid:
+            me.uid ?? null,
+
+          uuid:
+            me.uuid || null,
+
+          username:
+            me.username ||
+            me.name ||
+            '',
 
           name:
             me.name || '',
@@ -499,25 +509,50 @@ const [
 
       try {
 
-        const res =
-          await fetch(
-            API_ENDPOINT,
-            {
-              method: 'GET',
+        const [res, nodeOwnerRes] =
+          await Promise.all([
+            fetch(
+              API_ENDPOINT,
+              {
+                method: 'GET',
 
-              credentials:
-                'include',
+                credentials:
+                  'include',
 
-              cache:
-                'no-store',
+                cache:
+                  'no-store',
 
-              headers: {
-                Accept:
-                  'application/json'
+                headers: {
+                  Accept:
+                    'application/json'
+                }
+
               }
+            ),
+            fetch(
+              `${getApiUrl()}/jsonapi/node/event?page[limit]=200`,
+              {
+                method: 'GET',
+                credentials: 'include',
+                cache: 'no-store',
+                headers: { Accept: 'application/vnd.api+json' },
+              }
+            ).catch(() => null),
+          ]);
 
+        const ownerByUuid = {};
+        if (nodeOwnerRes?.ok) {
+          const ownerJson = await nodeOwnerRes.json().catch(() => null);
+          (ownerJson?.data || []).forEach((n) => {
+            const rel = n?.relationships?.uid?.data;
+            if (n?.id && rel) {
+              ownerByUuid[String(n.id).toLowerCase()] = {
+                ownerUid: rel.meta?.drupal_internal__target_id ?? null,
+                ownerUuid: rel.id || null,
+              };
             }
-          );
+          });
+        }
 
 
         if (!res.ok) {
@@ -640,6 +675,9 @@ const [
               }
 
 
+              const evtKey = String(item.uuid || item.id || '').toLowerCase();
+              const nodeOwner = ownerByUuid[evtKey] || {};
+
               return {
 
                 id:
@@ -649,6 +687,23 @@ const [
                 uuid:
                   item.uuid ||
                   item.id,
+
+                ownerUid:
+                  item.ownerUid ??
+                  attrs.ownerUid ??
+                  nodeOwner.ownerUid ??
+                  null,
+
+                ownerUuid:
+                  item.ownerUuid ||
+                  attrs.ownerUuid ||
+                  nodeOwner.ownerUuid ||
+                  null,
+
+                ownerName:
+                  item.ownerName ||
+                  attrs.ownerName ||
+                  '',
 
                 nid:
                   item.nid ||
@@ -1474,6 +1529,26 @@ const [
 
     };
 
+
+  const canManageEvent = (evt) => {
+    if (!evt) return false;
+    if (isAdmin) return true;
+    const myUid = currentUser?.uid != null ? String(currentUser.uid) : '';
+    const myUuid = String(currentUser?.uuid || '').trim().toLowerCase();
+    const myName = String(currentUser?.name || '').trim().toLowerCase();
+    const myUsername = String(currentUser?.username || '').trim().toLowerCase();
+
+    const evtOwnerUid = evt.ownerUid != null ? String(evt.ownerUid) : '';
+    const evtOwnerUuid = String(evt.ownerUuid || '').trim().toLowerCase();
+    const evtOwnerName = String(evt.ownerName || '').trim().toLowerCase();
+    const evtOrg = String(evt.organizer || '').trim().toLowerCase();
+
+    if (myUid && evtOwnerUid && myUid === evtOwnerUid) return true;
+    if (myUuid && evtOwnerUuid && myUuid === evtOwnerUuid) return true;
+    if (evtOwnerName && ((myName && evtOwnerName === myName) || (myUsername && evtOwnerName === myUsername))) return true;
+    if (evtOrg && ((myName && evtOrg === myName) || (myUsername && evtOrg === myUsername))) return true;
+    return false;
+  };
 
   // ====================================================
   // DELETE EVENT
@@ -3815,14 +3890,7 @@ const [
 
                           {/* EDIT + DELETE */}
 
-                          {(
-                            isAdmin ||
-
-                            evt.organizer
-                              ?.toLowerCase() ===
-                              currentUser.name
-                                ?.toLowerCase()
-                          ) && (
+                          {canManageEvent(evt) && (
 
                             <>
 
@@ -4454,12 +4522,7 @@ const [
               ) || null
             : null;
         if (!selectedEvent) return null;
-        const canManage =
-          isAdmin ||
-          (selectedEvent.organizer &&
-            currentUser?.name &&
-            selectedEvent.organizer.toLowerCase() ===
-              currentUser.name.toLowerCase());
+        const canManage = canManageEvent(selectedEvent);
         return (
           <div
             onClick={() => setSelectedEventId(null)}

@@ -24,6 +24,21 @@ export async function sendNotification(messageType, messageText, recipientUid) {
     });
     return false;
   }
+  const payload =
+    typeof uid === 'number'
+      ? {
+          action: 'create',
+          recipient_uid: uid,
+          text: messageText,
+          type: messageType,
+        }
+      : {
+          action: 'create',
+          recipient: uid,
+          recipient_uid: 0,
+          text: messageText,
+          type: messageType,
+        };
   try {
     const res = await fetch(`${getApiUrl()}/notification_proxy.php`, {
       method: 'POST',
@@ -32,12 +47,7 @@ export async function sendNotification(messageType, messageText, recipientUid) {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({
-        action: 'create',
-        recipient_uid: uid,
-        text: messageText,
-        type: messageType,
-      }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) {
       console.warn('[notifications] create failed', res.status, messageType, uid);

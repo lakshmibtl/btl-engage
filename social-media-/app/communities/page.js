@@ -46,6 +46,11 @@ import {
   canCreateCommunity
 } from '../../lib/authRole';
 
+import {
+  sendNotification,
+  notifyFollowers
+} from '../../lib/notifications';
+
 
 // ======================================================
 // API
@@ -1037,6 +1042,15 @@ setForm({
         'Community created successfully!'
       );
 
+      if (createdType !== 'secret' && createdType !== 'closed') {
+        const communityTitle = createdGroup?.attributes?.label || form.name.trim();
+        const actorLabel = currentUserName || 'Someone';
+        notifyFollowers(
+          'create_community',
+          `${actorLabel} created a new community "${communityTitle}"`
+        ).catch(() => {});
+      }
+
 
      
 
@@ -1295,6 +1309,18 @@ setForm({
       if (
         response.ok
       ) {
+        const communityTitle = group?.attributes?.label || group?.label || 'the community';
+        const ownerTarget = group?.ownerName || group?.creatorName || group?.attributes?.ownerName || null;
+        if (ownerTarget && ownerTarget.toLowerCase() !== String(currentUserName || '').toLowerCase()) {
+          const isRequest = groupType === 'closed' || groupType === 'secret';
+          sendNotification(
+            isRequest ? 'group_join_request' : 'group_member_joined',
+            isRequest
+              ? `${currentUserName || 'Someone'} requested to join "${communityTitle}"`
+              : `${currentUserName || 'Someone'} joined "${communityTitle}"`,
+            ownerTarget
+          );
+        }
 
         if (
           groupType === 'closed' ||
@@ -1464,6 +1490,15 @@ await fetchGroups(currentUserName);
         throw new Error(
           result?.message ||
           'Backend did not remove you from the community.'
+        );
+      }
+
+      const ownerTarget = group?.ownerName || group?.creatorName || group?.attributes?.ownerName || 1;
+      if (String(ownerTarget).toLowerCase() !== String(currentUserName || '').toLowerCase()) {
+        sendNotification(
+          'group_member_left',
+          `${currentUserName} exited the community "${label}"`,
+          ownerTarget
         );
       }
 
