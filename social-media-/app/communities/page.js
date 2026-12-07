@@ -48,7 +48,9 @@ import {
 
 import {
   sendNotification,
-  notifyFollowers
+  notifyFollowers,
+  resolveGroupOwnerRecipient,
+  isSameNotificationUser
 } from '../../lib/notifications';
 
 
@@ -327,6 +329,10 @@ const [
   currentUserUuid,
   setCurrentUserUuid
 ] = useState('');
+ const [
+  currentUserUid,
+  setCurrentUserUid
+] = useState(null);
 
   const [
     canCreate,
@@ -399,6 +405,9 @@ setCurrentUserName(
 
 setCurrentUserUuid(
   me.uuid || ''
+);
+setCurrentUserUid(
+  me.uid ?? null
 );
 
         const allowed =
@@ -607,6 +616,16 @@ setCurrentUserUuid(
         group?.attributes?.creatorName ||
         '';
 
+      const ownerAccountName =
+        group?.ownerAccountName ||
+        group?.attributes?.ownerAccountName ||
+        '';
+
+      const ownerUid =
+        group?.ownerUid ??
+        group?.attributes?.ownerUid ??
+        null;
+
       return {
         ...group,
 
@@ -615,6 +634,12 @@ setCurrentUserUuid(
 
         ownerName:
           ownerName,
+
+        ownerAccountName:
+          ownerAccountName,
+
+        ownerUid:
+          ownerUid,
 
         creatorName:
           ownerName
@@ -997,6 +1022,12 @@ setCurrentUserUuid(
   ownerName:
     currentUserName,
 
+  ownerAccountName:
+    currentUserName,
+
+  ownerUid:
+    currentUserUid,
+
   creatorName:
     currentUserName,
 
@@ -1310,15 +1341,16 @@ setForm({
         response.ok
       ) {
         const communityTitle = group?.attributes?.label || group?.label || 'the community';
-        const ownerTarget = group?.ownerName || group?.creatorName || group?.attributes?.ownerName || null;
-        if (ownerTarget && ownerTarget.toLowerCase() !== String(currentUserName || '').toLowerCase()) {
+        const ownerRecipient = await resolveGroupOwnerRecipient(group);
+        const meIdentity = { uid: currentUserUid, uuid: currentUserUuid, username: currentUserName, name: currentUserName };
+        if (ownerRecipient && !isSameNotificationUser(ownerRecipient, meIdentity)) {
           const isRequest = groupType === 'closed' || groupType === 'secret';
-          sendNotification(
+          await sendNotification(
             isRequest ? 'group_join_request' : 'group_member_joined',
             isRequest
               ? `${currentUserName || 'Someone'} requested to join "${communityTitle}"`
               : `${currentUserName || 'Someone'} joined "${communityTitle}"`,
-            ownerTarget
+            ownerRecipient.uid || ownerRecipient.username || ownerRecipient.name
           );
         }
 
@@ -1493,12 +1525,14 @@ await fetchGroups(currentUserName);
         );
       }
 
-      const ownerTarget = group?.ownerName || group?.creatorName || group?.attributes?.ownerName || 1;
-      if (String(ownerTarget).toLowerCase() !== String(currentUserName || '').toLowerCase()) {
-        sendNotification(
+      const groupTitle = result?.group_title || label;
+      const ownerRecipient = await resolveGroupOwnerRecipient(group, result);
+      const meIdentity = { uid: currentUserUid, uuid: currentUserUuid, username: currentUserName, name: currentUserName };
+      if (ownerRecipient && !isSameNotificationUser(ownerRecipient, meIdentity)) {
+        await sendNotification(
           'group_member_left',
-          `${currentUserName} exited the community "${label}"`,
-          ownerTarget
+          `${currentUserName} exited "${groupTitle}"`,
+          ownerRecipient.uid || ownerRecipient.username || ownerRecipient.name
         );
       }
 

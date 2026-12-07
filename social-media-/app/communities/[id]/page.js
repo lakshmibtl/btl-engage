@@ -9,7 +9,7 @@ import { C, S, P } from '../../../lib/theme';
 import { getApiUrl } from '../../../lib/config';
 import { fetchCurrentSessionUser } from '../../../lib/session';
 import { isAdminPortalRole } from '../../../lib/authRole';
-import { sendNotification } from '../../../lib/notifications';
+import { sendNotification, resolveGroupOwnerRecipient, isSameNotificationUser } from '../../../lib/notifications';
 import {
   assertAuthenticated,
   ensurePostVideoField,
@@ -257,12 +257,33 @@ export default function CommunityPage({ params }) {
   async function fetchGroupInfo() {
     for (const type of TYPES) {
       try {
-        const res = await fetch(`${getApiUrl()}/jsonapi/group/${type}/${id}`, { credentials: 'include' });
+        const res = await fetch(`${getApiUrl()}/jsonapi/group/${type}/${id}?include=uid`, { credentials: 'include' });
         if (res.ok) {
           const json = await res.json();
           if (json.data) {
             const accessType = getAccessType({ ...json.data, groupType: type });
-            const info = { ...json.data, groupType: type, accessType };
+            const ownerUuid = json.data?.relationships?.uid?.data?.id || '';
+            const ownerRelUid = json.data?.relationships?.uid?.data?.meta?.drupal_internal__target_id ?? null;
+            const includedUsers = Array.isArray(json.included) ? json.included : [];
+            const ownerEntity = includedUsers.find(
+              (inc) => inc?.type === 'user--user' && (!ownerUuid || String(inc.id).toLowerCase() === String(ownerUuid).toLowerCase())
+            );
+            const ownerUid =
+              ownerRelUid ??
+              ownerEntity?.attributes?.drupal_internal__uid ??
+              ownerEntity?.attributes?.drupal_internal_uid ??
+              null;
+            const ownerAccountName = ownerEntity?.attributes?.name || '';
+            const ownerName = ownerEntity?.attributes?.display_name || ownerAccountName || '';
+            const info = {
+              ...json.data,
+              groupType: type,
+              accessType,
+              ownerUid,
+              ownerUuid,
+              ownerAccountName,
+              ownerName,
+            };
             setGroupInfo(info);
             fetchMemberCount(type, id);
             return info;
@@ -666,17 +687,14 @@ export default function CommunityPage({ params }) {
       if (response.ok) {
         const groupTitle = groupInfo?.attributes?.label || 'the community';
         const actorLabel = sessionUser?.name || sessionUser?.username || 'Someone';
-        const ownerTarget = groupInfo?.relationships?.uid?.data?.meta?.drupal_internal__target_id || groupInfo?.ownerName || null;
-        const isSelfOwner =
-          (ownerTarget != null && String(ownerTarget) === String(sessionUser?.uid || '')) ||
-          (typeof ownerTarget === 'string' && ownerTarget.toLowerCase() === String(sessionUser?.username || sessionUser?.name || '').toLowerCase());
-        if (ownerTarget && !isSelfOwner) {
-          sendNotification(
+        const ownerRecipient = await resolveGroupOwnerRecipient(groupInfo);
+        if (ownerRecipient && !isSameNotificationUser(ownerRecipient, sessionUser)) {
+          await sendNotification(
             secret ? 'group_join_request' : 'group_member_joined',
             secret
               ? `${actorLabel} requested to join "${groupTitle}"`
               : `${actorLabel} joined "${groupTitle}"`,
-            ownerTarget
+            ownerRecipient.uid || ownerRecipient.username || ownerRecipient.name
           );
         }
         if (secret) {
@@ -744,17 +762,14 @@ export default function CommunityPage({ params }) {
       try { result = JSON.parse(text); } catch (e) { /* */ }
 
       if (res.ok) {
-        const groupTitle = groupInfo?.attributes?.label || 'the community';
+        const groupTitle = result?.group_title || groupInfo?.attributes?.label || 'the community';
         const actorLabel = sessionUser?.name || sessionUser?.username || meName || 'A member';
-        const ownerTarget = groupInfo?.relationships?.uid?.data?.meta?.drupal_internal__target_id || groupInfo?.ownerName || 1;
-        const isSelfOwner =
-          (ownerTarget != null && String(ownerTarget) === String(sessionUser?.uid || '')) ||
-          (typeof ownerTarget === 'string' && ownerTarget.toLowerCase() === String(sessionUser?.username || meName || '').toLowerCase());
-        if (!isSelfOwner) {
-          sendNotification(
+        const ownerRecipient = await resolveGroupOwnerRecipient(groupInfo, result);
+        if (ownerRecipient && !isSameNotificationUser(ownerRecipient, sessionUser)) {
+          await sendNotification(
             'group_member_left',
-            `${actorLabel} exited the community "${groupTitle}"`,
-            ownerTarget
+            `${actorLabel} exited "${groupTitle}"`,
+            ownerRecipient.uid || ownerRecipient.username || ownerRecipient.name
           );
         }
 
@@ -1356,10 +1371,11 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
 
   const meUuid = (sessionUser?.uuid || '').trim().toLowerCase();
   const meName = (sessionUser?.name || '').trim().toLowerCase();
-  const ownerRelUuid = String(groupInfo?.relationships?.uid?.data?.id || '').trim().toLowerCase();
-  const ownerName = String(groupInfo?.attributes?.uid?.name || groupInfo?.attributes?.ownerName || '').trim().toLowerCase();
+  const ownerRelUuid = String(groupInfo?.ownerUuid || groupInfo?.relationships?.uid?.data?.id || '').trim().toLowerCase();
+  const ownerName = String(groupInfo?.ownerAccountName || groupInfo?.ownerName || groupInfo?.attributes?.uid?.name || groupInfo?.attributes?.ownerName || '').trim().toLowerCase();
 
   const isOwner =
+    (sessionUser?.uid != null && groupInfo?.ownerUid != null && String(sessionUser.uid) === String(groupInfo.ownerUid)) ||
     Boolean(meUuid && ownerRelUuid && meUuid === ownerRelUuid) ||
     Boolean(meName && ownerName && meName === ownerName);
 

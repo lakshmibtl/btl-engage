@@ -61,6 +61,126 @@ export async function sendNotification(messageType, messageText, recipientUid) {
 }
 
 /**
+ * Check if a resolved recipient refers to the currently logged-in user.
+ */
+export function isSameNotificationUser(recipient, currentUser) {
+  if (!recipient || !currentUser) return false;
+  const rUid = recipient.uid != null ? String(recipient.uid).trim() : '';
+  const cUid = currentUser.uid != null ? String(currentUser.uid).trim() : '';
+  if (rUid && cUid && rUid === cUid) return true;
+
+  const rUuid = String(recipient.uuid || '').trim().toLowerCase();
+  const cUuid = String(currentUser.uuid || '').trim().toLowerCase();
+  if (rUuid && cUuid && rUuid === cUuid) return true;
+
+  const rNames = [recipient.username, recipient.name]
+    .filter(Boolean)
+    .map((v) => String(v).trim().toLowerCase());
+  const cNames = [currentUser.username, currentUser.name]
+    .filter(Boolean)
+    .map((v) => String(v).trim().toLowerCase());
+  return rNames.some((n) => cNames.includes(n));
+}
+
+/**
+ * Resolve the community creator's notification recipient ({ uid, uuid, username, name }).
+ * Falls back to users_proxy lookup by ownerUuid/ownerName when numeric ownerUid isn't on the group object.
+ */
+export async function resolveGroupOwnerRecipient(group, extra = null) {
+  const directUid =
+    extra?.owner_uid ??
+    group?.ownerUid ??
+    group?.owner_uid ??
+    group?.attributes?.ownerUid ??
+    group?.relationships?.uid?.data?.meta?.drupal_internal__target_id ??
+    null;
+
+  const ownerUuid = String(
+    extra?.owner_uuid ||
+      group?.ownerUuid ||
+      group?.attributes?.ownerUuid ||
+      group?.relationships?.uid?.data?.id ||
+      ''
+  ).trim();
+
+  const ownerUsername = String(
+    extra?.owner_username ||
+      group?.ownerAccountName ||
+      group?.ownerUsername ||
+      group?.attributes?.ownerAccountName ||
+      group?.attributes?.uid?.name ||
+      ''
+  ).trim();
+
+  const ownerName = String(
+    extra?.owner_name ||
+      group?.ownerName ||
+      group?.creatorName ||
+      group?.attributes?.ownerName ||
+      group?.attributes?.creatorName ||
+      ''
+  ).trim();
+
+  const parsedDirectUid = Number(directUid);
+  if (Number.isFinite(parsedDirectUid) && parsedDirectUid > 0) {
+    return {
+      uid: parsedDirectUid,
+      uuid: ownerUuid,
+      username: ownerUsername,
+      name: ownerName || ownerUsername,
+    };
+  }
+
+  if (ownerUuid || ownerUsername || ownerName) {
+    try {
+      const res = await fetch(`${getApiUrl()}/users_proxy.php`, {
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const rows = Array.isArray(json?.data) ? json.data : [];
+        const match = rows.find((u) => {
+          const uUuid = String(u?.id || '').trim().toLowerCase();
+          if (ownerUuid && uUuid && uUuid === ownerUuid.toLowerCase()) return true;
+          const a = u?.attributes || {};
+          const candidates = [a.name, a.username, a.display_name]
+            .filter(Boolean)
+            .map((v) => String(v).trim().toLowerCase());
+          return [ownerUsername, ownerName]
+            .filter(Boolean)
+            .some((target) => candidates.includes(target.toLowerCase()));
+        });
+        if (match) {
+          const uidVal = Number(match?.attributes?.drupal_internal__uid ?? match?.attributes?.drupal_internal_uid);
+          if (Number.isFinite(uidVal) && uidVal > 0) {
+            return {
+              uid: uidVal,
+              uuid: String(match.id || ownerUuid || ''),
+              username: String(match?.attributes?.name || ownerUsername || ''),
+              name: String(match?.attributes?.display_name || ownerName || match?.attributes?.name || ''),
+            };
+          }
+        }
+      }
+    } catch (_) {
+      // ignore lookup error and fall back below
+    }
+  }
+
+  if (ownerUsername || ownerName) {
+    return {
+      uid: null,
+      uuid: ownerUuid,
+      username: ownerUsername || ownerName,
+      name: ownerName || ownerUsername,
+    };
+  }
+
+  return null;
+}
+
+/**
  * Notify followers of the current user (same follow graph as the home feed).
  * Caps at FOLLOWER_NOTIFY_CAP recipients.
  */

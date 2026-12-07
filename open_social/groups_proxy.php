@@ -439,6 +439,8 @@ if ($method === 'GET') {
 // ============================================
 
 $ownerName = '';
+$ownerAccountName = '';
+$ownerUid = null;
 $ownerUuid = null;
 
 $isMember = false;
@@ -467,6 +469,12 @@ try {
 
         $ownerName =
             $owner->getDisplayName();
+
+        $ownerAccountName =
+            $owner->getAccountName();
+
+        $ownerUid =
+            (int) $owner->id();
 
         $ownerUuid =
             $owner->uuid();
@@ -585,6 +593,12 @@ if ($currentUid) {
                     $ownerName =
                         $owner->getDisplayName();
 
+                    $ownerAccountName =
+                        $owner->getAccountName();
+
+                    $ownerUid =
+                        (int) $owner->id();
+
                     $ownerUuid =
                         $owner->uuid();
 
@@ -632,8 +646,14 @@ if ($currentUid) {
                 'ownerName' =>
                     $ownerName,
 
+                'ownerAccountName' =>
+                    $ownerAccountName,
+
                 'creatorName' =>
                     $ownerName,
+
+                'ownerUid' =>
+                    $ownerUid,
 
                 'ownerUuid' =>
     $ownerUuid,
@@ -1808,10 +1828,20 @@ if ($method === 'POST') {
                             ? $owner->getDisplayName()
                             : '',
 
+                    'ownerAccountName' =>
+                        $owner
+                            ? $owner->getAccountName()
+                            : '',
+
                     'creatorName' =>
                         $owner
                             ? $owner->getDisplayName()
                             : '',
+
+                    'ownerUid' =>
+                        $owner
+                            ? (int) $owner->id()
+                            : null,
 
                     'ownerUuid' =>
                         $owner
@@ -2735,6 +2765,9 @@ if (
         // REMOVE MEMBER
         // --------------------------------------------
 
+        $owner =
+            $group->getOwner();
+
         $group->removeMember(
             $user
         );
@@ -2757,6 +2790,24 @@ if (
 
             'username' =>
                 $usernameParam,
+
+            'group_title' =>
+                (string) $group->label(),
+
+            'owner_uid' =>
+                $owner
+                    ? (int) $owner->id()
+                    : null,
+
+            'owner_username' =>
+                $owner
+                    ? (string) $owner->getAccountName()
+                    : '',
+
+            'owner_name' =>
+                $owner
+                    ? (string) $owner->getDisplayName()
+                    : '',
 
             'message' =>
                 'You left the community.'
