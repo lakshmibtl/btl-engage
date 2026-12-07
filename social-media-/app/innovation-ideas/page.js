@@ -2,9 +2,10 @@
 
 import React, { useEffect, useState } from 'react';
 import AppShell from '../../components/Appshell';
+import PostLikesModal from '../../components/PostLikesModal';
 import { isAdminPortalRole } from '../../lib/authRole';
-import { fetchCurrentSessionUser } from '../../lib/session';
-import { Lightbulb, Rocket, Search, Sprout, X } from 'lucide-react';
+import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
+import { Lightbulb, Rocket, Search, Sprout, X, CornerDownRight } from 'lucide-react';
 import { C, G, S, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
@@ -40,6 +41,39 @@ function validateIdeaForm({ title, description, image }) {
     }
   }
   return '';
+}
+
+function CommentAvatar({ src, name, initials, size = 28 }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <div
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          borderRadius: '50%',
+          background: C.primary,
+          color: '#fff',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontWeight: 700,
+          fontSize: '10px',
+          flexShrink: 0,
+        }}
+      >
+        {initials || 'U'}
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={name}
+      onError={() => setFailed(true)}
+      style={{ width: `${size}px`, height: `${size}px`, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+    />
+  );
 }
 
 const Icons = {
@@ -82,12 +116,17 @@ export default function InnovationIdeasPage() {
   const [ideaStatuses, setIdeaStatuses] = useState({});
   const [likedIdeas, setLikedIdeas] = useState(new Set());
   const [likeCounts, setLikeCounts] = useState({});
+  const [likeUsersByIdea, setLikeUsersByIdea] = useState({});
+  const [likesModal, setLikesModal] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All Statuses');
 
   // Discussion state
   const [openDiscussions, setOpenDiscussions] = useState(new Set());
   const [commentsMap, setCommentsMap] = useState({});
   const [commentTexts, setCommentTexts] = useState({});
   const [commentSubmitting, setCommentSubmitting] = useState({});
+  const [replyTo, setReplyTo] = useState(null); // { ideaId, commentId, author }
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -115,16 +154,23 @@ export default function InnovationIdeasPage() {
     const usersById = {};
     (json?.included || []).forEach((inc) => {
       if (inc.type === 'user--user' && inc.id) {
-        usersById[inc.id] =
-          inc.attributes?.display_name || inc.attributes?.name || 'Member';
+        usersById[inc.id] = {
+          name: inc.attributes?.display_name || inc.attributes?.name || 'Member',
+          uid: inc.attributes?.drupal_internal__uid ?? inc.attributes?.drupal_internal_uid ?? null,
+        };
       }
     });
     return (json?.data || []).map((c) => {
       const uid = c.relationships?.uid?.data?.id;
+      const userEntry = uid ? usersById[uid] : null;
       const authorName =
-        (uid && usersById[uid]) ||
+        userEntry?.name ||
         c.attributes?.name ||
         'Member';
+      const authorDrupalUid =
+        userEntry?.uid ??
+        c.relationships?.uid?.data?.meta?.drupal_internal__target_id ??
+        null;
       const rawBody =
         c.attributes?.field_comment_body?.value ??
         c.attributes?.comment_body?.value ??
@@ -132,16 +178,36 @@ export default function InnovationIdeasPage() {
       return {
         ...c,
         authorName,
+        avatar: authorDrupalUid ? avatarProxyUrl({ uid: authorDrupalUid }) : null,
         bodyText: String(rawBody).replace(/(<([^>]+)>)/gi, '').trim(),
         entityId: c.relationships?.entity_id?.data?.id || null,
+        parentId: c.relationships?.pid?.data?.id || null,
       };
     });
+  }
+
+  function nestComments(flat = []) {
+    const byId = {};
+    flat.forEach((c) => {
+      byId[c.id] = { ...c, replies: [] };
+    });
+    const roots = [];
+    flat.forEach((c) => {
+      const node = byId[c.id];
+      const pid = c.parentId || c.relationships?.pid?.data?.id;
+      if (pid && byId[pid]) {
+        byId[pid].replies.push(node);
+      } else {
+        roots.push(node);
+      }
+    });
+    return roots;
   }
 
   async function fetchAllIdeaComments() {
     try {
       const res = await fetch(
-        `${getApiUrl()}/jsonapi/comment/comment?include=uid&sort=created&page[limit]=500`,
+        `${getApiUrl()}/jsonapi/comment/comment?include=uid,pid&sort=created&page[limit]=500`,
         {
           headers: { Accept: 'application/vnd.api+json' },
           credentials: 'include',
@@ -166,7 +232,10 @@ export default function InnovationIdeasPage() {
     setLoading(true);
 
     try {
-      const res = await fetch(`${getApiUrl()}/ideas_proxy.php`, { credentials: 'include', cache: 'no-store' });
+      const [res, likesRes] = await Promise.all([
+        fetch(`${getApiUrl()}/ideas_proxy.php`, { credentials: 'include', cache: 'no-store' }),
+        fetch(`${getApiUrl()}/likes_proxy.php?_cb=${Date.now()}`, { credentials: 'include', cache: 'no-store' }).catch(() => null),
+      ]);
 
       if (!res.ok) {
         throw new Error(`Server returned ${res.status}`);
@@ -195,16 +264,35 @@ export default function InnovationIdeasPage() {
 
       setIdeas(normalized);
 
-      // Statuses/likes come back from the API if present; default to sensible
-      // starting values per idea rather than any hardcoded demo dataset.
+      const proxyLikesCount = {};
+      const proxyLikesUsers = {};
+      if (likesRes?.ok) {
+        const likesJson = await likesRes.json().catch(() => ({}));
+        (likesJson?.data || []).forEach((like) => {
+          const eid = like?.relationships?.entity_id?.data?.id;
+          if (!eid) return;
+          const uname = String(like?.attributes?.username || '').trim();
+          proxyLikesCount[eid] = (proxyLikesCount[eid] || 0) + 1;
+          if (!proxyLikesUsers[eid]) proxyLikesUsers[eid] = [];
+          if (uname && !proxyLikesUsers[eid].some((u) => u.toLowerCase() === uname.toLowerCase())) {
+            proxyLikesUsers[eid].push(uname);
+          }
+        });
+      }
+
+      // Statuses/likes come back from the API if present; prefer real likes_proxy counts.
       const statuses = {};
       const likes = {};
       normalized.forEach((item) => {
         statuses[item.id] = item.status || 'New';
-        likes[item.id] = typeof item.likeCount === 'number' ? item.likeCount : 0;
+        likes[item.id] =
+          typeof proxyLikesCount[item.id] === 'number'
+            ? proxyLikesCount[item.id]
+            : (typeof item.likeCount === 'number' ? item.likeCount : 0);
       });
       setIdeaStatuses(statuses);
       setLikeCounts(likes);
+      setLikeUsersByIdea(proxyLikesUsers);
       fetchAllIdeaComments();
     } catch (e) {
       console.error('Failed to load ideas:', e);
@@ -218,6 +306,21 @@ export default function InnovationIdeasPage() {
   useEffect(() => {
     fetchIdeas();
   }, []);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const myKeys = [currentUser.username, currentUser.name]
+      .map((v) => String(v || '').trim().toLowerCase())
+      .filter(Boolean);
+    if (myKeys.length === 0) return;
+    const nextLiked = new Set();
+    Object.entries(likeUsersByIdea).forEach(([eid, users]) => {
+      if ((users || []).some((u) => myKeys.includes(String(u).trim().toLowerCase()))) {
+        nextLiked.add(eid);
+      }
+    });
+    setLikedIdeas(nextLiked);
+  }, [currentUser, likeUsersByIdea]);
 
   const handleCreateIdeaSubmit = async (e) => {
     e.preventDefault();
@@ -369,7 +472,7 @@ export default function InnovationIdeasPage() {
         nodeUpdated = Boolean(nodeRes?.ok);
       }
 
-      const proxyRes = await fetch(`${getApiUrl()}/ideas_proxy.php/${encodeURIComponent(idea.id)}`, {
+      const proxyRes = await fetch(`${getApiUrl()}/ideas_proxy.php?id=${encodeURIComponent(idea.id)}`, {
         method: 'PATCH',
         credentials: 'include',
         headers: {
@@ -429,7 +532,7 @@ export default function InnovationIdeasPage() {
 
     try {
       const csrfToken = await getCsrfToken();
-      const res = await fetch(`${getApiUrl()}/ideas_proxy.php/${ideaId}`, {
+      const res = await fetch(`${getApiUrl()}/ideas_proxy.php?id=${encodeURIComponent(ideaId)}`, {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
@@ -484,7 +587,15 @@ export default function InnovationIdeasPage() {
 
   // Handle Upvotes
   async function handleLike(ideaId) {
+    if (!currentUser) {
+      showToast('Please log in to upvote.');
+      return;
+    }
     const isCurrentlyLiked = likedIdeas.has(ideaId);
+    const actorUser = currentUser.username || currentUser.name || '';
+    const myKeys = [currentUser.username, currentUser.name]
+      .map((v) => String(v || '').trim().toLowerCase())
+      .filter(Boolean);
 
     if (isCurrentlyLiked) {
       setLikedIdeas((prev) => {
@@ -493,30 +604,80 @@ export default function InnovationIdeasPage() {
         return next;
       });
       setLikeCounts((prev) => ({ ...prev, [ideaId]: Math.max(0, (prev[ideaId] || 1) - 1) }));
+      setLikeUsersByIdea((prev) => ({
+        ...prev,
+        [ideaId]: (prev[ideaId] || []).filter((u) => !myKeys.includes(String(u).trim().toLowerCase())),
+      }));
     } else {
       setLikedIdeas((prev) => new Set(prev).add(ideaId));
       setLikeCounts((prev) => ({ ...prev, [ideaId]: (prev[ideaId] || 0) + 1 }));
+      setLikeUsersByIdea((prev) => {
+        const cur = prev[ideaId] || [];
+        return {
+          ...prev,
+          [ideaId]: cur.some((u) => myKeys.includes(String(u).trim().toLowerCase())) ? cur : [actorUser, ...cur],
+        };
+      });
     }
 
     try {
       const csrfToken = await getCsrfToken();
+      let res;
       if (isCurrentlyLiked) {
-        await fetch(`${getApiUrl()}/likes_proxy.php/${ideaId}`, {
+        res = await fetch(`${getApiUrl()}/likes_proxy.php?id=${encodeURIComponent(ideaId)}`, {
           method: 'DELETE',
           credentials: 'include',
-          headers: { 'X-CSRF-Token': csrfToken },
+          headers: {
+            'X-CSRF-Token': csrfToken,
+            'X-Logged-In-User': actorUser,
+          },
         });
       } else {
         const body = { data: { type: 'vote--like', relationships: { entity_id: { data: { type: 'node--topic', id: ideaId } } } } };
-        await fetch(`${getApiUrl()}/likes_proxy.php`, {
+        res = await fetch(`${getApiUrl()}/likes_proxy.php`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/vnd.api+json', 'X-CSRF-Token': csrfToken },
+          headers: {
+            'Content-Type': 'application/vnd.api+json',
+            Accept: 'application/vnd.api+json',
+            'X-CSRF-Token': csrfToken,
+            'X-Logged-In-User': actorUser,
+          },
           body: JSON.stringify(body),
         });
       }
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        if (isCurrentlyLiked && res.status === 400) {
+          throw new Error('Could not remove upvote on backend: pull open_social/likes_proxy.php on server (172.30.0.190).');
+        }
+        throw new Error(errJson?.error || `Upvote failed (${res.status})`);
+      }
     } catch (err) {
       console.error('Like/unlike error:', err);
+      if (isCurrentlyLiked) {
+        setLikedIdeas((prev) => new Set(prev).add(ideaId));
+        setLikeCounts((prev) => ({ ...prev, [ideaId]: (prev[ideaId] || 0) + 1 }));
+        setLikeUsersByIdea((prev) => {
+          const cur = prev[ideaId] || [];
+          return {
+            ...prev,
+            [ideaId]: cur.some((u) => myKeys.includes(String(u).trim().toLowerCase())) ? cur : [actorUser, ...cur],
+          };
+        });
+      } else {
+        setLikedIdeas((prev) => {
+          const next = new Set(prev);
+          next.delete(ideaId);
+          return next;
+        });
+        setLikeCounts((prev) => ({ ...prev, [ideaId]: Math.max(0, (prev[ideaId] || 1) - 1) }));
+        setLikeUsersByIdea((prev) => ({
+          ...prev,
+          [ideaId]: (prev[ideaId] || []).filter((u) => !myKeys.includes(String(u).trim().toLowerCase())),
+        }));
+      }
+      toast.error(err?.message || 'Could not save upvote');
     }
   }
 
@@ -535,7 +696,7 @@ export default function InnovationIdeasPage() {
   async function fetchCommentsForIdea(ideaId) {
     try {
       const res = await fetch(
-        `${getApiUrl()}/jsonapi/comment/comment?filter[entity_id.id]=${encodeURIComponent(ideaId)}&include=uid&sort=created`,
+        `${getApiUrl()}/jsonapi/comment/comment?filter[entity_id.id]=${encodeURIComponent(ideaId)}&include=uid,pid&sort=created`,
         {
           headers: { Accept: 'application/vnd.api+json' },
           credentials: 'include',
@@ -551,16 +712,23 @@ export default function InnovationIdeasPage() {
     }
   }
 
-  // Post a new comment
+  // Post a new comment or reply
   async function submitComment(e, ideaId) {
     e.preventDefault();
     const rawText = commentTexts[ideaId] || '';
     const text = rawText.trim();
     if (!text || commentSubmitting[ideaId]) return;
 
+    const parentId = replyTo?.ideaId === ideaId ? replyTo.commentId : null;
     setCommentSubmitting((prev) => ({ ...prev, [ideaId]: true }));
     try {
       const csrfToken = await getCsrfToken();
+      const relationships = {
+        entity_id: { data: { type: 'node--topic', id: ideaId } },
+      };
+      if (parentId) {
+        relationships.pid = { data: { type: 'comment--comment', id: parentId } };
+      }
       const body = {
         data: {
           type: 'comment--comment',
@@ -569,9 +737,7 @@ export default function InnovationIdeasPage() {
             entity_type: 'node',
             field_name: 'field_topic_comments',
           },
-          relationships: {
-            entity_id: { data: { type: 'node--topic', id: ideaId } },
-          },
+          relationships,
         },
       };
 
@@ -597,7 +763,8 @@ export default function InnovationIdeasPage() {
 
       const createdJson = await res.json().catch(() => null);
       setCommentTexts((prev) => ({ ...prev, [ideaId]: '' }));
-      showToast('Discussion posted!');
+      if (parentId) setReplyTo(null);
+      showToast(parentId ? 'Reply posted!' : 'Discussion posted!');
 
       // Reload from the backend so the new comment shows with its real id and author.
       await fetchCommentsForIdea(ideaId);
@@ -614,8 +781,10 @@ export default function InnovationIdeasPage() {
               {
                 ...createdJson.data,
                 authorName: currentUser?.name || 'Member',
+                avatar: currentUser?.avatar || (currentUser?.uid ? avatarProxyUrl({ uid: currentUser.uid }) : null),
                 bodyText: text,
                 entityId: ideaId,
+                parentId: parentId || null,
               },
             ],
           };
@@ -771,13 +940,23 @@ export default function InnovationIdeasPage() {
       <div style={styles.toolbar}>
         <div style={{ position: 'relative', flex: '1 1 220px', minWidth: 0 }}>
           <Search size={16} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-          <input style={{ ...styles.searchInput, paddingLeft: '40px' }} placeholder="Search innovative proposals..." />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            style={{ ...styles.searchInput, paddingLeft: '40px' }}
+            placeholder="Search innovative proposals..."
+          />
         </div>
-        <select style={styles.statusSelect}>
-          <option>All Statuses</option>
-          <option>In Progress</option>
-          <option>Under Review</option>
-          <option>Rejected</option>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          style={styles.statusSelect}
+        >
+          <option value="All Statuses">All Statuses</option>
+          <option value="New">New</option>
+          <option value="In Progress">In Progress</option>
+          <option value="Under Review">Under Review</option>
+          <option value="Rejected">Rejected</option>
         </select>
       </div>
 
@@ -791,7 +970,16 @@ export default function InnovationIdeasPage() {
         </div>
       ) : (
         <div style={styles.list}>
-          {ideas.map((idea) => {
+          {ideas.filter((idea) => {
+            const st = ideaStatuses[idea.id] || 'New';
+            if (statusFilter !== 'All Statuses' && st !== statusFilter) return false;
+            const q = searchQuery.trim().toLowerCase();
+            if (!q) return true;
+            const t = String(idea.attributes?.title || idea.title || '').toLowerCase();
+            const d = String(idea.attributes?.body?.value || idea.description || '').toLowerCase();
+            const a = String(idea.authorName || idea.author || '').toLowerCase();
+            return t.includes(q) || d.includes(q) || a.includes(q);
+          }).map((idea) => {
             const isLiked = likedIdeas.has(idea.id);
             const status = ideaStatuses[idea.id] || 'New';
             const comments = commentsMap[idea.id] || [];
@@ -941,13 +1129,59 @@ export default function InnovationIdeasPage() {
                   {/* Employee + Admin can see these */}
                   <div style={styles.btnGroup}>
 
-                    <button
-                      style={styles.upvoteBtn(isLiked)}
-                      onClick={() => handleLike(idea.id)}
+                    <div
+                      style={{
+                        ...styles.upvoteBtn(isLiked),
+                        padding: 0,
+                        gap: 0,
+                        overflow: 'hidden',
+                      }}
                     >
-                      <Icons.UpArrow />
-                      {likeCounts[idea.id] || 0} Upvotes
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLike(idea.id)}
+                        title={isLiked ? 'Click to remove upvote' : 'Click to upvote'}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'inherit',
+                          fontWeight: 'inherit',
+                          fontSize: 'inherit',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: (likeCounts[idea.id] || 0) > 0 ? '8px 4px 8px 14px' : '8px 14px',
+                        }}
+                      >
+                        <Icons.UpArrow />
+                        {isLiked ? 'Upvoted' : 'Upvote'}
+                        {(likeCounts[idea.id] || 0) === 0 ? ' (0)' : ''}
+                      </button>
+                      {(likeCounts[idea.id] || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLikesModal({
+                              likers: likeUsersByIdea[idea.id] || [],
+                              totalCount: likeCounts[idea.id] || 0,
+                            })
+                          }
+                          title="Click to see who upvoted"
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'inherit',
+                            fontWeight: 800,
+                            fontSize: 'inherit',
+                            cursor: 'pointer',
+                            padding: '8px 14px 8px 2px',
+                          }}
+                        >
+                          ({likeCounts[idea.id]})
+                        </button>
+                      )}
+                    </div>
 
                     <button
                       style={styles.discussBtn}
@@ -997,36 +1231,109 @@ export default function InnovationIdeasPage() {
                     {comments.length === 0 ? (
                       <div style={{ color: '#94a3b8', fontSize: '13px', fontStyle: 'italic', marginBottom: '10px' }}>No discussions yet. Start the conversation!</div>
                     ) : (
-                      comments.map((c) => {
-                        const cAuthor = c.authorName || 'Member';
-                        const cInitials = cAuthor
-                          .split(' ')
-                          .map((part) => part[0])
-                          .join('')
-                          .substring(0, 2)
-                          .toUpperCase() || 'U';
-                        const cBody =
-                          c.bodyText ??
-                          (c.attributes?.field_comment_body?.value || c.attributes?.comment_body?.value || '').replace(/(<([^>]+)>)/gi, '');
-                        return (
-                          <div key={c.id} style={styles.commentItem}>
-                            <div style={{ ...styles.avatar, width: '32px', height: '32px', fontSize: '12px' }}>{cInitials}</div>
-                            <div style={styles.commentBubble}>
-                              <strong style={{ display: 'block', marginBottom: '4px', color: '#0f172a' }}>{cAuthor}</strong>
-                              {cBody}
+                      (() => {
+                        const renderDiscussionNode = (c, depth = 0) => {
+                          const cAuthor = c.authorName || 'Member';
+                          const cInitials = cAuthor
+                            .split(' ')
+                            .map((part) => part[0])
+                            .join('')
+                            .substring(0, 2)
+                            .toUpperCase() || 'U';
+                          const cBody =
+                            c.bodyText ??
+                            (c.attributes?.field_comment_body?.value || c.attributes?.comment_body?.value || '').replace(/(<([^>]+)>)/gi, '');
+                          return (
+                            <div key={c.id} style={{ marginLeft: depth > 0 ? Math.min(depth * 18, 54) : 0 }}>
+                              <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+                                <CommentAvatar src={c.avatar} name={cAuthor} initials={cInitials} />
+                                <div
+                                  style={{
+                                    backgroundColor: depth > 0 ? C.primarySoft : '#ffffff',
+                                    padding: '8px 12px',
+                                    borderRadius: '10px',
+                                    flex: 1,
+                                    borderLeft: depth > 0 ? `3px solid ${C.primary}` : 'none',
+                                  }}
+                                >
+                                  <span style={{ fontWeight: 800, fontSize: '12px', display: 'block', color: '#0f172a' }}>
+                                    {cAuthor}
+                                  </span>
+                                  <span style={{ fontSize: '13px', color: '#334155' }}>{cBody}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setReplyTo({ ideaId: idea.id, commentId: c.id, author: cAuthor })}
+                                    style={{
+                                      marginLeft: '6px',
+                                      background: 'none',
+                                      border: 'none',
+                                      padding: 0,
+                                      color: C.primary,
+                                      fontSize: '12px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                    }}
+                                  >
+                                    <CornerDownRight size={12} /> Reply
+                                  </button>
+                                </div>
+                              </div>
+                              {(c.replies || []).length > 0 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}>
+                                  {(c.replies || []).map((child) => renderDiscussionNode(child, depth + 1))}
+                                </div>
+                              )}
                             </div>
+                          );
+                        };
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '10px' }}>
+                            {nestComments(comments).map((root) => renderDiscussionNode(root, 0))}
                           </div>
                         );
-                      })
+                      })()
+                    )}
+
+                    {replyTo?.ideaId === idea.id && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          marginTop: '10px',
+                          marginBottom: '6px',
+                          padding: '6px 12px',
+                          borderRadius: '8px',
+                          background: C.primarySoft,
+                          fontSize: '12px',
+                          color: C.heading,
+                          fontWeight: 600,
+                        }}
+                      >
+                        <span>Replying to {replyTo.author}</span>
+                        <button
+                          type="button"
+                          onClick={() => setReplyTo(null)}
+                          style={{ border: 'none', background: 'transparent', color: C.primary, fontWeight: 800, cursor: 'pointer', fontSize: '12px' }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     )}
 
                     <form onSubmit={(e) => submitComment(e, idea.id)} style={styles.commentInputWrap}>
-                      <div style={{ ...styles.avatar, width: '32px', height: '32px', fontSize: '12px' }}>
-                        {(currentUser?.name || 'M').trim().charAt(0).toUpperCase() || 'M'}
-                      </div>
+                      <CommentAvatar
+                        src={currentUser?.avatar || (currentUser?.uid ? avatarProxyUrl({ uid: currentUser.uid }) : null)}
+                        name={currentUser?.name || 'Member'}
+                        initials={(currentUser?.name || 'M').trim().charAt(0).toUpperCase() || 'M'}
+                        size={32}
+                      />
                       <input
                         style={styles.commentInput}
-                        placeholder="Join the discussion..."
+                        placeholder={replyTo?.ideaId === idea.id ? `Reply to ${replyTo.author}...` : 'Join the discussion...'}
                         value={commentTexts[idea.id] || ''}
                         onChange={(e) => setCommentTexts((prev) => ({ ...prev, [idea.id]: e.target.value }))}
                         disabled={!!commentSubmitting[idea.id]}
@@ -1047,6 +1354,12 @@ export default function InnovationIdeasPage() {
           })}
         </div>
       )}
+      <PostLikesModal
+        open={Boolean(likesModal)}
+        onClose={() => setLikesModal(null)}
+        likers={likesModal?.likers || []}
+        totalCount={likesModal?.totalCount || 0}
+      />
     </AppShell>
   );
 }

@@ -20,6 +20,7 @@ import {
 } from '../../lib/postMedia';
 import { isPostOwner, patchPostText, deletePostEntity } from '../../lib/postCrud';
 import MediaUploadModal from '../../components/MediaUploadModal';
+import PostLikesModal from '../../components/PostLikesModal';
 
 /** Avatar img that falls back to initials on load failure. */
 function SafeAvatar({ src, alt, style, fallback }) {
@@ -55,6 +56,31 @@ function nestComments(flat = []) {
     }
   });
   return roots;
+}
+
+function extractPostHashtags(content = '') {
+  const seen = new Map();
+  const re = /(^|[\s(>])(#[a-zA-Z][a-zA-Z0-9_]{1,40})\b/g;
+  let match;
+  while ((match = re.exec(String(content || ''))) !== null) {
+    const tag = match[2];
+    const key = tag.toLowerCase();
+    if (!seen.has(key)) seen.set(key, tag);
+  }
+  return Array.from(seen.entries());
+}
+
+function computeTrendingTopics(postsList = [], limit = 6) {
+  const counts = {};
+  (postsList || []).forEach((post) => {
+    extractPostHashtags(post?.content || '').forEach(([key, display]) => {
+      if (!counts[key]) counts[key] = { key, tag: display, count: 0 };
+      counts[key].count += 1;
+    });
+  });
+  return Object.values(counts)
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+    .slice(0, limit);
 }
 
 const renderContentWithTags = (content) => {
@@ -169,7 +195,7 @@ function buildCommentsGrouped(commentsJson, usersMap) {
 
 function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
   const {
-    usersMap, filesMap, commentsGroupedByPost, likesCountMap, userLikesMap,
+    usersMap, filesMap, commentsGroupedByPost, likesCountMap, likesUsersMap = {}, userLikesMap,
     followingMeta, authorPrefs,
   } = ctx;
 
@@ -191,9 +217,10 @@ function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
     const authorUsername = (typeof authorEntry === 'object' ? authorEntry?.username : '') || '';
     const authorKey = String(authorName || '').trim().toLowerCase();
     const authorDrupalUid = (typeof authorEntry === 'object' ? authorEntry?.uid : null) ?? metaUid;
-    const role = authorName.toLowerCase() === 'admin' ? 'Administrator' : 'OpenSocial Contributor';
+    const role = authorName.toLowerCase() === 'admin' ? 'Administrator' : '';
     const postComments = commentsGroupedByPost[item.id] || [];
     const likesCount = likesCountMap[item.id] || 0;
+    const likedBy = likesUsersMap[item.id] || [];
 
     let postImg = null;
     let postImgs = [];
@@ -238,6 +265,7 @@ function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
       allowComments: authorPrefs[authorKey]?.allow_comments !== false,
       userReaction: userLikesMap[item.id] ? 'like' : null,
       likesCount,
+      likedBy,
       dislikesCount: 0,
       lovesCount: 0,
       commentsCount: postComments.length,
@@ -409,6 +437,7 @@ const pathname = usePathname();
   const [followingPeople, setFollowingPeople] = useState({});
   const [birthdays, setBirthdays] = useState([]);
   const [birthdaysLoading, setBirthdaysLoading] = useState(true);
+  const [likesModal, setLikesModal] = useState(null);
 
   useEffect(() => {
     if (!authChecked) return undefined;
@@ -497,7 +526,9 @@ const pathname = usePathname();
       }
 
       const currentLoggedUser = currentUser.name || 'admin';
+      const currentLoggedUsername = currentUser.username || currentUser.name || '';
       const likesCountMap = {};
+      const likesUsersMap = {};
       const userLikesMap = {};
       if (likesRes?.ok) {
         const likesJson = await likesRes.json();
@@ -505,8 +536,19 @@ const pathname = usePathname();
           const postId = like.relationships?.entity_id?.data?.id;
           if (postId) {
             likesCountMap[postId] = (likesCountMap[postId] || 0) + 1;
-            const likeUser = like.attributes?.username || 'anonymous';
-            if (likeUser.toLowerCase() === currentLoggedUser.toLowerCase()) {
+            const likeUser = String(like.attributes?.username || 'anonymous').trim();
+            if (!likesUsersMap[postId]) likesUsersMap[postId] = [];
+            if (
+              likeUser &&
+              likeUser.toLowerCase() !== 'anonymous' &&
+              !likesUsersMap[postId].some((u) => u.toLowerCase() === likeUser.toLowerCase())
+            ) {
+              likesUsersMap[postId].push(likeUser);
+            }
+            if (
+              likeUser.toLowerCase() === currentLoggedUser.toLowerCase() ||
+              (currentLoggedUsername && likeUser.toLowerCase() === currentLoggedUsername.toLowerCase())
+            ) {
               userLikesMap[postId] = true;
             }
           }
@@ -561,6 +603,7 @@ const pathname = usePathname();
         filesMap,
         commentsGroupedByPost,
         likesCountMap,
+        likesUsersMap,
         userLikesMap,
         followingMeta,
         followingSet: nextFollows,
@@ -826,17 +869,32 @@ const apiPeople = usrJson.data
     const postTitle = post ? (post.content.length > 30 ? post.content.substring(0, 30) + '...' : post.content) : 'a post';
     const isRemoving = post.userReaction === type;
 
+    const actorLabel = currentUser.name || currentUser.username || 'admin';
     const updated = posts.map((p) => {
       if (p.id !== postId) return p;
       let likes = p.likesCount, loves = p.lovesCount, dislikes = p.dislikesCount;
+      let nextLikedBy = Array.isArray(p.likedBy) ? [...p.likedBy] : [];
       if (isRemoving) {
-        if (type === 'like') likes = Math.max(0, likes - 1);
+        if (type === 'like') {
+          likes = Math.max(0, likes - 1);
+          nextLikedBy = nextLikedBy.filter(
+            (u) =>
+              u.toLowerCase() !== actorLabel.toLowerCase() &&
+              (!currentUser.username || u.toLowerCase() !== String(currentUser.username).toLowerCase())
+          );
+        }
         if (type === 'love') loves = Math.max(0, loves - 1);
         if (type === 'dislike') dislikes = Math.max(0, dislikes - 1);
-        return { ...p, userReaction: null, likesCount: likes, lovesCount: loves, dislikesCount: dislikes };
+        return { ...p, userReaction: null, likesCount: likes, likedBy: nextLikedBy, lovesCount: loves, dislikesCount: dislikes };
       }
-      if (type === 'like') likes++; if (type === 'love') loves++; if (type === 'dislike') dislikes++;
-      return { ...p, userReaction: type, likesCount: likes, lovesCount: loves, dislikesCount: dislikes };
+      if (type === 'like') {
+        likes++;
+        if (actorLabel && !nextLikedBy.some((u) => u.toLowerCase() === actorLabel.toLowerCase())) {
+          nextLikedBy.unshift(actorLabel);
+        }
+      }
+      if (type === 'love') loves++; if (type === 'dislike') dislikes++;
+      return { ...p, userReaction: type, likesCount: likes, likedBy: nextLikedBy, lovesCount: loves, dislikesCount: dislikes };
     });
     savePostsState(updated);
     showToast(isRemoving ? 'Removed reaction' : 'Reacted to post!');
@@ -849,7 +907,7 @@ const apiPeople = usrJson.data
         const currentLoggedUser = currentUser.name || 'admin';
 
         if (isRemoving) {
-          await fetch(`${getApiUrl()}/likes_proxy.php/${postId}`, {
+          await fetch(`${getApiUrl()}/likes_proxy.php?id=${encodeURIComponent(postId)}`, {
             method: 'DELETE', credentials: 'include',
             headers: {
               'X-CSRF-Token': csrfToken,
@@ -1643,7 +1701,7 @@ const apiPeople = usrJson.data
                       >
                         {post.author}
                       </a>
-                      <span style={S.roleTag}>{post.role}</span>
+                      {post.role && <span style={S.roleTag}>{post.role}</span>}
                     </div>
                     <span style={{ fontSize: '11px', color: C.faint, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       {post.time} · {String(post.visibility || '1') === '3' ? <><Users size={11} /> Followers</> : <><Globe size={11} /> Public</>}
@@ -1774,14 +1832,49 @@ const apiPeople = usrJson.data
                   const commentsOn = post.allowComments !== false || isOwn;
                   return (
                     <>
-                <button
-                  disabled={!likesOn}
-                  onClick={() => likesOn && handlePostReaction(post.id, 'like')}
-                  style={post.userReaction === 'like' ? { ...S.actionPill, color: C.primary, fontWeight: 800, backgroundColor: C.primarySoft, borderColor: C.border, opacity: likesOn ? 1 : 0.45 } : { ...S.actionPill, opacity: likesOn ? 1 : 0.45, cursor: likesOn ? 'pointer' : 'not-allowed' }}
+                <div
+                  style={
+                    post.userReaction === 'like'
+                      ? { display: 'inline-flex', alignItems: 'center', borderRadius: '8px', backgroundColor: C.primarySoft, opacity: likesOn ? 1 : 0.45 }
+                      : { display: 'inline-flex', alignItems: 'center', borderRadius: '8px', backgroundColor: 'transparent', opacity: likesOn ? 1 : 0.45 }
+                  }
                 >
-                  <ThumbsUp size={15} fill={post.userReaction === 'like' ? C.primary : 'none'} style={{ marginRight: '6px' }} />
-                  {likesOn ? (post.userReaction === 'like' ? 'Liked' : 'Like') : 'Likes off'} ({post.likesCount})
-                </button>
+                  <button
+                    type="button"
+                    disabled={!likesOn}
+                    onClick={() => likesOn && handlePostReaction(post.id, 'like')}
+                    style={{
+                      ...S.actionPill,
+                      backgroundColor: 'transparent',
+                      color: post.userReaction === 'like' ? C.primary : C.muted,
+                      fontWeight: post.userReaction === 'like' ? 800 : 500,
+                      padding: post.likesCount > 0 ? '8px 4px 8px 12px' : '8px 12px',
+                      cursor: likesOn ? 'pointer' : 'not-allowed',
+                    }}
+                  >
+                    <ThumbsUp size={15} fill={post.userReaction === 'like' ? C.primary : 'none'} style={{ marginRight: '6px' }} />
+                    {likesOn ? (post.userReaction === 'like' ? 'Liked' : 'Like') : 'Likes off'}
+                    {post.likesCount === 0 ? ' (0)' : ''}
+                  </button>
+                  {post.likesCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setLikesModal({ likers: post.likedBy || [], totalCount: post.likesCount })}
+                      title="Click to see who liked this post"
+                      style={{
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        color: post.userReaction === 'like' ? C.primary : C.muted,
+                        padding: '8px 12px 8px 2px',
+                        fontSize: '13px',
+                        fontWeight: post.userReaction === 'like' ? 800 : 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ({post.likesCount})
+                    </button>
+                  )}
+                </div>
                 <button
                   disabled={!commentsOn}
                   onClick={() => commentsOn && setOpenCommentPostId(openCommentPostId === post.id ? null : post.id)}
@@ -1843,28 +1936,42 @@ const apiPeople = usrJson.data
             <div style={S.widgetHead}>
               <span style={S.widgetTitle}>Trending Topics</span>
             </div>
-            {[
-              { tag: '#Teamwork', count: '142 posts' },
-              { tag: '#Innovation', count: '98 posts' },
-              { tag: '#CompanyCulture', count: '76 posts' },
-              { tag: '#Leadership', count: '54 posts' },
-            ].map((t, idx, arr) => (
-              <div
-                key={t.tag}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  padding: '12px 0',
-                  borderBottom: idx < arr.length - 1 ? `1px solid ${C.borderLight}` : 'none',
-                  fontSize: '14px',
-                  fontWeight: 600,
-                  color: C.heading,
-                }}
-              >
-                <span>{t.tag}</span>
-                <span style={{ color: C.muted, fontWeight: 500 }}>{t.count}</span>
-              </div>
-            ))}
+            {(() => {
+              const activeFollowMap = {
+                ...(feedContextRef.current?.followingSet || {}),
+                ...followingPeople,
+              };
+              const visibleForTrends = posts.filter((post) =>
+                canViewFeedPost(post, currentUser, activeFollowMap)
+              );
+              const trendingTopics = computeTrendingTopics(visibleForTrends, 6);
+              if (trendingTopics.length === 0) {
+                return (
+                  <div style={{ padding: '10px 0', fontSize: '13px', color: C.muted }}>
+                    No trending topics yet. Add a <strong style={{ color: C.heading }}>#hashtag</strong> in a post!
+                  </div>
+                );
+              }
+              return trendingTopics.map((t, idx, arr) => (
+                <div
+                  key={t.key}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    padding: '12px 0',
+                    borderBottom: idx < arr.length - 1 ? `1px solid ${C.borderLight}` : 'none',
+                    fontSize: '14px',
+                    fontWeight: 600,
+                    color: C.heading,
+                  }}
+                >
+                  <span>{t.tag}</span>
+                  <span style={{ color: C.muted, fontWeight: 500 }}>
+                    {t.count} {t.count === 1 ? 'post' : 'posts'}
+                  </span>
+                </div>
+              ));
+            })()}
           </div>
 
           <div style={S.widgetCard}>
@@ -1995,6 +2102,12 @@ const apiPeople = usrJson.data
         onShare={async ({ files, caption, onProgress }) => {
           await handlePublishPost(null, { text: caption, files: files || [], onProgress });
         }}
+      />
+      <PostLikesModal
+        open={Boolean(likesModal)}
+        onClose={() => setLikesModal(null)}
+        likers={likesModal?.likers || []}
+        totalCount={likesModal?.totalCount || 0}
       />
     </AppShell>
   );

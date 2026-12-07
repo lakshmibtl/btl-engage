@@ -19,6 +19,7 @@ import {
 } from '../../../lib/postMedia';
 import { isPostOwner, patchPostText, deletePostEntity } from '../../../lib/postCrud';
 import MediaUploadModal from '../../../components/MediaUploadModal';
+import PostLikesModal from '../../../components/PostLikesModal';
 
 // getApiUrl() resolved per request
 
@@ -175,6 +176,8 @@ export default function CommunityPage({ params }) {
   const [commentTexts, setCommentTexts] = useState({});
   const [likedPosts, setLikedPosts] = useState(new Set());
   const [likeCounts, setLikeCounts] = useState({});
+  const [likeUsersMap, setLikeUsersMap] = useState({});
+  const [likesModal, setLikesModal] = useState(null);
   const [groupInfo, setGroupInfo] = useState(null);
   const [memberCount, setMemberCount] = useState(0);
   const [commentsMap, setCommentsMap] = useState({});
@@ -928,6 +931,7 @@ export default function CommunityPage({ params }) {
         'admin';
 
       let likesCountMap = {};
+      const nextLikeUsers = {};
       const userLikedSet = new Set();
       if (likesRes.ok) {
         const likesJson = await likesRes.json();
@@ -936,8 +940,19 @@ export default function CommunityPage({ params }) {
             const postId = like.relationships?.entity_id?.data?.id;
             if (postId) {
               likesCountMap[postId] = (likesCountMap[postId] || 0) + 1;
-              const likeUser = like.attributes?.username || 'anonymous';
-              if (likeUser.toLowerCase() === currentLoggedUser.toLowerCase()) {
+              const likeUser = String(like.attributes?.username || 'anonymous').trim();
+              if (!nextLikeUsers[postId]) nextLikeUsers[postId] = [];
+              if (
+                likeUser &&
+                likeUser.toLowerCase() !== 'anonymous' &&
+                !nextLikeUsers[postId].some((u) => u.toLowerCase() === likeUser.toLowerCase())
+              ) {
+                nextLikeUsers[postId].push(likeUser);
+              }
+              if (
+                likeUser.toLowerCase() === currentLoggedUser.toLowerCase() ||
+                (sessionUser?.name && likeUser.toLowerCase() === String(sessionUser.name).toLowerCase())
+              ) {
                 userLikedSet.add(postId);
               }
             }
@@ -952,6 +967,7 @@ export default function CommunityPage({ params }) {
         fetchCommentsForPost(p.id);
       });
       setLikeCounts(initialLikes);
+      setLikeUsersMap(nextLikeUsers);
       setLikedPosts(userLikedSet);
 
     } catch (err) {
@@ -1267,14 +1283,26 @@ export default function CommunityPage({ params }) {
 
   async function handleLike(postId) {
     const isCurrentlyLiked = likedPosts.has(postId);
+    const actorLabel = sessionUser?.username || sessionUser?.name || 'admin';
 
     // Optimistic UI update
     if (isCurrentlyLiked) {
       setLikedPosts(prev => { const next = new Set(prev); next.delete(postId); return next; });
       setLikeCounts(prev => ({ ...prev, [postId]: Math.max(0, (prev[postId] || 1) - 1) }));
+      setLikeUsersMap(prev => ({
+        ...prev,
+        [postId]: (prev[postId] || []).filter((u) => u.toLowerCase() !== actorLabel.toLowerCase()),
+      }));
     } else {
       setLikedPosts(prev => new Set(prev).add(postId));
       setLikeCounts(prev => ({ ...prev, [postId]: (prev[postId] || 0) + 1 }));
+      setLikeUsersMap(prev => {
+        const cur = prev[postId] || [];
+        return {
+          ...prev,
+          [postId]: cur.some((u) => u.toLowerCase() === actorLabel.toLowerCase()) ? cur : [actorLabel, ...cur],
+        };
+      });
     }
 
     try {
@@ -1285,7 +1313,7 @@ export default function CommunityPage({ params }) {
 
       if (isCurrentlyLiked) {
         // DELETE request to remove the like
-        await fetch(`${getApiUrl()}/likes_proxy.php/${postId}`, {
+        await fetch(`${getApiUrl()}/likes_proxy.php?id=${encodeURIComponent(postId)}`, {
           method: 'DELETE', credentials: 'include',
           headers: {
             'X-CSRF-Token': csrfToken,
@@ -1735,14 +1763,49 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                       )}
 
                       {/* Interactions */}
-                      <div style={G.interactionBar}>
-                        <button
-                          onClick={() => handleLike(post.id)}
+                      <div style={{ ...G.interactionBar, alignItems: 'center' }}>
+                        <div
                           className={`btn-action-light ${isLiked ? 'active' : ''}`}
-                          style={isLiked ? { ...G.actionBtn, color: '#6d28d9', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe' } : G.actionBtn}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            borderRadius: '10px',
+                            backgroundColor: isLiked ? '#eff6ff' : 'transparent',
+                            border: isLiked ? '1px solid #bfdbfe' : '1px solid transparent',
+                          }}
                         >
-                          <ThumbsUp size={15} fill={isLiked ? '#6d28d9' : 'none'} style={{ marginRight: '6px' }} /> {isLiked ? 'Liked' : 'Like'} {likeCounts[post.id] > 0 && `(${likeCounts[post.id]})`}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => handleLike(post.id)}
+                            style={{
+                              ...G.actionBtn,
+                              border: 'none',
+                              background: 'transparent',
+                              color: isLiked ? '#6d28d9' : undefined,
+                              padding: (likeCounts[post.id] || 0) > 0 ? '8px 4px 8px 16px' : '8px 16px',
+                            }}
+                          >
+                            <ThumbsUp size={15} fill={isLiked ? '#6d28d9' : 'none'} style={{ marginRight: '6px' }} /> {isLiked ? 'Liked' : 'Like'}
+                          </button>
+                          {(likeCounts[post.id] || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setLikesModal({ likers: likeUsersMap[post.id] || [], totalCount: likeCounts[post.id] || 0 })}
+                              title="Click to see who liked this post"
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: isLiked ? '#6d28d9' : '#475569',
+                                padding: '8px 14px 8px 2px',
+                                fontSize: '14px',
+                                fontWeight: '700',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ({likeCounts[post.id]})
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {/* Comment Section */}
@@ -2015,6 +2078,12 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
           </div>
         )}
       </div>
+      <PostLikesModal
+        open={Boolean(likesModal)}
+        onClose={() => setLikesModal(null)}
+        likers={likesModal?.likers || []}
+        totalCount={likesModal?.totalCount || 0}
+      />
     </AppShell>
   );
 }

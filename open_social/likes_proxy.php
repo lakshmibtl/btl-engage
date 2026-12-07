@@ -13,11 +13,12 @@ if (!is_array($likes)) {
   $likes = [];
 }
 
-$request_uri = $_SERVER['REQUEST_URI'];
-$path = parse_url($request_uri, PHP_URL_PATH);
-$uuid = NULL;
-if (preg_match('#likes_proxy\.php/([a-zA-Z0-9\-]+)#', $path, $matches)) {
-  $uuid = $matches[1];
+$uuid = $_GET['id'] ?? openserver_path_id('likes_proxy.php');
+if ($uuid !== NULL) {
+  $uuid = trim((string) $uuid);
+  if ($uuid === '') {
+    $uuid = NULL;
+  }
 }
 
 $method = $_SERVER['REQUEST_METHOD'];
@@ -101,7 +102,12 @@ if ($method === 'POST') {
   openserver_json(['data' => $newLike], 201);
 }
 
-if ($method === 'DELETE' && $uuid) {
+if ($method === 'DELETE') {
+  if (!$uuid) {
+    $bodyPayload = openserver_json_input();
+    $uuid = trim((string) ($bodyPayload['id'] ?? $bodyPayload['entity_id'] ?? ''));
+  }
+  if ($uuid) {
   $username = 'anonymous';
   if (!empty($_SERVER['HTTP_X_LOGGED_IN_USER'])) {
     $username = trim($_SERVER['HTTP_X_LOGGED_IN_USER']);
@@ -139,6 +145,7 @@ if ($method === 'DELETE' && $uuid) {
     openserver_json(['status' => 'success', 'message' => 'Like removed successfully']);
   }
   openserver_json(['error' => 'Like not found'], 404);
+  }
 }
 
 openserver_json(['error' => 'Invalid request'], 400);
