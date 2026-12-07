@@ -47,9 +47,9 @@ try {
           $fromNodes[] = [
             'id' => $node->uuid(),
             'nid' => (int) $node->id(),
-            'title' => $node->label(),
-            'description' => $body,
-            'body' => ['value' => $body],
+            'title' => $overlay['title'] ?? $node->label(),
+            'description' => $overlay['description'] ?? $body,
+            'body' => ['value' => $overlay['description'] ?? $body],
             'status' => $overlay['status'] ?? $status,
             'likeCount' => $overlay['likeCount'] ?? 0,
             'imageUrl' => $overlay['imageUrl'] ?? NULL,
@@ -57,8 +57,8 @@ try {
             'authorUid' => $overlay['authorUid'] ?? ($owner ? (int) $owner->id() : 0),
             'author' => $overlay['author'] ?? ($owner ? $owner->getAccountName() : ''),
             'attributes' => [
-              'title' => $node->label(),
-              'body' => ['value' => $body],
+              'title' => $overlay['title'] ?? $node->label(),
+              'body' => ['value' => $overlay['description'] ?? $body],
               'authorName' => $overlay['authorName'] ?? ($owner ? $owner->getAccountName() : ''),
             ],
           ];
@@ -118,6 +118,51 @@ try {
     if (!$iid) {
       openserver_json(['error' => 'Missing id'], 400);
     }
+    $current = \Drupal::currentUser();
+    $roles = $current->getRoles();
+    $is_admin = in_array('administrator', $roles, TRUE)
+      || in_array('sitemanager', $roles, TRUE)
+      || strtolower((string) $current->getAccountName()) === 'admin';
+
+    $match = NULL;
+    foreach ($items as $item) {
+      if (($item['id'] ?? '') === $iid) {
+        $match = $item;
+        break;
+      }
+    }
+
+    // Update mirrored Drupal node if present and check ownership for content edits.
+    try {
+      $node = \Drupal::service('entity.repository')->loadEntityByUuid('node', $iid);
+      if ($node) {
+        $ownerId = method_exists($node, 'getOwnerId') ? (int) $node->getOwnerId() : 0;
+        $isStatusOnly = isset($idea['status']) && count($idea) === 1;
+        if (!$is_admin && !$isStatusOnly && $ownerId && $ownerId !== (int) $current->id()) {
+          openserver_json(['error' => 'You can only edit your own idea'], 403);
+        }
+        $newTitle = $idea['title'] ?? ($idea['attributes']['title'] ?? NULL);
+        $newBody = $idea['description'] ?? ($idea['attributes']['body']['value'] ?? ($idea['body']['value'] ?? NULL));
+        if ($newTitle !== NULL && $newTitle !== '') {
+          $node->setTitle($newTitle);
+        }
+        if ($newBody !== NULL && $node->hasField('body')) {
+          $node->set('body', ['value' => $newBody, 'format' => 'basic_html']);
+        }
+        $node->save();
+      }
+    } catch (\Throwable $e) {
+    }
+
+    if ($match && !$is_admin) {
+      $author = strtolower((string) ($match['authorName'] ?? $match['author'] ?? ''));
+      $me = strtolower((string) $current->getAccountName());
+      $authorUid = (int) ($match['authorUid'] ?? 0);
+      if ($author && $me && $author !== $me && $authorUid && $authorUid !== (int) $current->id()) {
+        openserver_json(['error' => 'You can only edit your own idea'], 403);
+      }
+    }
+
     $found = FALSE;
     foreach ($items as &$item) {
       if (($item['id'] ?? '') === $iid) {

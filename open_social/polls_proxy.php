@@ -115,7 +115,7 @@ try {
             openserver_json(['error' => $voteError], 400);
           }
           // Merge other whitelisted fields after vote math.
-          $allowed = ['question', 'category', 'status', 'author', 'role', 'avatar'];
+          $allowed = ['question', 'category', 'status', 'author', 'authorUid', 'authorUsername', 'role', 'avatar'];
           foreach ($allowed as $key) {
             if (array_key_exists($key, $patchData)) {
               $p[$key] = $patchData[$key];
@@ -132,7 +132,7 @@ try {
       foreach ($polls as &$p) {
         if (($p['id'] ?? '') === $patchData['id']) {
           // Whitelist merge — never drop userVotes unless explicitly provided.
-          $allowed = ['question', 'category', 'options', 'status', 'totalVotes', 'author', 'role', 'avatar', 'userVotes'];
+          $allowed = ['question', 'category', 'options', 'status', 'totalVotes', 'author', 'authorUid', 'authorUsername', 'role', 'avatar', 'userVotes'];
           foreach ($allowed as $key) {
             if (array_key_exists($key, $patchData)) {
               $p[$key] = $patchData[$key];

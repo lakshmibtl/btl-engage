@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import AppShell from '../../components/Appshell';
 import useResponsive from '../../lib/useResponsive';
 import { C, G, S, P } from '../../lib/theme';
-import { MessageCircle, Search, Phone, Settings, Send, ArrowLeft } from 'lucide-react';
+import { MessageCircle, Search, Phone, Settings, Send, ArrowLeft, Plus, Users } from 'lucide-react';
 import { getApiUrl, getRealtimeUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
@@ -143,6 +143,9 @@ function PrivateMessagesContent() {
   const [loading, setLoading] = useState(true);
   const [toastMsg, setToastMsg] = useState('');
   const [allPeople, setAllPeople] = useState([]);
+  const [followingIds, setFollowingIds] = useState(() => new Set());
+  const [followingNames, setFollowingNames] = useState(() => new Set());
+  const [showNewChat, setShowNewChat] = useState(false);
   const [peopleSearch, setPeopleSearch] = useState('');
   const [myUuid, setMyUuid] = useState('');
   // FIX: this state was referenced in JSX (isMobile mobile-view toggle) but never declared
@@ -295,28 +298,68 @@ function PrivateMessagesContent() {
           } catch (e) { /* fall through */ }
         }
 
-        const res = await fetch(`${base}/jsonapi/user/user?page[limit]=100`, { credentials: 'include', headers: { Accept: 'application/vnd.api+json' } });
+        const [res, followRes] = await Promise.all([
+          fetch(`${base}/users_proxy.php`, { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } })
+            .then(async (r) => {
+              if (r.ok) return r;
+              return fetch(`${base}/jsonapi/user/user?page[limit]=500`, { credentials: 'include', headers: { Accept: 'application/vnd.api+json' } });
+            }),
+          fetch(`${base}/follow_proxy.php`, { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } }).catch(() => null),
+        ]);
+
+        if (followRes?.ok) {
+          const fJson = await followRes.json().catch(() => null);
+          const fMeUid = String(fJson?.current_user?.uid || me.uid || '');
+          const fMeUuid = String(fJson?.current_user?.uuid || resolvedUuid || '').toLowerCase();
+          const fMeName = String(fJson?.current_user?.name || me.name || '').toLowerCase();
+          const nextIds = new Set();
+          const nextNames = new Set();
+          (fJson?.data || []).forEach((row) => {
+            const isMine =
+              (fMeUid && String(row.follower_uid || '') === fMeUid) ||
+              (fMeUuid && String(row.follower_uuid || '').toLowerCase() === fMeUuid) ||
+              (fMeName && String(row.follower_name || '').toLowerCase() === fMeName);
+            if (!isMine) return;
+            if (row.target_uid) nextIds.add(String(row.target_uid));
+            if (row.target_uuid) nextIds.add(String(row.target_uuid).toLowerCase());
+            if (row.target_name) nextNames.add(String(row.target_name).trim().toLowerCase());
+          });
+          setFollowingIds(nextIds);
+          setFollowingNames(nextNames);
+        }
+
         if (res.ok) {
           const json = await res.json();
-          const people = (json.data || []).map((u) => {
-            const uid =
-              u.attributes?.drupal_internal__uid ??
-              u.meta?.drupal_internal__target_id ??
-              null;
-            return {
-              id: u.id,
-              name: u.attributes?.name || u.attributes?.display_name || 'User',
-              role: 'Member',
-              email: u.attributes?.mail || '',
-              uid,
-              avatar: uid ? avatarProxyUrl({ uid }) : null,
-            };
-          });
+          const people = (json.data || [])
+            .map((u) => {
+              const attrs = u.attributes || u || {};
+              const uid =
+                attrs.drupal_internal__uid ??
+                attrs.drupal_internal_uid ??
+                u.meta?.drupal_internal__target_id ??
+                null;
+              const username = String(attrs.username || attrs.name || '').trim();
+              const displayName = String(attrs.display_name || attrs.name || username || 'User').trim();
+              const active = attrs.status !== false && attrs.status !== 0 && attrs.status !== '0';
+              return {
+                id: u.id || attrs.uuid || '',
+                name: displayName || username || 'User',
+                username: username || displayName,
+                role: 'Member',
+                email: attrs.mail || '',
+                uid,
+                active,
+                avatar: uid ? avatarProxyUrl({ uid }) : null,
+              };
+            })
+            .filter((p) => p.id && p.active && p.username.toLowerCase() !== 'anonymous');
           setAllPeople(people);
           if (!resolvedUuid) {
             const matchedMe = people.find((p) =>
               p.name === (me.name || '') ||
-              p.name?.toLowerCase() === (me.name || '').toLowerCase()
+              p.username === (me.username || '') ||
+              p.name?.toLowerCase() === (me.name || '').toLowerCase() ||
+              p.username?.toLowerCase() === (me.username || me.name || '').toLowerCase()
             );
             if (matchedMe) resolvedUuid = matchedMe.id;
           }
@@ -512,10 +555,48 @@ function PrivateMessagesContent() {
     markMessageNotificationsSeen();
   }, [activeConvId, markMessageNotificationsSeen]);
 
+  const refreshFollowing = useCallback(async () => {
+    try {
+      const base = getApiUrl();
+      const followRes = await fetch(`${base}/follow_proxy.php`, {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (!followRes.ok) return;
+      const fJson = await followRes.json().catch(() => null);
+      const fMeUid = String(fJson?.current_user?.uid || currentUser.uid || '');
+      const fMeUuid = String(fJson?.current_user?.uuid || myUuidRef.current || '').toLowerCase();
+      const fMeName = String(fJson?.current_user?.name || currentUser.name || '').toLowerCase();
+      const nextIds = new Set();
+      const nextNames = new Set();
+      (fJson?.data || []).forEach((row) => {
+        const isMine =
+          (fMeUid && String(row.follower_uid || '') === fMeUid) ||
+          (fMeUuid && String(row.follower_uuid || '').toLowerCase() === fMeUuid) ||
+          (fMeName && String(row.follower_name || '').toLowerCase() === fMeName);
+        if (!isMine) return;
+        if (row.target_uid) nextIds.add(String(row.target_uid));
+        if (row.target_uuid) nextIds.add(String(row.target_uuid).toLowerCase());
+        if (row.target_name) nextNames.add(String(row.target_name).trim().toLowerCase());
+      });
+      setFollowingIds(nextIds);
+      setFollowingNames(nextNames);
+    } catch (_) { /* ignore */ }
+  }, [currentUser.uid, currentUser.name]);
+
   const startConversation = (person) => {
     const existing = conversations.find((c) => c.recipientId === person.id)
-      || conversations.find((c) => (c.recipient || '').toLowerCase() === (person.name || '').toLowerCase());
-    if (existing) { openConversation(existing); setPeopleSearch(''); return; }
+      || conversations.find((c) =>
+        (c.recipient || '').toLowerCase() === (person.name || '').toLowerCase() ||
+        (person.username && (c.recipient || '').toLowerCase() === person.username.toLowerCase())
+      );
+    if (existing) {
+      openConversation(existing);
+      setPeopleSearch('');
+      setShowNewChat(false);
+      return;
+    }
     const conv = {
       id: 'conv-' + person.id,
       threadId: null,
@@ -533,6 +614,7 @@ function PrivateMessagesContent() {
     setActiveConvId(conv.id);
     setMessages([]);
     setPeopleSearch('');
+    setShowNewChat(false);
     setViewChat(true);
     showToast(`Chat opened with ${person.name}`);
   };
@@ -555,7 +637,10 @@ function PrivateMessagesContent() {
         return;
       }
       const person = allPeople.find(
-        (p) => byName(p.name) || String(p.id || '').toLowerCase() === q
+        (p) =>
+          byName(p.name) ||
+          byName(p.username) ||
+          String(p.id || '').toLowerCase() === q
       );
       if (person) {
         deepLinkHandledRef.current = q;
@@ -626,9 +711,61 @@ function PrivateMessagesContent() {
     }
   };
 
+  const isSelfPerson = (p) =>
+    (myUuid && String(p.id || '').toLowerCase() === String(myUuid).toLowerCase()) ||
+    (currentUser.uid != null && p.uid != null && String(p.uid) === String(currentUser.uid));
+
+  const isFollowedPerson = (p) =>
+    (p.uid != null && followingIds.has(String(p.uid))) ||
+    (p.id && followingIds.has(String(p.id).toLowerCase())) ||
+    (p.name && followingNames.has(String(p.name).trim().toLowerCase())) ||
+    (p.username && followingNames.has(String(p.username).trim().toLowerCase()));
+
+  const searchablePeople = allPeople.filter((p) => !isSelfPerson(p));
+  const followedPeople = searchablePeople.filter(isFollowedPerson);
+  const nonFollowedPeople = searchablePeople.filter((p) => !isFollowedPerson(p));
+
+  const matchesPeopleSearch = (p) => {
+    const q = peopleSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(p.name || '').toLowerCase().includes(q) ||
+      String(p.username || '').toLowerCase().includes(q) ||
+      String(p.email || '').toLowerCase().includes(q)
+    );
+  };
+
   const peopleResults = peopleSearch.trim()
-    ? allPeople.filter((p) => p.name.toLowerCase().includes(peopleSearch.toLowerCase()))
+    ? [...followedPeople.filter(matchesPeopleSearch), ...nonFollowedPeople.filter(matchesPeopleSearch)]
     : [];
+
+  const newChatFollowed = followedPeople.filter(matchesPeopleSearch);
+  const newChatOthers = nonFollowedPeople.filter(matchesPeopleSearch);
+
+  const renderPickerRow = (p, showFollowingBadge) => (
+    <button
+      key={`${showFollowingBadge ? 'f' : 'o'}-${p.id}`}
+      type="button"
+      onClick={() => startConversation(p)}
+      className="conv-item"
+      style={{
+        display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 18px',
+        border: 'none', borderBottom: `1px solid ${C.borderLight}`,
+        backgroundColor: 'transparent', textAlign: 'left', width: '100%', cursor: 'pointer',
+      }}
+    >
+      <Avatar src={p.avatar} name={p.name} size={42} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: '14px', fontWeight: 700, color: C.heading, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
+        <div style={{ fontSize: '12px', color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {p.username ? `@${p.username}` : (p.email || 'Colleague')}
+        </div>
+      </div>
+      {showFollowingBadge && (
+        <span style={{ fontSize: '10px', fontWeight: 700, color: C.primary, background: C.primarySoft, padding: '3px 8px', borderRadius: '999px', flexShrink: 0 }}>Following</span>
+      )}
+    </button>
+  );
 
   const activeConv = conversations.find((c) => c.id === activeConvId);
 
@@ -685,24 +822,73 @@ function PrivateMessagesContent() {
 
         {/* LEFT (Conversations List Sidebar) */}
         {(!isMobile || !viewChat) && (
-          <div style={{ borderRight: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', backgroundColor: '#fff' }}>
-            <div style={{ padding: '24px 20px 16px 20px', borderBottom: `1px solid ${C.borderLight}` }}>
-              <h2 style={{ fontSize: '20px', fontWeight: 800, color: C.heading, margin: '0 0 4px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <MessageCircle size={22} style={{ color: C.primary }} /> Direct Messages
-              </h2>
-              <span style={{ fontSize: '11px', color: C.muted }}>Connect with colleagues in real-time</span>
+          <div style={{ borderRight: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', backgroundColor: '#fff', position: 'relative', minHeight: 0 }}>
+            <div style={{ padding: '20px 20px 16px 20px', borderBottom: `1px solid ${C.borderLight}` }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                  {showNewChat && (
+                    <button
+                      type="button"
+                      onClick={() => { setShowNewChat(false); setPeopleSearch(''); }}
+                      aria-label="Back to chats"
+                      style={{ border: 'none', background: C.bg, width: '32px', height: '32px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: C.heading, flexShrink: 0 }}
+                    >
+                      <ArrowLeft size={16} />
+                    </button>
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <h2 style={{ fontSize: '20px', fontWeight: 800, color: C.heading, margin: '0 0 2px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <MessageCircle size={22} style={{ color: C.primary, flexShrink: 0 }} />
+                      {showNewChat ? 'New Chat' : 'Direct Messages'}
+                    </h2>
+                    <span style={{ fontSize: '11px', color: C.muted }}>
+                      {showNewChat
+                        ? `${followedPeople.length} following · Pick someone to message`
+                        : 'Connect with colleagues in real-time'}
+                    </span>
+                  </div>
+                </div>
+                {!showNewChat && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNewChat(true);
+                      setPeopleSearch('');
+                      refreshFollowing();
+                    }}
+                    title="New chat (Following)"
+                    aria-label="New chat"
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '50%',
+                      border: 'none',
+                      background: G.brand,
+                      color: '#fff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                      boxShadow: '0 4px 12px rgba(79, 70, 229, 0.28)',
+                    }}
+                  >
+                    <Plus size={18} />
+                  </button>
+                )}
+              </div>
 
-              <div style={{ marginTop: '16px', position: 'relative' }}>
+              <div style={{ marginTop: '14px', position: 'relative' }}>
                 <Search size={16} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: C.faint }} />
                 <input
                   type="text"
                   value={peopleSearch}
                   onChange={(e) => setPeopleSearch(e.target.value)}
-                  placeholder="Search people to message..."
+                  placeholder={showNewChat ? 'Search following or colleagues...' : 'Search people to message...'}
                   style={{ width: '100%', backgroundColor: C.bg, border: `1px solid ${C.border}`, borderRadius: '20px', padding: '10px 16px 10px 40px', fontSize: '13px', color: C.text, outline: 'none', boxSizing: 'border-box', transition: 'all 0.2s' }}
                   className="msg-search-input"
                 />
-                {peopleSearch.trim() && (
+                {!showNewChat && peopleSearch.trim() && (
                   <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, marginTop: '8px', border: `1px solid ${C.border}`, borderRadius: '12px', backgroundColor: '#fff', maxHeight: '230px', overflowY: 'auto', boxShadow: '0 12px 24px rgba(0,0,0,0.08)', zIndex: 10 }}>
                     {peopleResults.length === 0 && (
                       <div style={{ padding: '12px 14px', fontSize: '12px', color: C.faint }}>No people found for “{peopleSearch}”</div>
@@ -711,10 +897,13 @@ function PrivateMessagesContent() {
                       <button key={p.id} onClick={() => startConversation(p)}
                         style={{ display: 'flex', alignItems: 'center', gap: '10px', width: '100%', padding: '10px 12px', border: 'none', backgroundColor: 'transparent', cursor: 'pointer', textAlign: 'left' }}>
                         <Avatar src={p.avatar} name={p.name} size={34} />
-                        <div style={{ minWidth: 0 }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ fontSize: '13px', fontWeight: 700, color: C.heading, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
                           <div style={{ fontSize: '11px', color: C.muted }}>{p.email || p.role}</div>
                         </div>
+                        {isFollowedPerson(p) && (
+                          <span style={{ fontSize: '10px', fontWeight: 700, color: C.primary, background: C.primarySoft, padding: '2px 8px', borderRadius: '999px' }}>Following</span>
+                        )}
                       </button>
                     ))}
                   </div>
@@ -722,12 +911,37 @@ function PrivateMessagesContent() {
               </div>
             </div>
 
+            {showNewChat ? (
+              <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+                <div style={{ padding: '10px 18px 6px', fontSize: '11px', fontWeight: 800, color: C.primary, textTransform: 'uppercase', letterSpacing: '0.04em', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Users size={13} /> Following ({newChatFollowed.length})
+                </div>
+                {newChatFollowed.length === 0 ? (
+                  <div style={{ padding: '14px 18px', fontSize: '12px', color: C.muted, borderBottom: `1px solid ${C.borderLight}` }}>
+                    {peopleSearch.trim()
+                      ? `No followed users match "${peopleSearch}".`
+                      : 'You are not following anyone yet. Follow colleagues to pin them here.'}
+                  </div>
+                ) : (
+                  newChatFollowed.map((p) => renderPickerRow(p, true))
+                )}
+
+                {newChatOthers.length > 0 && (
+                  <>
+                    <div style={{ padding: '12px 18px 6px', fontSize: '11px', fontWeight: 800, color: C.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      All Colleagues ({newChatOthers.length})
+                    </div>
+                    {newChatOthers.map((p) => renderPickerRow(p, false))}
+                  </>
+                )}
+              </div>
+            ) : (
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
               {loading && <div style={{ textAlign: 'center', color: C.faint, fontSize: '12px', padding: '20px 0' }}>Loading…</div>}
               {!loading && conversations.length === 0 && (
                 <div style={{ textAlign: 'center', color: C.muted, fontSize: '13px', padding: '40px 20px', fontWeight: 500 }}>
                   No conversations yet.<br />
-                  <span style={{ fontSize: '12px', color: C.faint, marginTop: '4px', display: 'block' }}>Search a user above to start chatting.</span>
+                  <span style={{ fontSize: '12px', color: C.faint, marginTop: '4px', display: 'block' }}>Click + above to message someone you follow.</span>
                 </div>
               )}
               {conversations.map((conv) => {
@@ -758,6 +972,7 @@ function PrivateMessagesContent() {
                 );
               })}
             </div>
+            )}
           </div>
         )}
 

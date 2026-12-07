@@ -42,12 +42,16 @@ function events_proxy_map_node(\Drupal\node\NodeInterface $node, array $overlayR
     $end = (string) $node->get('field_event_date_end')->value;
   }
 
+  $owner = method_exists($node, 'getOwner') ? $node->getOwner() : NULL;
   $uuid = $node->uuid();
   return [
     'id' => $uuid,
     'uuid' => $uuid,
     'nid' => (int) $node->id(),
     'type' => 'node--event',
+    'ownerUid' => (int) $node->getOwnerId(),
+    'ownerUuid' => $owner ? $owner->uuid() : NULL,
+    'ownerName' => $owner ? $owner->getAccountName() : '',
     'title' => $node->label(),
     'description' => $body,
     'location' => $location ?: ($overlayRow['location'] ?? 'Virtual Room'),
