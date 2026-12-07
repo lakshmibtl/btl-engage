@@ -906,10 +906,10 @@ export default function AppShell({ children }) {
                             background: G.hero, color: '#fff', textAlign: 'center',
                         }}>
                             <div style={{ fontSize: '14px', fontWeight: 700, marginBottom: '4px', lineHeight: 1.4 }}>
-                                Let&apos;s Build The Future Together!
+                                Connect &amp; Collaborate
                             </div>
                             <div style={{ fontSize: '12px', opacity: 0.85, marginBottom: '12px' }}>
-                                Invite your colleagues to join the community
+                                Stay connected with your Brihaspathi team
                             </div>
                             <button
                                 type="button"

@@ -116,6 +116,91 @@ if ($method === 'POST') {
         trim((string) ($input['action'] ?? 'follow'))
     );
 
+    if ($action === 'remove_follower') {
+        $followerUid = isset($input['follower_uid'])
+            ? trim((string) $input['follower_uid'])
+            : '';
+        $followerUuid = isset($input['follower_uuid'])
+            ? trim((string) $input['follower_uuid'])
+            : '';
+        $followerName = isset($input['follower_name'])
+            ? trim((string) $input['follower_name'])
+            : '';
+
+        if (
+            $followerUid === '' &&
+            $followerUuid === '' &&
+            $followerName === ''
+        ) {
+            openserver_json([
+                'error' => 'Follower user required'
+            ], 400);
+        }
+
+        foreach ($map as $fKey => $follows) {
+            if (!is_array($follows)) {
+                continue;
+            }
+            $updated = [];
+            foreach ($follows as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $rowTargetUid = (string) ($row['target_uid'] ?? '');
+                $rowTargetUuid = (string) ($row['target_uuid'] ?? '');
+                $rowTargetName = strtolower(trim((string) ($row['target_name'] ?? '')));
+
+                $isTargetMe =
+                    ($currentUid > 0 && $rowTargetUid === (string) $currentUid)
+                    || ($currentUuid !== '' && $rowTargetUuid === $currentUuid)
+                    || ($currentName !== '' && $rowTargetName === strtolower($currentName));
+
+                $rowFollowerUid = (string) ($row['follower_uid'] ?? $fKey);
+                $rowFollowerUuid = (string) ($row['follower_uuid'] ?? '');
+                $rowFollowerName = strtolower(trim((string) ($row['follower_name'] ?? '')));
+
+                $isMatchingFollower =
+                    ($followerUid !== '' && $rowFollowerUid === $followerUid)
+                    || ($followerUuid !== '' && $rowFollowerUuid === $followerUuid)
+                    || ($followerName !== '' && $rowFollowerName === strtolower($followerName));
+
+                if ($isTargetMe && $isMatchingFollower) {
+                    continue;
+                }
+                $updated[] = $row;
+            }
+            $map[$fKey] = array_values($updated);
+        }
+
+        $state->set($STATE_KEY, $map);
+
+        $allRows = [];
+        foreach ($map as $fKey => $follows) {
+            if (!is_array($follows)) {
+                continue;
+            }
+            foreach ($follows as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $row['follower_uid'] = (string) ($row['follower_uid'] ?? $fKey);
+                $row['follower_uuid'] = (string) ($row['follower_uuid'] ?? '');
+                $row['target_uuid'] = (string) ($row['target_uuid'] ?? '');
+                $allRows[] = $row;
+            }
+        }
+
+        openserver_json([
+            'status' => 'ok',
+            'current_user' => [
+                'uid' => (string) $currentUid,
+                'uuid' => $currentUuid,
+                'name' => $currentName,
+            ],
+            'data' => array_values($allRows),
+        ]);
+    }
+
     $targetUid = isset($input['target_uid'])
         ? trim((string) $input['target_uid'])
         : '';

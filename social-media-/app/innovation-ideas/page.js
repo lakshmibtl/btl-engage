@@ -653,6 +653,7 @@ export default function InnovationIdeasPage() {
         }
         throw new Error(errJson?.error || `Upvote failed (${res.status})`);
       }
+      toast.success(isCurrentlyLiked ? 'Upvote removed' : 'Upvoted!');
     } catch (err) {
       console.error('Like/unlike error:', err);
       if (isCurrentlyLiked) {

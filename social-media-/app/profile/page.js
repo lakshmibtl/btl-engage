@@ -4,7 +4,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import {
   Grid, Users, Mail, Pencil, Plus, UserPlus, UserCheck, Atom, Building2,
   Plug, Palette, Database, Crown, ArrowLeft, FolderUp, Save, MapPin, Lock,
-  Camera, Image as ImageIcon, Check, User, Eye, Trash2, Play
+  Camera, Image as ImageIcon, Check, User, Eye, Trash2, Play, Search, X
 } from 'lucide-react';
 import AppShell from '../../components/Appshell';
 import ImageCropModal from '../../components/ImageCropModal';
@@ -13,7 +13,7 @@ import { useSearchParams } from 'next/navigation';
 import { C, G, S, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
-import { followUser } from '../../lib/drupalFollow';
+import { followUser, removeFollower } from '../../lib/drupalFollow';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache, rewriteMediaUrl, avatarProxyUrl } from '../../lib/session';
 import { compressImageFile } from '../../lib/imageProcess';
 import {
@@ -181,6 +181,9 @@ function ProfileContent() {
   const [followersList, setFollowersList] = useState([]);
   const [followingList, setFollowingList] = useState([]);
   const [followModal, setFollowModal] = useState(null);
+  const [followModalSearch, setFollowModalSearch] = useState('');
+  const [confirmRemoveFollower, setConfirmRemoveFollower] = useState(null);
+  const [removingFollowKey, setRemovingFollowKey] = useState(null);
   const [formErrors, setFormErrors] = useState({});
   const [isFollowing, setIsFollowing] = useState(false);
   const [followId, setFollowId] = useState(null);
@@ -428,10 +431,12 @@ function ProfileContent() {
       setFollowersList(followers.map((row) => ({
         name: row.follower_name || row.followerName || 'User',
         uuid: row.follower_uuid || row.followerUuid || '',
+        uid: row.follower_uid || row.followerUid || row.source_uid || row.sourceUid || '',
       })).filter((u) => u.name));
       setFollowingList(following.map((row) => ({
         name: row.target_name || row.targetName || 'User',
         uuid: row.target_uuid || row.targetUuid || '',
+        uid: row.target_uid || row.targetUid || '',
       })).filter((u) => u.name));
       setIsFollowing(rows.some((row) => sameFollowerMe(row) && sameTarget(row)));
     } catch (error) {
@@ -441,6 +446,87 @@ function ProfileContent() {
       setFollowersList([]);
       setFollowingList([]);
       setIsFollowing(false);
+    }
+  };
+
+  const handleRemoveFollower = async (follower) => {
+    const key = follower?.uuid || follower?.uid || follower?.name;
+    if (!key || removingFollowKey) return;
+    setRemovingFollowKey(key);
+    try {
+      const res = await removeFollower({
+        followerUid: follower.uid || null,
+        followerUuid: follower.uuid || null,
+        followerName: follower.name || null,
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        const msg = j?.error === 'Target user required'
+          ? 'Could not remove follower on backend: pull open_social/follow_proxy.php on server'
+          : (j?.error || `HTTP ${res.status}`);
+        showToast(`Could not remove follower: ${msg}`);
+        return;
+      }
+      await fetchFollowData(profile?.userUuid || null, activeUsername || name);
+      showToast(`Removed ${follower.name} from followers`);
+      recordActivityLog(`user You removed follower ${follower.name}`);
+    } catch (error) {
+      console.error('REMOVE FOLLOWER ERROR:', error);
+      showToast('Could not remove follower');
+    } finally {
+      setRemovingFollowKey(null);
+    }
+  };
+
+  const handleUnfollowFromModal = async (target) => {
+    const key = target?.uuid || target?.uid || target?.name;
+    if (!key || removingFollowKey) return;
+    setRemovingFollowKey(key);
+    try {
+      const res = await followUser({
+        targetUid: target.uid || null,
+        targetUuid: target.uuid || null,
+        targetName: target.name || null,
+        follow: false,
+      });
+      if (!res.ok) {
+        showToast(`Could not unfollow (HTTP ${res.status})`);
+        return;
+      }
+      await fetchFollowData(profile?.userUuid || null, activeUsername || name);
+      showToast(`Unfollowed ${target.name}`);
+      recordActivityLog(`user You unfollowed ${target.name}`);
+    } catch (error) {
+      console.error('UNFOLLOW ERROR:', error);
+      showToast('Could not unfollow user');
+    } finally {
+      setRemovingFollowKey(null);
+    }
+  };
+
+  const handleFollowBackFromModal = async (target) => {
+    const key = target?.uuid || target?.uid || target?.name;
+    if (!key || removingFollowKey) return;
+    setRemovingFollowKey(key);
+    try {
+      const res = await followUser({
+        targetUid: target.uid || null,
+        targetUuid: target.uuid || null,
+        targetName: target.name || null,
+        follow: true,
+      });
+      if (!res.ok) {
+        showToast(`Could not follow (HTTP ${res.status})`);
+        return;
+      }
+      await fetchFollowData(profile?.userUuid || null, activeUsername || name);
+      showToast(`You are now following ${target.name}!`);
+      recordActivityLog(`user You started following ${target.name}`);
+    } catch (error) {
+      console.error('FOLLOW BACK ERROR:', error);
+      showToast('Could not follow user');
+    } finally {
+      setRemovingFollowKey(null);
     }
   };
 
@@ -1301,10 +1387,10 @@ function ProfileContent() {
                 {!isMobile && (
                   <div style={{ display: 'flex', gap: '40px', fontSize: '16px', color: '#262626' }}>
                     <span><strong style={{ fontWeight: 600 }}>{posts.length}</strong> posts</span>
-                    <button type="button" onClick={() => setFollowModal('followers')} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: '16px', color: '#262626' }}>
+                    <button type="button" onClick={() => { setFollowModalSearch(''); setFollowModal('followers'); }} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: '16px', color: '#262626' }}>
                       <strong style={{ fontWeight: 600 }}>{followersCount}</strong> followers
                     </button>
-                    <button type="button" onClick={() => setFollowModal('following')} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: '16px', color: '#262626' }}>
+                    <button type="button" onClick={() => { setFollowModalSearch(''); setFollowModal('following'); }} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontSize: '16px', color: '#262626' }}>
                       <strong style={{ fontWeight: 600 }}>{followingCount}</strong> following
                     </button>
                   </div>
@@ -1322,10 +1408,10 @@ function ProfileContent() {
             {isMobile && (
               <div style={{ display: 'flex', justifyContent: 'space-around', padding: '12px 0', borderBottom: `1px solid ${C.borderLight}`, fontSize: '14px', color: C.muted, textAlign: 'center' }}>
                 <div style={{ display: 'flex', flexDirection: 'column' }}><strong style={{ color: C.heading }}>{posts.length}</strong> posts</div>
-                <button type="button" onClick={() => setFollowModal('followers')} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', color: C.muted }}>
+                <button type="button" onClick={() => { setFollowModalSearch(''); setFollowModal('followers'); }} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', color: C.muted }}>
                   <strong style={{ color: C.heading }}>{followersCount}</strong> followers
                 </button>
-                <button type="button" onClick={() => setFollowModal('following')} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', color: C.muted }}>
+                <button type="button" onClick={() => { setFollowModalSearch(''); setFollowModal('following'); }} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', color: C.muted }}>
                   <strong style={{ color: C.heading }}>{followingCount}</strong> following
                 </button>
               </div>
@@ -1672,34 +1758,187 @@ function ProfileContent() {
           </div>
         </div>
       )}
-      {followModal && (
-        <div
-          onClick={() => setFollowModal(null)}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.5)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}
-        >
-          <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, width: '100%', maxWidth: 420, maxHeight: '70vh', overflow: 'auto', padding: 20, boxShadow: S.card }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <h3 style={{ margin: 0, color: C.heading, fontSize: 18 }}>
-                {followModal === 'followers' ? `Followers (${followersList.length})` : `Following (${followingList.length})`}
-              </h3>
-              <button type="button" onClick={() => setFollowModal(null)} style={{ border: 'none', background: C.bg, borderRadius: 8, width: 32, height: 32, cursor: 'pointer' }}>×</button>
-            </div>
-            {(followModal === 'followers' ? followersList : followingList).length === 0 ? (
-              <div style={{ color: C.muted, fontSize: 14, padding: '20px 0', textAlign: 'center' }}>No users to show yet.</div>
-            ) : (
-              (followModal === 'followers' ? followersList : followingList).map((u, idx) => (
-                <a
-                  key={`${u.name}-${idx}`}
-                  href={`/profile?username=${encodeURIComponent(u.name)}`}
-                  style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 4px', textDecoration: 'none', color: C.heading, borderBottom: `1px solid ${C.borderLight}` }}
+      {followModal && (() => {
+        const rawList = followModal === 'followers' ? followersList : followingList;
+        const q = followModalSearch.trim().toLowerCase();
+        const visibleList = q
+          ? rawList.filter((u) => (u.name || '').toLowerCase().includes(q))
+          : rawList;
+        const isAlreadyFollowing = (u) =>
+          followingList.some(
+            (f) =>
+              (u.uuid && f.uuid && String(u.uuid).toLowerCase() === String(f.uuid).toLowerCase()) ||
+              (u.uid && f.uid && String(u.uid) === String(f.uid)) ||
+              (u.name && f.name && u.name.toLowerCase() === f.name.toLowerCase())
+          );
+
+        return (
+          <div
+            onClick={() => { setFollowModal(null); setConfirmRemoveFollower(null); }}
+            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{ background: '#fff', borderRadius: 12, width: '100%', maxWidth: 400, maxHeight: '75vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 12px 36px rgba(0,0,0,0.22)' }}
+            >
+              {/* Instagram-style centered header */}
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', height: 44, borderBottom: '1px solid #dbdbdb', flexShrink: 0 }}>
+                <h3 style={{ margin: 0, color: '#262626', fontSize: 16, fontWeight: 600 }}>
+                  {followModal === 'followers' ? 'Followers' : 'Following'}
+                </h3>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => { setFollowModal(null); setConfirmRemoveFollower(null); }}
+                  style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: '#262626', width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                 >
-                  <div style={{ width: 36, height: 36, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13 }}>
-                    {(u.name || '?').substring(0, 2).toUpperCase()}
+                  <X size={20} />
+                </button>
+              </div>
+
+              {/* Instagram-style search bar */}
+              <div style={{ padding: '10px 16px 6px', flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#efefef', borderRadius: 8, padding: '7px 12px' }}>
+                  <Search size={15} color="#8e8e8e" />
+                  <input
+                    type="text"
+                    value={followModalSearch}
+                    onChange={(e) => setFollowModalSearch(e.target.value)}
+                    placeholder="Search"
+                    style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: 14, color: '#262626', width: '100%' }}
+                  />
+                  {followModalSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setFollowModalSearch('')}
+                      style={{ border: 'none', background: '#c7c7c7', color: '#fff', borderRadius: '50%', width: 16, height: 16, fontSize: 11, lineHeight: 1, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Scrollable list */}
+              <div style={{ flex: 1, overflowY: 'auto', padding: '6px 16px 14px' }}>
+                {visibleList.length === 0 ? (
+                  <div style={{ color: '#8e8e8e', fontSize: 14, padding: '32px 0', textAlign: 'center' }}>
+                    {rawList.length === 0 ? 'No users to show yet.' : 'No matching users found.'}
                   </div>
-                  <span style={{ fontWeight: 700 }}>{u.name}</span>
-                </a>
-              ))
-            )}
+                ) : (
+                  visibleList.map((u, idx) => {
+                    const rowKey = u.uuid || u.uid || u.name;
+                    const busy = removingFollowKey === rowKey;
+                    const showFollowBack = isMe && followModal === 'followers' && !isAlreadyFollowing(u);
+                    const avatarSrc = u.uid ? avatarProxyUrl({ uid: u.uid }) : null;
+                    return (
+                      <div
+                        key={`${u.name}-${idx}`}
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '8px 0' }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
+                          <a href={`/profile?username=${encodeURIComponent(u.name)}`} style={{ flexShrink: 0, textDecoration: 'none' }}>
+                            <div style={{ position: 'relative', width: 44, height: 44, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 14, overflow: 'hidden' }}>
+                              {(u.name || '?').substring(0, 2).toUpperCase()}
+                              {avatarSrc && (
+                                <img
+                                  src={avatarSrc}
+                                  alt={u.name}
+                                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', border: '1px solid #dbdbdb' }}
+                                />
+                              )}
+                            </div>
+                          </a>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <a
+                                href={`/profile?username=${encodeURIComponent(u.name)}`}
+                                style={{ fontWeight: 600, fontSize: 14, color: '#262626', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                              >
+                                {u.name}
+                              </a>
+                              {showFollowBack && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleFollowBackFromModal(u)}
+                                  style={{ border: 'none', background: 'transparent', color: '#0095f6', fontSize: 12, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', padding: 0 }}
+                                >
+                                  · Follow
+                                </button>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 12, color: '#8e8e8e' }}>Brihaspathi Member</div>
+                          </div>
+                        </div>
+                        {isMe && followModal === 'followers' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setConfirmRemoveFollower(u)}
+                            style={{ border: 'none', background: '#efefef', color: '#262626', borderRadius: 8, padding: '7px 16px', fontSize: 13, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1, flexShrink: 0 }}
+                          >
+                            {busy ? 'Removing...' : 'Remove'}
+                          </button>
+                        )}
+                        {isMe && followModal === 'following' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleUnfollowFromModal(u)}
+                            style={{ border: 'none', background: '#efefef', color: '#262626', borderRadius: 8, padding: '7px 16px', fontSize: 13, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1, flexShrink: 0 }}
+                          >
+                            {busy ? 'Updating...' : 'Following'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Instagram-style Remove follower confirmation modal */}
+      {confirmRemoveFollower && (
+        <div
+          onClick={() => setConfirmRemoveFollower(null)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', zIndex: 1300, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: '#fff', borderRadius: 12, width: '100%', maxWidth: 400, overflow: 'hidden', textAlign: 'center', boxShadow: '0 12px 36px rgba(0,0,0,0.28)' }}
+          >
+            <div style={{ padding: '24px 24px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+              <div style={{ width: 64, height: 64, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 22, overflow: 'hidden' }}>
+                {(confirmRemoveFollower.name || '?').substring(0, 2).toUpperCase()}
+              </div>
+              <h4 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#262626' }}>Remove follower?</h4>
+              <p style={{ margin: 0, fontSize: 14, color: '#737373', lineHeight: 1.4 }}>
+                Are you sure you want to remove {confirmRemoveFollower.name} from your followers?
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const target = confirmRemoveFollower;
+                setConfirmRemoveFollower(null);
+                await handleRemoveFollower(target);
+              }}
+              style={{ width: '100%', padding: '14px 16px', border: 'none', borderTop: '1px solid #dbdbdb', background: 'transparent', color: '#ed4956', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}
+            >
+              Remove
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmRemoveFollower(null)}
+              style={{ width: '100%', padding: '14px 16px', border: 'none', borderTop: '1px solid #dbdbdb', background: 'transparent', color: '#262626', fontSize: 14, fontWeight: 400, cursor: 'pointer' }}
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}

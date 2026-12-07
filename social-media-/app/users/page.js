@@ -7,7 +7,7 @@ import useResponsive from '../../lib/useResponsive';
 import { C, G, S as STheme, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
-import { followUser } from '../../lib/drupalFollow';
+import { followUser, removeFollower } from '../../lib/drupalFollow';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
 import HrmsImportModal from '../../components/HrmsImportModal';
@@ -38,7 +38,7 @@ async function getCsrfToken() {
 
 export default function UsersDirectoryPage() {
   const { isMobile } = useResponsive();
-  const [currentUser, setCurrentUser] = useState({ name: '', role: 'Member', initials: '?' });
+  const [currentUser, setCurrentUser] = useState({ name: '', username: '', uid: null, uuid: null, role: 'Member', initials: '?' });
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -56,6 +56,9 @@ export default function UsersDirectoryPage() {
   const [hrmsLoading, setHrmsLoading] = useState(false);
   const [hrmsSearch, setHrmsSearch] = useState('');
   const [pendingDelete, setPendingDelete] = useState(null);
+  const [myFollowers, setMyFollowers] = useState([]);
+  const [showFollowersModal, setShowFollowersModal] = useState(false);
+  const [removingFollowerKey, setRemovingFollowerKey] = useState(null);
   const [viewMode, setViewMode] = useState('cards');
   const [selectedIds, setSelectedIds] = useState(() => new Set());
 
@@ -82,6 +85,9 @@ export default function UsersDirectoryPage() {
         if (me?.authenticated && me.name) {
           setCurrentUser({
             name: me.name,
+            username: me.username || me.name || '',
+            uid: me.uid ?? null,
+            uuid: me.uuid || null,
             role: me.role || 'Employee',
             initials: me.initials || me.name.substring(0, 2).toUpperCase(),
           });
@@ -90,6 +96,19 @@ export default function UsersDirectoryPage() {
       .catch(() => {})
       .finally(() => setProfileLoaded(true));
   }, []);
+
+  const isSelfUser = (usr) => {
+    if (!usr) return false;
+    if (currentUser.uid != null && usr.uid != null && String(usr.uid) === String(currentUser.uid)) return true;
+    if (currentUser.uuid && usr.id && String(usr.id) === String(currentUser.uuid)) return true;
+    const myNames = [currentUser.username, currentUser.name]
+      .filter(Boolean)
+      .map((v) => String(v).trim().toLowerCase());
+    if (myNames.length === 0) return false;
+    return [usr.username, usr.name]
+      .filter(Boolean)
+      .some((v) => myNames.includes(String(v).trim().toLowerCase()));
+  };
 
   async function loadApiUsers() {
       setLoading(true);
@@ -141,6 +160,37 @@ export default function UsersDirectoryPage() {
                 (u.uid != null && byUid.has(String(u.uid))) ||
                 byName.has(String(u.name).toLowerCase());
             });
+
+            const followersToMe = follows.filter((f) => {
+              if (meUid && String(f.target_uid) === meUid) return true;
+              if (meUuid && String(f.target_uuid) === meUuid) return true;
+              if (meName && String(f.target_name || '').toLowerCase() === meName) return true;
+              return false;
+            });
+            const seenFollowers = new Set();
+            const followerList = [];
+            followersToMe.forEach((f) => {
+              const fUid = f.follower_uid != null && f.follower_uid !== '' ? String(f.follower_uid) : '';
+              const fUuid = f.follower_uuid ? String(f.follower_uuid) : '';
+              const fName = f.follower_name || '';
+              const matched = parsed.find(
+                (u) =>
+                  (fUuid && String(u.id) === fUuid) ||
+                  (fUid && u.uid != null && String(u.uid) === fUid) ||
+                  (fName && String(u.name).toLowerCase() === fName.toLowerCase())
+              );
+              const dedupeKey = fUuid || fUid || fName.toLowerCase();
+              if (!dedupeKey || seenFollowers.has(dedupeKey)) return;
+              seenFollowers.add(dedupeKey);
+              followerList.push({
+                uid: fUid || (matched?.uid != null ? String(matched.uid) : ''),
+                uuid: fUuid || matched?.id || '',
+                name: fName || matched?.name || 'User',
+                displayName: matched?.displayName || fName || matched?.name || 'User',
+                avatar: matched?.avatar || (fUid ? avatarProxyUrl({ uid: fUid }) : null),
+              });
+            });
+            setMyFollowers(followerList);
           }
         } catch (_) { /* ignore */ }
 
@@ -188,6 +238,9 @@ export default function UsersDirectoryPage() {
     if (followFilter === 'not_following') list = list.filter((u) => !u.isFollowing);
 
     list.sort((a, b) => {
+      const aSelf = isSelfUser(a) ? 0 : 1;
+      const bSelf = isSelfUser(b) ? 0 : 1;
+      if (aSelf !== bSelf) return aSelf - bSelf;
       if (sortBy === 'uid') return (a.uid ?? 0) - (b.uid ?? 0);
       if (sortBy === 'created') {
         const ta = a.created ? new Date(a.created).getTime() : 0;
@@ -197,7 +250,7 @@ export default function UsersDirectoryPage() {
       return (a.displayName || a.name).localeCompare(b.displayName || b.name);
     });
     return list;
-  }, [users, searchQuery, roleFilter, statusFilter, followFilter, sortBy]);
+  }, [users, currentUser, searchQuery, roleFilter, statusFilter, followFilter, sortBy]);
 
   const showToast = (msg) => {
     if (/fail|error|reject/i.test(msg)) toast.error(msg);
@@ -363,8 +416,46 @@ export default function UsersDirectoryPage() {
     }
   };
 
+  const handleRemoveFollower = async (follower) => {
+    const key = follower?.uuid || follower?.uid || follower?.name;
+    if (!key || removingFollowerKey) return;
+    setRemovingFollowerKey(key);
+    try {
+      const res = await removeFollower({
+        followerUid: follower.uid || null,
+        followerUuid: follower.uuid || null,
+        followerName: follower.name || null,
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        const msg = j?.error === 'Target user required'
+          ? 'Could not remove follower on backend: pull open_social/follow_proxy.php on server'
+          : (j?.error || `HTTP ${res.status}`);
+        showToast(`Remove follower failed: ${msg}`);
+        return;
+      }
+      setMyFollowers((prev) =>
+        prev.filter((f) => {
+          if (follower.uuid && f.uuid) return String(f.uuid) !== String(follower.uuid);
+          if (follower.uid && f.uid) return String(f.uid) !== String(follower.uid);
+          return String(f.name).toLowerCase() !== String(follower.name).toLowerCase();
+        })
+      );
+      showToast(`Removed ${follower.displayName || follower.name} from your followers`);
+      recordActivityLog(currentUser.name, 'removed follower', follower.name);
+    } catch (err) {
+      showToast(`Remove follower failed: ${err.message}`);
+    } finally {
+      setRemovingFollowerKey(null);
+    }
+  };
+
   const handleToggleFollow = async (targetUserId, targetUserName) => {
     const target = users.find((u) => u.id === targetUserId);
+    if (target && isSelfUser(target)) {
+      showToast('You cannot follow your own account.');
+      return;
+    }
     const isCurrentlyFollowing = !!target?.isFollowing;
     const nextState = !isCurrentlyFollowing;
 
@@ -692,14 +783,60 @@ export default function UsersDirectoryPage() {
                     )}
                   </div>
 
+                  {isSelfUser(selectedUser) && (
+                    <div style={{ marginTop: '14px', padding: '14px', backgroundColor: C.bg, borderRadius: '14px', border: `1px solid ${C.borderLight}` }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: myFollowers.length > 0 ? '10px' : '0' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: C.muted, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                          Followers ({myFollowers.length})
+                        </span>
+                      </div>
+                      {myFollowers.length === 0 ? (
+                        <p style={{ margin: '6px 0 0', fontSize: '13px', color: C.muted }}>No followers yet.</p>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
+                          {myFollowers.map((f, idx) => {
+                            const fKey = f.uuid || f.uid || f.name;
+                            const busy = removingFollowerKey === fKey;
+                            return (
+                              <div key={`${fKey}-${idx}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', backgroundColor: '#fff', padding: '8px 10px', borderRadius: '10px', border: `1px solid ${C.borderLight}` }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                                  {f.avatar ? (
+                                    <img src={f.avatar} alt={f.name} style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }} />
+                                  ) : (
+                                    <div style={{ width: 28, height: 28, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '11px', fontWeight: 800 }}>
+                                      {(f.displayName || f.name || '?').substring(0, 2).toUpperCase()}
+                                    </div>
+                                  )}
+                                  <span style={{ fontSize: '13px', fontWeight: 700, color: C.heading, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {f.displayName || f.name}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleRemoveFollower(f)}
+                                  style={{ border: `1px solid ${C.border}`, backgroundColor: C.bg, color: C.danger, borderRadius: '8px', padding: '4px 10px', fontSize: '12px', fontWeight: 700, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1, flexShrink: 0 }}
+                                >
+                                  {busy ? 'Removing...' : 'Remove'}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: 'auto', paddingTop: '20px' }}>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleFollow(selectedUser.id, selectedUser.name)}
-                      style={selectedUser.isFollowing ? S.btnFollowing : S.btnFollow}
-                    >
-                      {selectedUser.isFollowing ? <><UserCheck size={14} /> Following</> : '+ Follow'}
-                    </button>
+                    {!isSelfUser(selectedUser) && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFollow(selectedUser.id, selectedUser.name)}
+                        style={selectedUser.isFollowing ? S.btnFollowing : S.btnFollow}
+                      >
+                        {selectedUser.isFollowing ? <><UserCheck size={14} /> Following</> : '+ Follow'}
+                      </button>
+                    )}
                     {isAdmin && (
                       <div style={{ display: 'flex', gap: '10px' }}>
                         <button
@@ -926,9 +1063,22 @@ export default function UsersDirectoryPage() {
                         <span style={{ ...styles.statusPill, ...(usr.status === 'Active' ? styles.statusActive : styles.statusBlocked) }}>{usr.status}</span>
                       </td>
                       <td style={{ padding: '12px 16px', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                        <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
-                          {usr.isFollowing ? 'Following' : '+ Follow'}
-                        </button>
+                        {isSelfUser(usr) ? (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                            <span style={{ fontSize: '12px', fontWeight: '600', color: C.faint }}>You</span>
+                            <button
+                              type="button"
+                              onClick={() => setShowFollowersModal(true)}
+                              style={{ ...P.btnGhost, padding: '5px 12px', borderRadius: '16px', fontSize: '12px', fontWeight: 700, border: `1px solid ${C.border}` }}
+                            >
+                              Followers ({myFollowers.length})
+                            </button>
+                          </div>
+                        ) : (
+                          <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
+                            {usr.isFollowing ? 'Following' : '+ Follow'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -971,9 +1121,22 @@ export default function UsersDirectoryPage() {
                     </div>
                   </div>
                   <div style={{ ...S.cardActions, borderTop: 'none', paddingTop: '8px' }} onClick={(e) => e.stopPropagation()}>
-                    <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
-                      {usr.isFollowing ? <><UserCheck size={14} /> Following</> : '+ Follow'}
-                    </button>
+                    {isSelfUser(usr) ? (
+                      <>
+                        <span style={S.selfBadge}>Your Account</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowFollowersModal(true)}
+                          style={{ ...P.btnGhost, padding: '8px 14px', borderRadius: '20px', fontSize: '12px', fontWeight: 700, border: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', whiteSpace: 'nowrap' }}
+                        >
+                          <Users size={13} /> Followers ({myFollowers.length})
+                        </button>
+                      </>
+                    ) : (
+                      <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
+                        {usr.isFollowing ? <><UserCheck size={14} /> Following</> : '+ Follow'}
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -981,6 +1144,73 @@ export default function UsersDirectoryPage() {
           )}
         </main>
       </div>
+
+      {showFollowersModal && (
+        <div
+          onClick={() => setShowFollowersModal(false)}
+          style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15, 23, 42, 0.45)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: '440px', maxHeight: '72vh', overflowY: 'auto', backgroundColor: '#ffffff', borderRadius: '20px', padding: '24px', boxShadow: STheme.cardHover }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: C.heading }}>
+                Your Followers ({myFollowers.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowFollowersModal(false)}
+                style={{ border: 'none', backgroundColor: C.bg, borderRadius: '50%', width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.muted }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {myFollowers.length === 0 ? (
+              <p style={{ margin: '18px 0', textAlign: 'center', fontSize: '14px', color: C.muted }}>
+                You do not have any followers yet.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {myFollowers.map((f, idx) => {
+                  const fKey = f.uuid || f.uid || f.name;
+                  const busy = removingFollowerKey === fKey;
+                  return (
+                    <div
+                      key={`${fKey}-${idx}`}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', padding: '10px 12px', borderRadius: '12px', border: `1px solid ${C.borderLight}`, backgroundColor: C.bg }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                        {f.avatar ? (
+                          <img src={f.avatar} alt={f.name} style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
+                        ) : (
+                          <div style={{ width: 36, height: 36, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px', fontWeight: 800, flexShrink: 0 }}>
+                            {(f.displayName || f.name || '?').substring(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '14px', fontWeight: 700, color: C.heading, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {f.displayName || f.name}
+                          </div>
+                          {f.uid && <div style={{ fontSize: '11px', color: C.muted }}>Employee ID: #{f.uid}</div>}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleRemoveFollower(f)}
+                        style={{ border: `1px solid ${C.border}`, backgroundColor: '#ffffff', color: C.danger, borderRadius: '10px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1, flexShrink: 0 }}
+                      >
+                        {busy ? 'Removing...' : 'Remove'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {pendingDelete && (
         <div onClick={cancelDeleteUser} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.4)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
@@ -1022,6 +1252,7 @@ const S = {
   cardActions: { display: 'flex', justifyContent: 'center', gap: '8px', marginTop: 'auto', paddingTop: '16px', borderTop: `1px solid ${C.borderLight}` },
   btnFollow: { ...P.btnBlue, padding: '8px 24px', borderRadius: '20px', fontSize: '13px', flex: 1, display: 'flex', justifyContent: 'center', gap: '6px', alignItems: 'center' },
   btnFollowing: { ...P.btnGhost, padding: '8px 24px', borderRadius: '20px', fontSize: '13px', flex: 1, display: 'flex', justifyContent: 'center', gap: '6px', alignItems: 'center', border: `1px solid ${C.border}` },
+  selfBadge: { padding: '8px 24px', borderRadius: '20px', fontSize: '13px', fontWeight: '600', color: C.muted, backgroundColor: C.bg, border: `1px solid ${C.borderLight}`, flex: 1, display: 'flex', justifyContent: 'center', alignItems: 'center' },
   userMeta: { fontSize: '12px', color: C.faint, display: 'block', marginTop: '2px', fontVariantNumeric: 'tabular-nums' },
 };
 

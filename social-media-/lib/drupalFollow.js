@@ -74,3 +74,18 @@ export async function followUser({ targetUid, targetUuid, targetName, follow }) 
     }),
   });
 }
+
+/** Remove an existing follower from the current logged-in user's account. */
+export async function removeFollower({ followerUid, followerUuid, followerName }) {
+  return fetch(`${getApiUrl()}/follow_proxy.php`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      action: 'remove_follower',
+      follower_uid: followerUid || null,
+      follower_uuid: followerUuid || null,
+      follower_name: followerName || null,
+    }),
+  });
+}
