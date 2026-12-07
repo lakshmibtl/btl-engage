@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { X, ImagePlus, Camera, Video, Plus } from 'lucide-react';
+import { X, ImagePlus, Camera, Video, Plus, RefreshCw, ArrowLeft } from 'lucide-react';
 import { C, G } from '../lib/theme';
 import { compressImageFile } from '../lib/imageProcess';
 import { compressVideoFile } from '../lib/videoProcess';
@@ -57,6 +57,11 @@ export default function MediaUploadModal({
   const galleryRef = useRef(null);
   const photoRef = useRef(null);
   const videoRef = useRef(null);
+  const liveVideoRef = useRef(null);
+  const streamRef = useRef(null);
+  const recorderRef = useRef(null);
+  const chunksRef = useRef([]);
+  const recordTimerRef = useRef(null);
 
   const genRef = useRef(0);
   const inflightRef = useRef(0);
@@ -68,6 +73,12 @@ export default function MediaUploadModal({
   const [preparing, setPreparing] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [toast, setToast] = useState(null);
+  const [cameraMode, setCameraMode] = useState(null); // null | 'photo' | 'video'
+  const [cameraFacing, setCameraFacing] = useState('user');
+  const [cameraError, setCameraError] = useState('');
+  const [cameraLoading, setCameraLoading] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
 
   itemsRef.current = items;
 
@@ -78,15 +89,51 @@ export default function MediaUploadModal({
     ? Math.round(items.reduce((s, it) => s + (Number(it.percent) || 0), 0) / items.length)
     : 0;
 
+  const stopCameraStream = () => {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      try {
+        recorderRef.current.ondataavailable = null;
+        recorderRef.current.onstop = null;
+        recorderRef.current.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    recorderRef.current = null;
+    chunksRef.current = [];
+    setRecording(false);
+    setRecordSeconds(0);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => {
+        try { t.stop(); } catch { /* ignore */ }
+      });
+      streamRef.current = null;
+    }
+    if (liveVideoRef.current) {
+      try { liveVideoRef.current.srcObject = null; } catch { /* ignore */ }
+    }
+  };
+
   // Reset every open
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      stopCameraStream();
+      setCameraMode(null);
+      setCameraError('');
+      return undefined;
+    }
     genRef.current += 1;
     inflightRef.current = 0;
     setCaption(initialCaption || '');
     setToast(null);
     setPreparing(false);
     setSharing(false);
+    setCameraMode(null);
+    setCameraError('');
     setActive(0);
     setItems((prev) => {
       prev.forEach((it) => it.preview && URL.revokeObjectURL(it.preview));
@@ -97,8 +144,18 @@ export default function MediaUploadModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  useEffect(() => {
+    if (cameraMode && liveVideoRef.current && streamRef.current) {
+      if (liveVideoRef.current.srcObject !== streamRef.current) {
+        liveVideoRef.current.srcObject = streamRef.current;
+      }
+      liveVideoRef.current.play().catch(() => {});
+    }
+  }, [cameraMode, cameraLoading]);
+
   useEffect(
     () => () => {
+      stopCameraStream();
       itemsRef.current.forEach((it) => it.preview && URL.revokeObjectURL(it.preview));
     },
     []
@@ -118,6 +175,9 @@ export default function MediaUploadModal({
   };
 
   const closeAll = () => {
+    stopCameraStream();
+    setCameraMode(null);
+    setCameraError('');
     genRef.current += 1;
     inflightRef.current = 0;
     setPreparing(false);
@@ -129,6 +189,140 @@ export default function MediaUploadModal({
     itemsRef.current = [];
     setToast(null);
     onClose?.();
+  };
+
+  const startLiveCamera = async (mode, facing = cameraFacing) => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraMode(null);
+      ping('Live camera is blocked on non-HTTPS pages; opening file picker instead.', 'info');
+      (mode === 'video' ? videoRef.current : photoRef.current)?.click();
+      return;
+    }
+
+    stopCameraStream();
+    setCameraMode(mode);
+    setCameraError('');
+    setCameraLoading(true);
+
+    try {
+      let stream = null;
+      const videoConstraint = { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } };
+      if (mode === 'video') {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: true });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
+        }
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
+      }
+      streamRef.current = stream;
+      if (liveVideoRef.current) {
+        liveVideoRef.current.srcObject = stream;
+        await liveVideoRef.current.play().catch(() => {});
+      }
+    } catch (err) {
+      const name = String(err?.name || '');
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setCameraError('Camera permission was blocked. Allow camera access in your browser address bar, or pick a file below.');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setCameraError('No camera device was detected on this computer.');
+      } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+        setCameraError('Camera is currently in use by another app.');
+      } else {
+        setCameraError(err?.message || 'Could not start camera.');
+      }
+    } finally {
+      setCameraLoading(false);
+    }
+  };
+
+  const capturePhotoFrame = async () => {
+    const vid = liveVideoRef.current;
+    if (!vid || !vid.videoWidth || !vid.videoHeight) {
+      ping('Camera is still warming up…', 'info');
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = vid.videoWidth;
+    canvas.height = vid.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    if (!blob) {
+      ping('Could not capture photo.', 'error');
+      return;
+    }
+    const file = new File([blob], `camera-photo-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    stopCameraStream();
+    setCameraMode(null);
+    await addFiles([file]);
+  };
+
+  const startVideoRecording = () => {
+    if (!streamRef.current || typeof MediaRecorder === 'undefined') {
+      setCameraError('Video recording is not supported in this browser.');
+      return;
+    }
+    const candidates = [
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm',
+    ];
+    const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+    chunksRef.current = [];
+    try {
+      const recorder = mimeType
+        ? new MediaRecorder(streamRef.current, { mimeType })
+        : new MediaRecorder(streamRef.current);
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        const finalMime = recorder.mimeType || mimeType || 'video/webm';
+        const ext = finalMime.includes('mp4') ? 'mp4' : 'webm';
+        const blob = new Blob(chunksRef.current, { type: finalMime });
+        chunksRef.current = [];
+        if (blob.size === 0) {
+          ping('No video frames were recorded.', 'error');
+          return;
+        }
+        const file = new File([blob], `camera-video-${Date.now()}.${ext}`, { type: finalMime });
+        stopCameraStream();
+        setCameraMode(null);
+        await addFiles([file]);
+      };
+
+      recorder.start(250);
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err) {
+      setCameraError(err?.message || 'Unable to start video recording.');
+    }
+  };
+
+  const stopVideoRecording = () => {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    setRecording(false);
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      try {
+        recorderRef.current.stop();
+      } catch {
+        /* ignore */
+      }
+    }
   };
 
   const markReady = (id, file) => {
@@ -385,7 +579,8 @@ export default function MediaUploadModal({
   };
 
   const current = items[active] || items[0];
-  const step = items.length ? 'compose' : 'pick';
+  const step = cameraMode ? 'camera' : items.length ? 'compose' : 'pick';
+  const formatClock = (secs) => `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
 
   const toastTone = {
     error: { bg: '#FEF2F2', border: '#FECACA', color: '#991B1B' },
@@ -606,7 +801,112 @@ export default function MediaUploadModal({
         ) : null}
 
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          {step === 'pick' ? (
+          {step === 'camera' ? (
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: '#0B1220', color: '#fff', minHeight: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', background: 'rgba(15,23,42,0.85)', flexShrink: 0 }}>
+                <button
+                  type="button"
+                  onClick={() => { stopCameraStream(); setCameraMode(null); setCameraError(''); }}
+                  style={{ border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', borderRadius: 10, padding: '7px 12px', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <ArrowLeft size={15} /> Back
+                </button>
+                <span style={{ fontSize: 13, fontWeight: 700, color: recording ? '#FCA5A5' : '#E2E8F0' }}>
+                  {recording ? `● REC ${formatClock(recordSeconds)}` : cameraMode === 'video' ? 'Record Video' : 'Take Photo'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextFacing = cameraFacing === 'user' ? 'environment' : 'user';
+                    setCameraFacing(nextFacing);
+                    startLiveCamera(cameraMode, nextFacing);
+                  }}
+                  title="Switch camera"
+                  style={{ border: 'none', background: 'rgba(255,255,255,0.14)', color: '#fff', borderRadius: 10, padding: '7px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                >
+                  <RefreshCw size={14} /> Flip
+                </button>
+              </div>
+
+              <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', background: '#000' }}>
+                {cameraError ? (
+                  <div style={{ padding: 24, textAlign: 'center', maxWidth: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
+                    <Camera size={38} color="#94A3B8" />
+                    <div style={{ fontSize: 14, color: '#E2E8F0', lineHeight: 1.5 }}>{cameraError}</div>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={() => startLiveCamera(cameraMode, cameraFacing)}
+                        style={{ border: 'none', background: G.brand || '#0047AB', color: '#fff', borderRadius: 10, padding: '10px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Try Again
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const mode = cameraMode;
+                          stopCameraStream();
+                          setCameraMode(null);
+                          (mode === 'video' ? videoRef.current : photoRef.current)?.click();
+                        }}
+                        style={{ border: '1px solid rgba(255,255,255,0.3)', background: 'transparent', color: '#fff', borderRadius: 10, padding: '10px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                      >
+                        Choose file instead
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <video
+                      ref={liveVideoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', transform: cameraFacing === 'user' ? 'scaleX(-1)' : 'none' }}
+                    />
+                    {cameraLoading && (
+                      <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,0.6)', fontSize: 14, fontWeight: 700 }}>
+                        Opening camera…
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {!cameraError && (
+                <div style={{ padding: '18px 20px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, background: '#0F172A', flexShrink: 0 }}>
+                  {cameraMode === 'photo' ? (
+                    <button
+                      type="button"
+                      disabled={cameraLoading}
+                      onClick={capturePhotoFrame}
+                      aria-label="Capture photo"
+                      style={{ width: 68, height: 68, borderRadius: '50%', border: '4px solid #fff', background: G.brand || '#2563EB', cursor: cameraLoading ? 'not-allowed' : 'pointer', display: 'grid', placeItems: 'center', color: '#fff', boxShadow: '0 6px 20px rgba(0,0,0,0.4)' }}
+                    >
+                      <Camera size={26} />
+                    </button>
+                  ) : !recording ? (
+                    <button
+                      type="button"
+                      disabled={cameraLoading}
+                      onClick={startVideoRecording}
+                      style={{ border: 'none', background: '#EF4444', color: '#fff', borderRadius: 999, padding: '14px 28px', fontSize: 15, fontWeight: 800, cursor: cameraLoading ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 10 }}
+                    >
+                      <Video size={18} /> Start Recording
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={stopVideoRecording}
+                      style={{ border: '3px solid #fff', background: '#DC2626', color: '#fff', borderRadius: 999, padding: '14px 28px', fontSize: 15, fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 10 }}
+                    >
+                      Stop Recording ({formatClock(recordSeconds)})
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : step === 'pick' ? (
             <div
               style={{
                 flex: 1,
@@ -703,8 +1003,10 @@ export default function MediaUploadModal({
                 >
                   <ImagePlus size={20} /> Choose file
                 </label>
-                <label
-                  htmlFor={busy ? undefined : PHOTO_ID}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => startLiveCamera('photo', cameraFacing)}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -724,9 +1026,11 @@ export default function MediaUploadModal({
                   }}
                 >
                   <Camera size={18} /> Take photo
-                </label>
-                <label
-                  htmlFor={busy ? undefined : VIDEO_ID}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => startLiveCamera('video', cameraFacing)}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -746,7 +1050,7 @@ export default function MediaUploadModal({
                   }}
                 >
                   <Video size={18} /> Record video
-                </label>
+                </button>
               </div>
             </div>
           ) : (

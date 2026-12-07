@@ -810,20 +810,20 @@ function PrivateMessagesContent() {
       <div style={{
         backgroundColor: '#fff',
         border: `1px solid ${C.border}`,
-        borderRadius: '12px',
+        borderRadius: isMobile ? '14px' : '12px',
         display: 'grid',
         gridTemplateColumns: isMobile ? '1fr' : '350px 1fr',
         overflow: 'hidden',
-        height: isMobile ? 'calc(100dvh - 140px)' : '720px',
-        minHeight: isMobile ? '420px' : '720px',
-        marginBottom: isMobile ? '72px' : 0,
+        height: isMobile ? 'calc(100dvh - 156px)' : '720px',
+        minHeight: isMobile ? '360px' : '720px',
+        marginBottom: 0,
         boxShadow: S.card,
       }}>
 
         {/* LEFT (Conversations List Sidebar) */}
         {(!isMobile || !viewChat) && (
-          <div style={{ borderRight: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', backgroundColor: '#fff', position: 'relative', minHeight: 0 }}>
-            <div style={{ padding: '20px 20px 16px 20px', borderBottom: `1px solid ${C.borderLight}` }}>
+          <div style={{ borderRight: isMobile ? 'none' : `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', backgroundColor: '#fff', position: 'relative', minHeight: 0, overflow: 'hidden' }}>
+            <div style={{ padding: isMobile ? '14px 14px 12px' : '20px 20px 16px 20px', borderBottom: `1px solid ${C.borderLight}` }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
                   {showNewChat && (
@@ -837,8 +837,8 @@ function PrivateMessagesContent() {
                     </button>
                   )}
                   <div style={{ minWidth: 0 }}>
-                    <h2 style={{ fontSize: '20px', fontWeight: 800, color: C.heading, margin: '0 0 2px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <MessageCircle size={22} style={{ color: C.primary, flexShrink: 0 }} />
+                    <h2 style={{ fontSize: isMobile ? '18px' : '20px', fontWeight: 800, color: C.heading, margin: '0 0 2px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <MessageCircle size={isMobile ? 20 : 22} style={{ color: C.primary, flexShrink: 0 }} />
                       {showNewChat ? 'New Chat' : 'Direct Messages'}
                     </h2>
                     <span style={{ fontSize: '11px', color: C.muted }}>
@@ -949,7 +949,7 @@ function PrivateMessagesContent() {
                 return (
                   <button key={conv.id} onClick={() => openConversation(conv)}
                     style={{
-                      display: 'flex', alignItems: 'center', gap: '12px', padding: '16px 20px',
+                      display: 'flex', alignItems: 'center', gap: '12px', padding: isMobile ? '12px 14px' : '16px 20px',
                       border: 'none', borderBottom: `1px solid ${C.borderLight}`,
                       backgroundColor: isSelected ? C.primarySoft : 'transparent',
                       borderLeft: isSelected ? `4px solid ${C.primary}` : '4px solid transparent',
@@ -978,7 +978,7 @@ function PrivateMessagesContent() {
 
         {/* RIGHT (Active Chat Window) */}
         {(!isMobile || viewChat) && (
-          <div style={{ display: 'flex', flexDirection: 'column', backgroundColor: '#f8fafc', height: '100%' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', backgroundColor: '#f8fafc', height: '100%', minHeight: 0, overflow: 'hidden' }}>
             {!activeConv ? (
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px', color: C.muted, padding: '20px' }}>
                 <div style={{ backgroundColor: C.primarySoft, padding: '16px', borderRadius: '50%', color: C.primary }}>
@@ -990,54 +990,62 @@ function PrivateMessagesContent() {
             ) : (
               <>
                 {/* Chat Header */}
-                <div style={{ padding: '16px 24px', backgroundColor: '#fff', borderBottom: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', flexShrink: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <div style={{ padding: isMobile ? '10px 12px' : '16px 24px', backgroundColor: '#fff', borderBottom: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: isMobile ? 'nowrap' : 'wrap', gap: '8px', flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '8px' : '12px', flex: 1, minWidth: 0 }}>
                     {isMobile && (
                       <button
+                        type="button"
+                        aria-label="Back to conversations"
                         onClick={() => setViewChat(false)}
                         style={{
-                          background: 'none',
                           border: 'none',
                           color: C.primary,
                           cursor: 'pointer',
-                          padding: '8px',
-                          marginRight: '8px',
+                          width: '34px',
+                          height: '34px',
+                          marginRight: 0,
                           display: 'flex',
                           alignItems: 'center',
+                          justifyContent: 'center',
                           borderRadius: '50%',
-                          backgroundColor: C.bg
+                          backgroundColor: C.bg,
+                          flexShrink: 0,
                         }}
                       >
-                        <ArrowLeft size={18} />
+                        <ArrowLeft size={17} />
                       </button>
                     )}
-                    <Avatar src={activeConv.avatar} name={activeConv.recipient} online={activeConv.online} />
-                    <div>
-                      <h3 style={{ fontSize: '16px', fontWeight: 800, color: C.heading, margin: 0 }}>{activeConv.recipient}</h3>
-                      <span style={{ fontSize: '11px', color: C.muted, display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px' }}>
-                        <span style={{ width: '6px', height: '6px', backgroundColor: '#10b981', borderRadius: '50%', display: 'inline-block' }} />
+                    <Avatar src={activeConv.avatar} name={activeConv.recipient} online={activeConv.online} size={isMobile ? 36 : 40} />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <h3 style={{ fontSize: isMobile ? '15px' : '16px', fontWeight: 800, color: C.heading, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{activeConv.recipient}</h3>
+                      <span style={{ fontSize: '11px', color: C.muted, display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <span style={{ width: '6px', height: '6px', backgroundColor: '#10b981', borderRadius: '50%', display: 'inline-block', flexShrink: 0 }} />
                         Active Now ({activeConv.role})
                       </span>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ display: 'flex', gap: isMobile ? '2px' : '8px', flexShrink: 0 }}>
                     <button
-                      style={{ backgroundColor: 'transparent', border: 'none', borderRadius: '50%', width: '40px', height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                      type="button"
+                      aria-label="Call"
+                      style={{ backgroundColor: 'transparent', border: 'none', borderRadius: '50%', width: isMobile ? '34px' : '40px', height: isMobile ? '34px' : '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: C.heading }}
                       className="header-icon-btn"
                     >
-                      <Phone size={18} />
+                      <Phone size={isMobile ? 16 : 18} />
                     </button>
                     <button
-                      style={{ backgroundColor: 'transparent', border: 'none', borderRadius: '50%', width: '40px', height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                      type="button"
+                      aria-label="Conversation settings"
+                      style={{ backgroundColor: 'transparent', border: 'none', borderRadius: '50%', width: isMobile ? '34px' : '40px', height: isMobile ? '34px' : '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: C.heading }}
                       className="header-icon-btn"
                     >
-                      <Settings size={18} />
+                      <Settings size={isMobile ? 16 : 18} />
                     </button>
                   </div>
                 </div>
 
                 {/* Messages Panel */}
-                <div style={{ flex: 1, padding: '24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', backgroundColor: '#f8fafc' }}>
+                <div style={{ flex: 1, minHeight: 0, padding: isMobile ? '14px 12px' : '24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: isMobile ? '12px' : '16px', backgroundColor: '#f8fafc' }}>
                   {messages.length === 0 && (
                     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: C.faint, gap: '8px' }}>
                       <MessageCircle size={36} style={{ color: C.faint }} />
@@ -1047,10 +1055,10 @@ function PrivateMessagesContent() {
                   )}
                   {messages.map((msg) => (
                     <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', alignItems: msg.isMe ? 'flex-end' : 'flex-start' }}>
-                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px', maxWidth: '70%', flexDirection: msg.isMe ? 'row-reverse' : 'row' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px', maxWidth: isMobile ? '84%' : '70%', flexDirection: msg.isMe ? 'row-reverse' : 'row' }}>
                         {!msg.isMe && <Avatar name={activeConv.recipient} size={28} />}
                         <div style={{
-                          padding: '12px 16px',
+                          padding: isMobile ? '10px 14px' : '12px 16px',
                           borderRadius: msg.isMe ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
                           background: msg.isMe ? G.brand : '#ffffff',
                           color: msg.isMe ? '#ffffff' : C.text,
@@ -1071,7 +1079,7 @@ function PrivateMessagesContent() {
                 </div>
 
                 {/* Form Input Footer */}
-                <form onSubmit={handleSendMessage} style={{ padding: '16px 24px', paddingBottom: isMobile ? '20px' : '16px', backgroundColor: '#ffffff', borderTop: `1px solid ${C.borderLight}`, display: 'flex', gap: '12px', alignItems: 'center', flexShrink: 0 }}>
+                <form onSubmit={handleSendMessage} style={{ padding: isMobile ? '10px 12px' : '16px 24px', backgroundColor: '#ffffff', borderTop: `1px solid ${C.borderLight}`, display: 'flex', gap: isMobile ? '8px' : '12px', alignItems: 'center', flexShrink: 0 }}>
                   <input
                     type="text"
                     placeholder={`Type a message to ${activeConv.recipient}...`}
@@ -1079,11 +1087,12 @@ function PrivateMessagesContent() {
                     onChange={(e) => setNewMessageText(e.target.value)}
                     style={{
                       flex: 1,
+                      minWidth: 0,
                       backgroundColor: '#f1f5f9',
                       border: '1px solid transparent',
-                      borderRadius: '12px',
-                      padding: '12px 20px',
-                      fontSize: '14px',
+                      borderRadius: isMobile ? '20px' : '12px',
+                      padding: isMobile ? '10px 14px' : '12px 20px',
+                      fontSize: isMobile ? '16px' : '14px',
                       color: C.text,
                       outline: 'none',
                       transition: 'all 0.2s'
@@ -1097,12 +1106,13 @@ function PrivateMessagesContent() {
                       color: '#ffffff',
                       border: 'none',
                       borderRadius: '50%',
-                      width: '44px',
-                      height: '44px',
+                      width: isMobile ? '40px' : '44px',
+                      height: isMobile ? '40px' : '44px',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       cursor: 'pointer',
+                      flexShrink: 0,
                       boxShadow: S.card,
                       transition: 'transform 0.15s ease'
                     }}

@@ -4,7 +4,7 @@ import React, { useState, useEffect, Suspense } from 'react';
 import {
   Grid, Users, Mail, Pencil, Plus, UserPlus, UserCheck, Atom, Building2,
   Plug, Palette, Database, Crown, ArrowLeft, FolderUp, Save, MapPin, Lock,
-  Camera, Image as ImageIcon, Check, User, Eye, Trash2, Play, Search, X
+  Camera, Image as ImageIcon, Check, User, Eye, Trash2, Play, Search, X, Globe, ChevronDown
 } from 'lucide-react';
 import AppShell from '../../components/Appshell';
 import ImageCropModal from '../../components/ImageCropModal';
@@ -14,6 +14,7 @@ import { C, G, S, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 import { followUser, removeFollower } from '../../lib/drupalFollow';
+import { notifyFollowers } from '../../lib/notifications';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache, rewriteMediaUrl, avatarProxyUrl } from '../../lib/session';
 import { compressImageFile } from '../../lib/imageProcess';
 import {
@@ -167,6 +168,8 @@ function ProfileContent() {
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [showMediaModal, setShowMediaModal] = useState(false);
   const [postingLoading, setPostingLoading] = useState(false);
+  const [postVisibility, setPostVisibility] = useState('1');
+  const [isVisibilityMenuOpen, setIsVisibilityMenuOpen] = useState(false);
 
   const [myGroups, setMyGroups] = useState([]);
   const [allGroups, setAllGroups] = useState([]);
@@ -811,7 +814,7 @@ function ProfileContent() {
     try {
       const apiBase = getApiUrl();
       const apiJson = `${apiBase}/jsonapi`;
-      const [postRes, photoRes] = await Promise.all([
+      const [postRes, photoRes, metaRes] = await Promise.all([
         fetch(`${apiJson}/post/post?include=user_id&sort=-created&page[limit]=50`, {
           credentials: 'include',
           cache: 'no-store',
@@ -823,8 +826,15 @@ function ProfileContent() {
           cache: 'no-store',
           headers: { Accept: 'application/vnd.api+json' },
         })
-          .then(r => r.ok ? r.json() : null).catch(() => null)
+          .then(r => r.ok ? r.json() : null).catch(() => null),
+        fetch(`${apiBase}/post_meta_proxy.php`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        })
+          .then(r => r.ok ? r.json() : {}).catch(() => ({}))
       ]);
+      const followingMeta = metaRes?.visibility || {};
 
       let all = [];
       const usersMap = {};
@@ -869,7 +879,10 @@ function ProfileContent() {
               userId: uid,
               image: postImg,
               images: postImgs,
-              videos: postVideos
+              videos: postVideos,
+              visibility: followingMeta[p.id] === 'following' || String(p.attributes?.field_visibility || '1') === '3'
+                ? '3'
+                : String(p.attributes?.field_visibility || '1')
             };
           })];
         }
@@ -972,7 +985,7 @@ function ProfileContent() {
               value: postText || (videoIds.length ? 'Shared a video' : 'Shared an image'),
               format: 'basic_html',
             },
-            field_visibility: '1'
+            field_visibility: postVisibility === '3' ? '2' : postVisibility
           }
         }
       };
@@ -1004,13 +1017,29 @@ function ProfileContent() {
         throw new Error(`Post failed: ${detail}`);
       }
 
+      const json = await res.json().catch(() => null);
+      const realId = json?.data?.id;
+      if (realId && postVisibility === '3') {
+        await fetch(`${API_BASE}/post_meta_proxy.php`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ id: realId, visibility: 'following' }),
+        }).catch(() => {});
+      }
+
       reportProgress?.({ label: 'Uploaded!', percent: 100 });
       toast.success('Post shared!');
       setNewPostText('');
       setSelectedFiles([]);
       setShowComposer(false);
       setShowMediaModal(false);
+      const preview = postText || (videoIds.length ? 'Shared a video' : isPhoto ? 'Shared an image' : 'Shared an update');
       recordActivityLog(`edit ${name} published a new post`);
+      notifyFollowers(
+        'create_post_profile',
+        `${name || activeUsername} created a new post: "${preview.length > 30 ? preview.substring(0, 30) + '...' : preview}"`
+      );
       await loadPosts();
     } catch (err) {
       toast.error(friendlyMediaError(err) || 'Network error — could not create post');
@@ -1472,18 +1501,57 @@ function ProfileContent() {
                           </div>
                         )}
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingLeft: '64px', borderTop: `1px solid ${C.borderLight}`, paddingTop: '16px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', paddingLeft: isMobile ? 0 : '64px', borderTop: `1px solid ${C.borderLight}`, paddingTop: '16px' }}>
                           <button
                             type="button"
-                            onClick={() => setShowMediaModal(true)}
+                            onClick={() => { setIsVisibilityMenuOpen(false); setShowMediaModal(true); }}
                             style={{ fontSize: '18px', cursor: 'pointer', margin: 0, display: 'inline-flex', alignItems: 'center', gap: '8px', color: C.muted, fontWeight: 700, border: 'none', background: 'transparent' }}
                           >
                             <span style={{ padding: '10px', borderRadius: '50%', backgroundColor: C.primarySoft, color: C.primary, display: 'flex' }}><ImageIcon size={18} /></span>
                             <span style={{ fontSize: '14px' }}>Attach Media</span>
                           </button>
-                          <button type="submit" disabled={postingLoading || (!newPostText.trim() && selectedFiles.length === 0)} style={{ ...btnBlue, padding: '12px 24px', opacity: (postingLoading || (!newPostText.trim() && selectedFiles.length === 0)) ? 0.6 : 1, fontSize: '14px', display: 'flex', gap: '8px', alignItems: 'center' }}>
-                            {postingLoading ? 'Publishing...' : <><Atom size={16} /> Publish Post</>}
-                          </button>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginLeft: 'auto' }}>
+                            <div style={{ position: 'relative' }}>
+                              <button
+                                type="button"
+                                onClick={() => setIsVisibilityMenuOpen(!isVisibilityMenuOpen)}
+                                style={{
+                                  padding: '8px 14px', borderRadius: '20px', border: `1px solid ${C.border}`,
+                                  backgroundColor: C.primarySoft, fontSize: '13px', fontWeight: 600,
+                                  color: C.heading, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px'
+                                }}
+                              >
+                                {postVisibility === '1' ? <Globe size={14} color={C.primary} /> : <Users size={14} color={C.primary} />}
+                                <span>{postVisibility === '1' ? 'Public' : 'Followers'}</span>
+                                <ChevronDown size={14} color={C.muted} />
+                              </button>
+                              {isVisibilityMenuOpen && (
+                                <div style={{
+                                  position: 'absolute', bottom: '100%', right: 0, marginBottom: '8px',
+                                  backgroundColor: '#fff', border: `1px solid ${C.border}`, borderRadius: '12px',
+                                  boxShadow: '0 10px 25px rgba(0,0,0,0.1)', overflow: 'hidden', minWidth: '170px', zIndex: 100
+                                }}>
+                                  <div
+                                    onClick={() => { setPostVisibility('1'); setIsVisibilityMenuOpen(false); }}
+                                    style={{ padding: '11px 16px', cursor: 'pointer', borderBottom: `1px solid ${C.borderLight}`, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '1' ? 700 : 500, backgroundColor: postVisibility === '1' ? C.primarySoft : '#fff', color: C.heading }}
+                                  >
+                                    <Globe size={15} /> Public
+                                  </div>
+                                  <div
+                                    onClick={() => { setPostVisibility('3'); setIsVisibilityMenuOpen(false); }}
+                                    style={{ padding: '11px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '3' ? 700 : 500, backgroundColor: postVisibility === '3' ? C.primarySoft : '#fff', color: C.heading }}
+                                  >
+                                    <Users size={15} /> Followers
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            <button type="submit" disabled={postingLoading || (!newPostText.trim() && selectedFiles.length === 0)} style={{ ...btnBlue, padding: '12px 24px', opacity: (postingLoading || (!newPostText.trim() && selectedFiles.length === 0)) ? 0.6 : 1, fontSize: '14px', display: 'flex', gap: '8px', alignItems: 'center' }}>
+                              {postingLoading ? 'Publishing...' : <><Atom size={16} /> Publish Post</>}
+                            </button>
+                          </div>
                         </div>
                       </form>
                     )}
