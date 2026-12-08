@@ -3,16 +3,9 @@
 require_once __DIR__ . '/openserver_bootstrap.php';
 openserver_cors('GET, POST, PATCH, DELETE, OPTIONS');
 
-// Bootstrap Drupal
-use Drupal\Core\DrupalKernel;
-use Symfony\Component\HttpFoundation\Request;
-
+// Bootstrap Drupal with session & user authentication
 try {
-    $autoloader = require_once 'autoload.php';
-    $request = Request::createFromGlobals();
-    $kernel = DrupalKernel::createFromRequest($request, $autoloader, 'prod');
-    $kernel->boot();
-    $kernel->preHandle($request);
+    openserver_boot();
 } catch (\Throwable $e) {
     http_response_code(500);
     header('Content-Type: application/json');
