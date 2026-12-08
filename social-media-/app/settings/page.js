@@ -13,8 +13,9 @@ import { fetchCurrentSessionUser } from '../../lib/session';
 // getApiUrl() resolved per request
 
 const TABS = [
-  { id: 'notifications', label: 'Notifications', icon: Bell },
+  { id: 'notifications', label: 'Notification Settings', icon: Settings },
   { id: 'password', label: 'Password', icon: KeyRound },
+  { id: 'all_notifications', label: 'Notifications', icon: Bell },
 ];
 
 const S = {
@@ -113,9 +114,9 @@ export default function SettingsPage() {
   }, [currentUser]);
 
   // ── Notifications State ──
-  const [notifLoading, setNotifLoading] = useState(false);
   const [prefsSaving, setPrefsSaving] = useState(false);
-  const [notifications, setNotifications] = useState([]);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [allNotifications, setAllNotifications] = useState([]);
   const [notifPrefs, setNotifPrefs] = useState({
     allow_comments: true,
     allow_likes: true,
@@ -133,13 +134,10 @@ export default function SettingsPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // ──────────────────────────────────────────────────
-  // Fetch notifications from recipient-aware proxy
-  // ──────────────────────────────────────────────────
   useEffect(() => {
-    if (activeTab !== 'notifications') return;
-
-    const fetchNotifs = async () => {
+    if (activeTab !== 'all_notifications') return;
+    let cancelled = false;
+    (async () => {
       setNotifLoading(true);
       try {
         const res = await fetch(`${getApiUrl()}/notification_proxy.php`, {
@@ -148,27 +146,52 @@ export default function SettingsPage() {
           cache: 'no-store',
         });
         if (!res.ok) {
-          setNotifications([]);
+          if (!cancelled) setAllNotifications([]);
           return;
         }
         const json = await res.json();
-        const items = (json.data || []).map((n) => ({
-          id: n.id,
-          type: n.type,
-          text: n.attributes?.text || n.attributes?.field_activity_message || 'New notification',
-          created: n.attributes?.created,
-          unread: !!n.attributes?.unread,
-        }));
-        setNotifications(items.slice(0, 10));
-      } catch (e) {
-        setNotifications([]);
+        const items = (json.data || [])
+          .map((n) => ({
+            id: n.id,
+            type: n.attributes?.notification_type || n.type,
+            text: n.attributes?.text || n.attributes?.field_activity_message || '',
+            created: n.attributes?.created,
+            unread: !!n.attributes?.unread,
+          }))
+          .filter((n) => n.text.trim() !== '');
+        if (!cancelled) setAllNotifications(items);
+      } catch (_) {
+        if (!cancelled) setAllNotifications([]);
+      } finally {
+        if (!cancelled) setNotifLoading(false);
       }
-
-      setNotifLoading(false);
-    };
-
-    fetchNotifs();
+    })();
+    return () => { cancelled = true; };
   }, [activeTab]);
+
+  const handleNotifAction = async (action) => {
+    try {
+      const res = await fetch(`${getApiUrl()}/notification_proxy.php`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) throw new Error('Could not update notifications');
+      if (action === 'mark_seen') {
+        setAllNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+        showToast('Marked all notifications as read');
+      } else if (action === 'clear_all') {
+        setAllNotifications([]);
+        showToast('All notifications cleared');
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('btl:notifs-refresh'));
+      }
+    } catch (err) {
+      showToast(err.message || 'Action failed', 'error');
+    }
+  };
 
   // ──────────────────────────────────────────────────
   // Change Password via Drupal user endpoint
@@ -287,8 +310,6 @@ export default function SettingsPage() {
 
     setPasswordSaving(false);
   };
-
-  const getNotifLabel = (n) => n?.text || 'New notification';
 
   return (
     <AppShell>
@@ -468,19 +489,9 @@ export default function SettingsPage() {
             {/* ── NOTIFICATIONS TAB ── */}
             {activeTab === 'notifications' && (
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 800, color: C.heading, margin: '0 0 6px' }}>
+                <h2 style={{ fontSize: '17px', fontWeight: 800, color: C.heading, margin: '0 0 20px' }}>
                   Notification Settings
                 </h2>
-                <p style={{ fontSize: '12px', color: C.faint, margin: '0 0 24px' }}>
-                  Connected to{' '}
-                  <code style={{ background: C.borderLight, padding: '2px 6px', borderRadius: '4px' }}>
-                    prefs_proxy.php
-                  </code>
-                  {' '}and{' '}
-                  <code style={{ background: C.borderLight, padding: '2px 6px', borderRadius: '4px' }}>
-                    notification_proxy.php
-                  </code>
-                </p>
 
                 {/* Preferences */}
                 <div
@@ -548,61 +559,6 @@ export default function SettingsPage() {
                   })}
                 </div>
 
-                {/* Recent Notifications from API */}
-                <div>
-                  <h3 style={{ fontSize: '14px', fontWeight: 700, color: C.heading, margin: '0 0 12px' }}>
-                    Recent Notifications from Backend
-                  </h3>
-
-                  {notifLoading ? (
-                    <div style={{ color: C.faint, fontSize: '13px', padding: '20px', textAlign: 'center' }}>
-                      Fetching from Drupal API...
-                    </div>
-                  ) : notifications.length === 0 ? (
-                    <div
-                      style={{
-                        color: C.faint,
-                        fontSize: '13px',
-                        padding: '20px',
-                        textAlign: 'center',
-                        backgroundColor: '#faf8ff',
-                        borderRadius: '10px',
-                      }}
-                    >
-                      No recent notifications found from backend
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      {notifications.map(n => (
-                        <div
-                          key={n.id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '12px',
-                            padding: '10px 14px',
-                            backgroundColor: '#faf8ff',
-                            borderRadius: '10px',
-                            border: `1px solid ${C.border}`,
-                          }}
-                        >
-                          <span style={{ display: 'inline-flex' }}><Bell size={16} /></span>
-
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontSize: '13px', fontWeight: 600, color: C.heading }}>
-                              {getNotifLabel(n)}
-                            </div>
-                            <div style={{ fontSize: '11px', color: C.faint, marginTop: '2px' }}>
-                              {n.created ? new Date(n.created).toLocaleString() : 'recently'}
-                              {n.unread ? ' • unread' : ''}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
                 <div style={{ paddingTop: '20px', borderTop: `1px solid ${C.borderLight}`, marginTop: '20px' }}>
                   <button
                     className="save-btn"
@@ -628,15 +584,9 @@ export default function SettingsPage() {
             {/* ── PASSWORD TAB ── */}
             {activeTab === 'password' && (
               <div>
-                <h2 style={{ fontSize: '17px', fontWeight: 800, color: C.heading, margin: '0 0 6px' }}>
+                <h2 style={{ fontSize: '17px', fontWeight: 800, color: C.heading, margin: '0 0 20px' }}>
                   Change Password
                 </h2>
-                <p style={{ fontSize: '12px', color: C.faint, margin: '0 0 24px' }}>
-                  Connected to{' '}
-                  <code style={{ background: C.borderLight, padding: '2px 6px', borderRadius: '4px' }}>
-                    PATCH /jsonapi/user/user/{'{id}'} (pass attribute)
-                  </code>
-                </p>
 
                 <form onSubmit={handleChangePassword} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                   <div>
@@ -759,6 +709,86 @@ export default function SettingsPage() {
                     </button>
                   </div>
                 </form>
+              </div>
+            )}
+
+            {/* ── ALL NOTIFICATIONS TAB ── */}
+            {activeTab === 'all_notifications' && (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '20px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <h2 style={{ fontSize: '17px', fontWeight: 800, color: C.heading, margin: 0 }}>
+                      Notifications
+                    </h2>
+                    {allNotifications.some((n) => n.unread) && (
+                      <span style={{ backgroundColor: C.primarySoft, color: C.primary, fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px' }}>
+                        {allNotifications.filter((n) => n.unread).length} unread
+                      </span>
+                    )}
+                  </div>
+                  {allNotifications.length > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      {allNotifications.some((n) => n.unread) && (
+                        <button
+                          type="button"
+                          onClick={() => handleNotifAction('mark_seen')}
+                          style={{ border: 'none', background: 'none', color: C.primary, fontSize: '12px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                        >
+                          Mark all as read
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleNotifAction('clear_all')}
+                        style={{ border: 'none', background: 'none', color: '#ef4444', fontSize: '12px', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        Clear all
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {notifLoading ? (
+                  <div style={{ color: C.muted, fontSize: '13px', padding: '28px', textAlign: 'center' }}>
+                    Loading notifications...
+                  </div>
+                ) : allNotifications.length === 0 ? (
+                  <div style={{ color: C.muted, fontSize: '13px', padding: '32px 20px', textAlign: 'center', backgroundColor: C.bg, borderRadius: '12px', border: `1px solid ${C.borderLight}` }}>
+                    No notifications yet.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {allNotifications.map((n) => (
+                      <div
+                        key={n.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '12px',
+                          padding: '12px 14px',
+                          backgroundColor: n.unread ? C.primarySoft : '#fff',
+                          borderRadius: '12px',
+                          border: `1px solid ${n.unread ? C.primary + '33' : C.borderLight}`,
+                        }}
+                      >
+                        <div style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: C.bg, color: C.primary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <Bell size={15} />
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: '13px', fontWeight: n.unread ? 700 : 500, color: C.heading, wordBreak: 'break-word' }}>
+                            {n.text}
+                          </div>
+                          <div style={{ fontSize: '11px', color: C.muted, marginTop: '2px' }}>
+                            {n.created ? new Date(n.created).toLocaleString() : 'Recently'}
+                          </div>
+                        </div>
+                        {n.unread && (
+                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: C.primary, flexShrink: 0 }} />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
