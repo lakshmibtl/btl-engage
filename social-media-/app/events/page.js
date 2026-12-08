@@ -156,6 +156,56 @@ const monthNames = [
   'DEC'
 ];
 
+/** Compute human-readable duration from start/end date + time values, or null if incomplete/invalid. */
+function calculateEventDuration(startDate, endDate, startTime, endTime) {
+  if (!startTime || !endTime) return null;
+  const parseTime = (t) => {
+    const parts = String(t).split(':');
+    if (parts.length < 2) return null;
+    const h = Number(parts[0]);
+    const m = Number(parts[1]);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+    return h * 60 + m;
+  };
+
+  let diffMins = null;
+  if (startDate && endDate) {
+    const startMs = new Date(`${startDate}T${startTime}:00`).getTime();
+    const endMs = new Date(`${endDate}T${endTime}:00`).getTime();
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
+      diffMins = Math.round((endMs - startMs) / 60000);
+    }
+  } else {
+    const sMins = parseTime(startTime);
+    const eMins = parseTime(endTime);
+    if (sMins !== null && eMins !== null) {
+      diffMins = eMins - sMins;
+    }
+  }
+
+  if (diffMins === null || diffMins <= 0) return '';
+
+  const days = Math.floor(diffMins / 1440);
+  const remAfterDays = diffMins % 1440;
+  const hours = Math.floor(remAfterDays / 60);
+  const mins = remAfterDays % 60;
+
+  const parts = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hr' : 'hrs'}`);
+  if (mins > 0) parts.push(`${mins} ${mins === 1 ? 'min' : 'mins'}`);
+  return parts.join(' ');
+}
+
+/** Open native browser date/time picker when clicking anywhere on the input. */
+function openNativePicker(e) {
+  try {
+    e.currentTarget?.showPicker?.();
+  } catch (_) {
+    // Ignore browsers where showPicker is unavailable or already open
+  }
+}
+
 
 // ======================================================
 // EVENTS PAGE
@@ -347,6 +397,21 @@ const [
     newImage,
     setNewImage
   ] = useState('');
+
+  /** Clear all create-event form fields back to defaults. */
+  const resetCreateForm = () => {
+    setNewTitle('');
+    setNewLocation('');
+    setNewDate('');
+    setNewEndDate('');
+    setNewTime('');
+    setNewEndTime('');
+    setNewDuration('');
+    setNewOrganizer(currentUser.name || '');
+    setNewTag('');
+    setNewDescription('');
+    setNewImage('');
+  };
 
 
   // ====================================================
@@ -1281,35 +1346,7 @@ const [
         await fetchEventsFromAPI();
 
 
-        // ------------------------------------------
-        // RESET FORM
-        // ------------------------------------------
-
-        setNewTitle('');
-
-        setNewLocation('');
-
-        setNewDate('');
-
-        setNewEndDate('');
-
-        setNewTime('');
-
-        setNewEndTime('');
-
-        setNewDuration('');
-
-        // Keep organizer as logged-in user
-        setNewOrganizer(
-          currentUser.name || ''
-        );
-
-        setNewTag('');
-
-        setNewDescription('');
-
-        setNewImage('');
-
+        resetCreateForm();
 
         setShowCreateModal(
           false
@@ -1983,6 +2020,8 @@ const [
 
             onClick={() => {
 
+              resetCreateForm();
+
               setShowCreateModal(
                 !showCreateModal
               );
@@ -2233,16 +2272,18 @@ const [
                 <input
 
                   type="date"
+                  onClick={openNativePicker}
 
                   value={
                     newDate
                   }
 
-                  onChange={(e) =>
-                    setNewDate(
-                      e.target.value
-                    )
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewDate(val);
+                    const computed = calculateEventDuration(val, newEndDate, newTime, newEndTime);
+                    if (computed !== null) setNewDuration(computed);
+                  }}
 
                   style={{
                     width:
@@ -2314,16 +2355,18 @@ const [
                 <input
 
                   type="date"
+                  onClick={openNativePicker}
 
                   value={
                     newEndDate
                   }
 
-                  onChange={(e) =>
-                    setNewEndDate(
-                      e.target.value
-                    )
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewEndDate(val);
+                    const computed = calculateEventDuration(newDate, val, newTime, newEndTime);
+                    if (computed !== null) setNewDuration(computed);
+                  }}
 
                   style={{
                     width:
@@ -2393,16 +2436,18 @@ const [
                 <input
 
                   type="time"
+                  onClick={openNativePicker}
 
                   value={
                     newTime
                   }
 
-                  onChange={(e) =>
-                    setNewTime(
-                      e.target.value
-                    )
-                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewTime(val);
+                    const computed = calculateEventDuration(newDate, newEndDate, val, newEndTime);
+                    if (computed !== null) setNewDuration(computed);
+                  }}
 
                   style={{
                     width:
@@ -2454,10 +2499,14 @@ const [
 
   <input
     type="time"
+    onClick={openNativePicker}
     value={newEndTime}
-    onChange={(e) =>
-      setNewEndTime(e.target.value)
-    }
+    onChange={(e) => {
+      const val = e.target.value;
+      setNewEndTime(val);
+      const computed = calculateEventDuration(newDate, newEndDate, newTime, val);
+      if (computed !== null) setNewDuration(computed);
+    }}
     style={{
       width: '100%',
       backgroundColor: '#ffffff',
@@ -5299,16 +5348,18 @@ const [
                   <input
 
                     type="date"
+                    onClick={openNativePicker}
 
                     value={
                       editDate
                     }
 
-                    onChange={(e) =>
-                      setEditDate(
-                        e.target.value
-                      )
-                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditDate(val);
+                      const computed = calculateEventDuration(val, editEndDate, editTime, editEndTime);
+                      if (computed !== null) setEditDuration(computed);
+                    }}
 
                     style={{
                       width:
@@ -5358,16 +5409,18 @@ const [
                   <input
 
                     type="date"
+                    onClick={openNativePicker}
 
                     value={
                       editEndDate
                     }
 
-                    onChange={(e) =>
-                      setEditEndDate(
-                        e.target.value
-                      )
-                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditEndDate(val);
+                      const computed = calculateEventDuration(editDate, val, editTime, editEndTime);
+                      if (computed !== null) setEditDuration(computed);
+                    }}
 
                     style={{
                       width:
@@ -5434,16 +5487,18 @@ const [
                   <input
 
                     type="time"
+                    onClick={openNativePicker}
 
                     value={
                       editTime
                     }
 
-                    onChange={(e) =>
-                      setEditTime(
-                        e.target.value
-                      )
-                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditTime(val);
+                      const computed = calculateEventDuration(editDate, editEndDate, val, editEndTime);
+                      if (computed !== null) setEditDuration(computed);
+                    }}
 
                     style={{
                       width:
@@ -5492,16 +5547,18 @@ const [
                   <input
 
                     type="time"
+                    onClick={openNativePicker}
 
                     value={
                       editEndTime
                     }
 
-                    onChange={(e) =>
-                      setEditEndTime(
-                        e.target.value
-                      )
-                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditEndTime(val);
+                      const computed = calculateEventDuration(editDate, editEndDate, editTime, val);
+                      if (computed !== null) setEditDuration(computed);
+                    }}
 
                     style={{
                       width:

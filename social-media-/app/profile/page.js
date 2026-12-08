@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
+import Link from 'next/link';
 import {
   Grid, Users, Mail, Pencil, Plus, UserPlus, UserCheck, Atom, Building2,
   Plug, Palette, Database, Crown, ArrowLeft, FolderUp, Save, MapPin, Lock,
@@ -141,8 +142,11 @@ function ProfileContent() {
   const searchParams = useSearchParams();
   const targetUsername = searchParams.get('username');
   const [sessionUser, setSessionUser] = useState(null);
-  const loggedInUsername = sessionUser?.name || '';
-  const isMe = !targetUsername || (!!loggedInUsername && targetUsername.toLowerCase() === loggedInUsername.toLowerCase());
+  const loggedInUsername = sessionUser?.username || sessionUser?.name || '';
+  const isMe = !targetUsername || (
+    (!!loggedInUsername && targetUsername.toLowerCase() === loggedInUsername.toLowerCase()) ||
+    (!!sessionUser?.name && targetUsername.toLowerCase() === sessionUser.name.toLowerCase())
+  );
   const activeUsername = targetUsername || loggedInUsername;
 
   const [profile, setProfile] = useState(null);
@@ -292,7 +296,7 @@ function ProfileContent() {
               attr.avatar_proxy ||
               attr.field_profile_image ||
               attr.field_user_avatar ||
-              sessionUser?.avatar ||
+              (isMe ? sessionUser?.avatar : null) ||
               null
             )
           };
@@ -318,12 +322,19 @@ function ProfileContent() {
 
     let fallbackName = activeUsername;
     let fallbackRole = 'Member';
-    const fallbackAvatar = rewriteMediaUrl(sessionUser?.avatar) || null;
-    const currentUserUuid = sessionUser?.uuid || null;
+    const fallbackAvatar = isMe ? (rewriteMediaUrl(sessionUser?.avatar) || null) : null;
+    let resolvedUserUuid = isMe ? (sessionUser?.uuid || null) : null;
+    let resolvedUserUid = isMe ? (sessionUser?.uid || null) : null;
+    if (!resolvedUserUuid && activeUsername) {
+      const realUserInfo = await getUserUuidByUsername(activeUsername);
+      resolvedUserUuid = realUserInfo?.uuid || null;
+      resolvedUserUid = realUserInfo?.uid || null;
+    }
 
     const def = {
       id: null,
-      userUuid: currentUserUuid || null,
+      userUuid: resolvedUserUuid,
+      userUid: resolvedUserUid,
       name: fallbackName,
       role: fallbackRole,
       department: 'General',
@@ -840,6 +851,7 @@ function ProfileContent() {
 
       let all = [];
       const usersMap = {};
+      const userHandlesMap = {};
       const filesMap = {};
 
       const processJson = (json) => {
@@ -847,6 +859,7 @@ function ProfileContent() {
           json.included.forEach(inc => {
             if (inc.type === 'user--user') {
               usersMap[inc.id] = inc.attributes?.display_name || inc.attributes?.name || 'Community Member';
+              userHandlesMap[inc.id] = inc.attributes?.name || '';
             }
             if (inc.type === 'file--file') {
               filesMap[inc.id] = `${apiBase}/post_image.php?file_id=${encodeURIComponent(inc.id)}`;
@@ -860,6 +873,7 @@ function ProfileContent() {
           }).map(p => {
             const uid = p.relationships?.user_id?.data?.id;
             const authorName = uid ? usersMap[uid] : (p.attributes?.field_author_name || 'Community Member');
+            const authorUsername = uid ? (userHandlesMap[uid] || '') : '';
             let postImg = null;
             let postImgs = [];
             let postVideos = [];
@@ -878,6 +892,7 @@ function ProfileContent() {
               text: p.attributes?.field_post?.value || p.attributes?.body?.value || '(no text)',
               created: p.attributes?.created,
               author: authorName,
+              authorUsername,
               userId: uid,
               image: postImg,
               images: postImgs,
@@ -893,18 +908,34 @@ function ProfileContent() {
       if (postRes) processJson(postRes);
       if (photoRes) processJson(photoRes);
 
+      const targetHandleLower = String(activeUsername || '').trim().toLowerCase();
+      const matchedUuidFromFeed = targetHandleLower
+        ? Object.entries(userHandlesMap).find(([, uname]) => String(uname || '').trim().toLowerCase() === targetHandleLower)?.[0] || null
+        : null;
+      const targetUserUuid =
+        profile?.userUuid ||
+        matchedUuidFromFeed ||
+        (isMe ? sessionUser?.uuid || null : null);
+
       all = all.filter((p) => {
-        // Prefer UUID match — display names often differ from login names
-        if (profile?.userUuid && p.userId && p.userId === profile.userUuid) {
+        if (!targetUserUuid && !targetHandleLower) return false;
+        // Prefer exact Drupal user UUID match for the viewed profile (never mix in viewer's own UUID when viewing someone else).
+        if (targetUserUuid && p.userId) {
+          return p.userId === targetUserUuid;
+        }
+        const handleLower = String(p.authorUsername || '').trim().toLowerCase();
+        const authorLower = String(p.author || '').trim().toLowerCase();
+        const nameLower = String(name || '').trim().toLowerCase();
+        if (targetHandleLower && handleLower) {
+          return handleLower === targetHandleLower;
+        }
+        if (targetHandleLower && authorLower === targetHandleLower) {
           return true;
         }
-        if (sessionUser?.uuid && p.userId && p.userId === sessionUser.uuid) return true;
-        if (!p.author) return false;
-        const authorLower = p.author.toLowerCase();
-        const activeLower = activeUsername.toLowerCase();
-        const nameLower = name.toLowerCase();
-        return authorLower === activeLower || authorLower === nameLower ||
-          authorLower.includes(activeLower) || activeLower.includes(authorLower);
+        if (nameLower && authorLower === nameLower) {
+          return true;
+        }
+        return false;
       });
 
       all.sort((a, b) => new Date(b.created) - new Date(a.created));
@@ -1128,33 +1159,40 @@ function ProfileContent() {
   const GROUP_BUNDLES = ['flexible_group'];
 
   const loadGroups = async () => {
+    if (!activeUsername) {
+      setAllGroups([]);
+      setMyGroups([]);
+      return;
+    }
     setGroupsLoading(true);
     try {
-      const proxyRes = await fetch(`${getApiUrl()}/groups_proxy.php`, {
-        credentials: 'include',
-        headers: { Accept: 'application/json' }
-      });
+      const proxyRes = await fetch(
+        `${getApiUrl()}/groups_proxy.php?username=${encodeURIComponent(activeUsername)}`,
+        {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        }
+      );
       if (proxyRes.ok) {
         const json = await proxyRes.json();
-        setAllGroups((json.data || []).map((g) => ({
+        const mapped = (json.data || []).map((g) => ({
           id: g.id,
           bundle: 'flexible_group',
-          label: g.attributes?.label || 'Untitled'
-        })));
+          groupType: g.groupType || 'open',
+          label: g.attributes?.label || 'Untitled',
+          joined: Boolean(g.isMember || g.joined || g.member),
+        }));
+        const joinedOnly = mapped.filter((g) => g.joined);
+        setAllGroups(mapped);
+        setMyGroups(joinedOnly);
       } else {
-        const results = await Promise.all(GROUP_BUNDLES.map((bundle) =>
-          fetch(`${API}/group/${bundle}?sort=-created&page[limit]=50`, {
-            headers: { Accept: 'application/vnd.api+json' },
-            credentials: 'include'
-          })
-            .then((r) => (r.ok ? r.json() : { data: [] })).catch(() => ({ data: [] }))
-        ));
-        setAllGroups(results.flatMap((json, i) =>
-          (json.data || []).map((g) => ({ id: g.id, bundle: GROUP_BUNDLES[i], label: g.attributes?.label || g.attributes?.title || 'Untitled' }))
-        ));
+        setAllGroups([]);
+        setMyGroups([]);
       }
     } catch (e) {
       setAllGroups([]);
+      setMyGroups([]);
     } finally {
       setGroupsLoading(false);
     }
@@ -1256,8 +1294,10 @@ function ProfileContent() {
   };
 
   useEffect(() => {
+    setProfile(null);
     setPosts([]);
     setAllGroups([]);
+    setMyGroups([]);
     setInvitations([]);
     fetchProfileFromAPI();
   }, [activeUsername]);
@@ -1773,19 +1813,27 @@ function ProfileContent() {
             {activeTab === 'groups' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 {groupsLoading && <div style={{ textAlign: 'center', color: '#8e8e8e', fontSize: '14px', padding: '30px 0' }}>Loading groups…</div>}
-                {!groupsLoading && allGroups.length === 0 && <div style={{ textAlign: 'center', color: '#8e8e8e', fontSize: '14px', padding: '30px 0' }}>No groups found.</div>}
+                {!groupsLoading && myGroups.length === 0 && (
+                  <div style={{ textAlign: 'center', color: '#8e8e8e', fontSize: '14px', padding: '30px 0' }}>
+                    {isMe ? 'You have not joined any groups yet.' : 'No joined groups yet.'}
+                  </div>
+                )}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))', gap: '14px' }}>
-                  {allGroups.map((g, i) => {
-                    const joined = myGroups.some((mg) => mg.id === g.id);
-                    return (
-                      <div key={g.id} style={{ border: `1px solid ${C.border}`, borderRadius: '12px', padding: '20px 16px', backgroundColor: C.card, boxShadow: S.card, display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center', textAlign: 'center' }}>
-                        <div style={{ width: 62, height: 62, borderRadius: '50%', background: GRADIENTS[i % GRADIENTS.length], color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px', fontWeight: 800 }}>{(g.label || '?')[0].toUpperCase()}</div>
-                        <div style={{ fontWeight: 700, fontSize: '14px', color: C.heading }}>{g.label}</div>
-                        <div style={{ fontSize: '12px', color: '#8e8e8e', textTransform: 'capitalize' }}>{g.bundle.replace('_', ' ')} group</div>
-                        <button onClick={() => handleJoinGroup(g)} disabled={joined} style={{ ...(joined ? btn : btnBlue), width: '100%', justifyContent: 'center', marginTop: '6px' }}>{joined ? <><Check size={14} /> Joined</> : 'Join'}</button>
+                  {myGroups.map((g, i) => (
+                    <div key={g.id} style={{ border: `1px solid ${C.border}`, borderRadius: '12px', padding: '20px 16px', backgroundColor: C.card, boxShadow: S.card, display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center', textAlign: 'center' }}>
+                      <div style={{ width: 62, height: 62, borderRadius: '50%', background: GRADIENTS[i % GRADIENTS.length], color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px', fontWeight: 800 }}>{(g.label || '?')[0].toUpperCase()}</div>
+                      <div style={{ fontWeight: 700, fontSize: '14px', color: C.heading }}>{g.label}</div>
+                      <div style={{ fontSize: '12px', color: '#8e8e8e', textTransform: 'capitalize' }}>
+                        {g.groupType ? `${g.groupType} group` : `${g.bundle.replace('_', ' ')} group`}
                       </div>
-                    );
-                  })}
+                      <Link
+                        href={`/communities/${g.id}`}
+                        style={{ ...btn, width: '100%', justifyContent: 'center', marginTop: '6px', textDecoration: 'none', boxSizing: 'border-box' }}
+                      >
+                        <Check size={14} /> Joined
+                      </Link>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

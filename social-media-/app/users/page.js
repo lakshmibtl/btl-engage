@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import AppShell from '../../components/Appshell';
 import { Users, UserPlus, UserCheck, Trash2, X, LayoutGrid, List, Search, Edit, Building2, Eye, EyeOff } from 'lucide-react';
 import useResponsive from '../../lib/useResponsive';
@@ -74,6 +75,7 @@ function UserAvatar({ src, name, size = 74 }) {
 }
 
 export default function UsersDirectoryPage() {
+  const router = useRouter();
   const { isMobile } = useResponsive();
   const [currentUser, setCurrentUser] = useState({ name: '', username: '', uid: null, uuid: null, role: 'Member', initials: '?' });
   const [profileLoaded, setProfileLoaded] = useState(false);
@@ -332,6 +334,17 @@ export default function UsersDirectoryPage() {
   const closeUserDrawer = () => {
     setSelectedUser(null);
     setDrawerMode('view');
+  };
+
+  /** Navigate to a user's profile page (or own profile if self). */
+  const openUserProfile = (usr) => {
+    if (!usr) return;
+    const handle = usr.username || usr.name;
+    const targetUrl = isSelfUser(usr)
+      ? '/profile'
+      : `/profile?username=${encodeURIComponent(handle)}`;
+    closeUserDrawer();
+    router.push(targetUrl);
   };
 
   const updateUserInState = (userId, patch) => {
@@ -786,9 +799,21 @@ export default function UsersDirectoryPage() {
                 </button>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '24px' }}>
+              <div
+                onClick={() => openUserProfile(selectedUser)}
+                title="View Profile"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  marginBottom: '24px',
+                  cursor: 'pointer',
+                  padding: '8px',
+                  borderRadius: '14px',
+                }}
+              >
                 <UserAvatar src={selectedUser.avatar} name={selectedUser.displayName || selectedUser.name} size={74} />
-                <strong style={{ ...S.userName, marginTop: '16px', textAlign: 'center' }}>{selectedUser.displayName || selectedUser.name}</strong>
+                <strong style={{ ...S.userName, marginTop: '16px', textAlign: 'center', color: C.primary }}>{selectedUser.displayName || selectedUser.name}</strong>
                 <span style={S.userEmail}>{selectedUser.email}</span>
                 {selectedUser.uid != null && <span style={S.userMeta}>Employee ID: #{selectedUser.uid}</span>}
               </div>
@@ -1084,7 +1109,7 @@ export default function UsersDirectoryPage() {
                     <tr
                       key={usr.id}
                       style={{ borderBottom: `1px solid ${C.border}`, cursor: 'pointer' }}
-                      onClick={() => openUserDrawer(usr)}
+                      onClick={() => openUserProfile(usr)}
                     >
                       {isAdmin && (
                         <td style={{ padding: '12px 16px' }} onClick={(e) => e.stopPropagation()}>
@@ -1098,22 +1123,34 @@ export default function UsersDirectoryPage() {
                         <span style={{ ...styles.statusPill, ...(usr.status === 'Active' ? styles.statusActive : styles.statusBlocked) }}>{usr.status}</span>
                       </td>
                       <td style={{ padding: '12px 16px', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                        {isSelfUser(usr) ? (
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ fontSize: '12px', fontWeight: '600', color: C.faint }}>You</span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                          {isSelfUser(usr) ? (
+                            <>
+                              <span style={{ fontSize: '12px', fontWeight: '600', color: C.faint }}>You</span>
+                              <button
+                                type="button"
+                                onClick={() => setShowFollowersModal(true)}
+                                style={{ ...P.btnGhost, padding: '5px 12px', borderRadius: '16px', fontSize: '12px', fontWeight: 700, border: `1px solid ${C.border}` }}
+                              >
+                                Followers ({myFollowers.length})
+                              </button>
+                            </>
+                          ) : (
+                            <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
+                              {usr.isFollowing ? 'Following' : '+ Follow'}
+                            </button>
+                          )}
+                          {isAdmin && (
                             <button
                               type="button"
-                              onClick={() => setShowFollowersModal(true)}
-                              style={{ ...P.btnGhost, padding: '5px 12px', borderRadius: '16px', fontSize: '12px', fontWeight: 700, border: `1px solid ${C.border}` }}
+                              title="Manage / Edit user"
+                              onClick={() => openUserDrawer(usr)}
+                              style={{ ...P.btnGhost, padding: '6px 8px', borderRadius: '10px', border: `1px solid ${C.border}`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                             >
-                              Followers ({myFollowers.length})
+                              <Edit size={13} />
                             </button>
-                          </div>
-                        ) : (
-                          <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
-                            {usr.isFollowing ? 'Following' : '+ Follow'}
-                          </button>
-                        )}
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1129,8 +1166,8 @@ export default function UsersDirectoryPage() {
                   key={usr.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => openUserDrawer(usr)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') openUserDrawer(usr); }}
+                  onClick={() => openUserProfile(usr)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') openUserProfile(usr); }}
                   style={{ ...S.userCard, cursor: 'pointer' }}
                 >
                   <div style={S.cardHeader}>
@@ -1168,6 +1205,16 @@ export default function UsersDirectoryPage() {
                     ) : (
                       <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
                         {usr.isFollowing ? <><UserCheck size={14} /> Following</> : '+ Follow'}
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        title="Manage / Edit user"
+                        onClick={() => openUserDrawer(usr)}
+                        style={{ ...P.btnGhost, padding: '8px 12px', borderRadius: '20px', border: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        <Edit size={14} />
                       </button>
                     )}
                   </div>
