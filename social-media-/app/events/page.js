@@ -25,6 +25,8 @@ import { toast, apiErrorMessage } from '../../lib/toast';
 import { isAdminPortalRole } from '../../lib/authRole';
 import { fetchCurrentSessionUser } from '../../lib/session';
 import { notifyFollowers } from '../../lib/notifications';
+import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
+import MentionInput from '../../components/MentionInput';
 
 /** Build Drupal datetime value from date (YYYY-MM-DD) + time (HH:mm). */
 function eventDateTimeValue(dateStr, timeStr, fallbackTime = '09:00') {
@@ -273,6 +275,11 @@ export default function EventsPage() {
     setSelectedCalendarDate
   ] = useState(null);
 
+  const [
+    viewingAttendeesEvent,
+    setViewingAttendeesEvent
+  ] = useState(null);
+
 
   // ====================================================
   // CREATE FORM STATE
@@ -453,6 +460,19 @@ const [
       });
 
   }, []);
+
+  useEffect(() => {
+    if (!currentUser?.uid && !currentUser?.username && !currentUser?.name) return;
+    setEvents((prev) => {
+      if (!prev.some((evt) => Boolean(evt.going) !== isUserAttendingEvent(evt))) {
+        return prev;
+      }
+      return prev.map((evt) => ({
+        ...evt,
+        going: isUserAttendingEvent(evt),
+      }));
+    });
+  }, [currentUser?.uid, currentUser?.username, currentUser?.name, events]);
 
 
   // ====================================================
@@ -769,14 +789,19 @@ const [
                   item.tag ||
                   '',
 
-                attendees:
-                  1,
+                attendeeUsers: Array.isArray(item.attendees) ? item.attendees : [],
 
-                attendeeAvatars:
-                  ['SC'],
+                attendees: Array.isArray(item.attendees)
+                  ? item.attendees.length
+                  : Number(item.attendeeCount || 0),
 
-                going:
-                  true,
+                attendeeAvatars: Array.isArray(item.attendees)
+                  ? item.attendees.slice(0, 3).map((att) =>
+                      String(att?.name || att?.username || 'U').trim().substring(0, 2).toUpperCase()
+                    )
+                  : [],
+
+                going: false,
 
                 image:
                   attrs.field_event_image ||
@@ -884,69 +909,113 @@ const [
   }, [selectedEventId]);
 
 
+  const isUserAttendingEvent = (evt) => {
+    const list = Array.isArray(evt?.attendeeUsers) ? evt.attendeeUsers : [];
+    const myUid = currentUser?.uid != null ? String(currentUser.uid) : '';
+    const myUsername = String(currentUser?.username || '').trim().toLowerCase();
+    const myName = String(currentUser?.name || '').trim().toLowerCase();
+    return list.some((att) => {
+      if (myUid && att?.uid != null && String(att.uid) === myUid) return true;
+      const aUser = String(att?.username || '').trim().toLowerCase();
+      const aName = String(att?.name || '').trim().toLowerCase();
+      return (myUsername && (aUser === myUsername || aName === myUsername)) ||
+        (myName && (aUser === myName || aName === myName));
+    });
+  };
+
   // ====================================================
   // RSVP
   // ====================================================
 
   const handleToggleGoing =
-    (eventId) => {
+    async (eventId) => {
+      const targetEvt = events.find((e) => e.id === eventId);
+      if (!targetEvt) return;
 
-      const updated =
-        events.map(
-          (evt) => {
+      const wasGoing = isUserAttendingEvent(targetEvt) || Boolean(targetEvt.going);
+      const isGoingNow = !wasGoing;
+      const meEntry = {
+        uid: currentUser?.uid ?? null,
+        username: currentUser?.username || currentUser?.name || 'User',
+        name: currentUser?.name || currentUser?.username || 'User',
+      };
 
-            if (
-              evt.id ===
-              eventId
-            ) {
+      const prevList = Array.isArray(targetEvt.attendeeUsers) ? targetEvt.attendeeUsers : [];
+      const nextList = isGoingNow
+        ? [
+            ...prevList.filter(
+              (a) =>
+                !(
+                  (meEntry.uid != null && String(a?.uid) === String(meEntry.uid)) ||
+                  String(a?.username || '').toLowerCase() === String(meEntry.username).toLowerCase()
+                )
+            ),
+            meEntry,
+          ]
+        : prevList.filter(
+            (a) =>
+              !(
+                (meEntry.uid != null && String(a?.uid) === String(meEntry.uid)) ||
+                String(a?.username || '').toLowerCase() === String(meEntry.username).toLowerCase()
+              )
+          );
 
-              const isGoingNow =
-                !evt.going;
+      const nextAvatars = nextList
+        .slice(0, 3)
+        .map((a) => String(a?.name || a?.username || 'U').trim().substring(0, 2).toUpperCase());
 
-
-              const newCount =
-                isGoingNow
-
-                  ? evt.attendees + 1
-
-                  : Math.max(
-                      1,
-                      evt.attendees - 1
-                    );
-
-
-              showToast(
-                isGoingNow
-                  ? '✓ RSVP Confirmed: You are attending!'
-                  : 'RSVP Cancelled'
-              );
-
-
-              return {
-
+      setEvents((prev) =>
+        prev.map((evt) =>
+          evt.id === eventId
+            ? {
                 ...evt,
-
-                going:
-                  isGoingNow,
-
-                attendees:
-                  newCount
-
-              };
-
-            }
-
-
-            return evt;
-
-          }
-        );
-
-
-      setEvents(
-        updated
+                going: isGoingNow,
+                attendeeUsers: nextList,
+                attendees: nextList.length,
+                attendeeAvatars: nextAvatars,
+              }
+            : evt
+        )
       );
 
+      showToast(
+        isGoingNow
+          ? '✓ RSVP Confirmed: You are attending!'
+          : 'RSVP Cancelled'
+      );
+
+      try {
+        const res = await fetch(`${API_ENDPOINT}?action=rsvp&id=${encodeURIComponent(targetEvt.uuid || eventId)}`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ action: 'rsvp', id: targetEvt.uuid || eventId }),
+        });
+        if (res.ok) {
+          const json = await res.json().catch(() => null);
+          const serverAttendees = json?.data?.attendees;
+          if (Array.isArray(serverAttendees)) {
+            const serverAvatars = serverAttendees
+              .slice(0, 3)
+              .map((a) => String(a?.name || a?.username || 'U').trim().substring(0, 2).toUpperCase());
+            setEvents((prev) =>
+              prev.map((evt) =>
+                evt.id === eventId
+                  ? {
+                      ...evt,
+                      attendeeUsers: serverAttendees,
+                      attendees: serverAttendees.length,
+                      attendeeAvatars: serverAvatars,
+                      going: Boolean(json?.going),
+                    }
+                  : evt
+              )
+            );
+          }
+        }
+      } catch (_) {
+        /* local state updated */
+      }
     };
 
 
@@ -1200,6 +1269,13 @@ const [
 
           `${currentUser.name} created a new event: "${newTitle.trim()}"`
         );
+
+        notifyMentionedUsers({
+          text: `${newTitle.trim()} ${newDescription.trim()}`,
+          actorName: currentUser.name,
+          actorUid: currentUser.uid,
+          contextLabel: `the event "${newTitle.trim()}"`,
+        });
 
 
         await fetchEventsFromAPI();
@@ -2771,10 +2847,12 @@ const [
               </label>
 
 
-              <textarea
+              <MentionInput
+
+                multiline
 
                 placeholder=
-                  "Provide overview details..."
+                  "Provide overview details... (type @ to mention)"
 
                 value={
                   newDescription
@@ -3484,15 +3562,14 @@ const [
                               '1.5',
 
                             margin:
-                              '0 0 10px 0'
-                          }}
+                              '0 0 10px 0',
 
-                          dangerouslySetInnerHTML={{
-                            __html:
-                              evt.description
+                            whiteSpace:
+                              'pre-wrap'
                           }}
-
-                        />
+                        >
+                          {renderMentionText(String(evt.description || '').replace(/(<([^>]+)>)/gi, ''))}
+                        </div>
 
 
                         {/* TIME */}
@@ -3565,19 +3642,6 @@ const [
                             </span>
                           )}
 
-                          {evt.organizer && (
-                            <span
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '4px'
-                              }}
-                            >
-                              <Users size={11} />
-                              {evt.organizer}
-                            </span>
-                          )}
-
                         </div>
 
                       </div>
@@ -3612,7 +3676,13 @@ const [
 
                         {/* ATTENDEES */}
 
-                        <div
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setViewingAttendeesEvent(evt);
+                          }}
+                          title="View attending people"
                           style={{
                             display:
                               'flex',
@@ -3624,93 +3694,107 @@ const [
                               'center',
 
                             gap:
-                              '6px'
+                              '6px',
+
+                            background:
+                              'transparent',
+
+                            border:
+                              'none',
+
+                            padding:
+                              '2px 4px',
+
+                            cursor:
+                              'pointer',
+
+                            borderRadius:
+                              '8px'
                           }}
                         >
 
-                          <div
-                            style={{
-                              display:
-                                'flex',
+                          {evt.attendeeAvatars?.length > 0 && (
+                            <div
+                              style={{
+                                display:
+                                  'flex',
 
-                              marginLeft:
-                                '4px'
-                            }}
-                          >
+                                marginLeft:
+                                  '2px'
+                              }}
+                            >
 
-                            {(
-                              evt.attendeeAvatars ||
-                              ['SC', 'AB']
-                            )
-                              .slice(
-                                0,
-                                3
-                              )
-                              .map(
-                                (
-                                  initials,
-                                  idx
-                                ) => (
-
-                                  <div
-
-                                    key={
-                                      idx
-                                    }
-
-                                    style={{
-                                      width:
-                                        '22px',
-
-                                      height:
-                                        '22px',
-
-                                      borderRadius:
-                                        '50%',
-
-                                      backgroundColor:
-                                        idx === 0
-                                          ? '#10b981'
-                                          : idx === 1
-                                            ? '#ef4444'
-                                            : '#f59e0b',
-
-                                      color:
-                                        '#ffffff',
-
-                                      fontSize:
-                                        '9px',
-
-                                      fontWeight:
-                                        '800',
-
-                                      display:
-                                        'flex',
-
-                                      alignItems:
-                                        'center',
-
-                                      justifyContent:
-                                        'center',
-
-                                      border:
-                                        '2px solid #ffffff',
-
-                                      marginLeft:
-                                        idx > 0
-                                          ? '-6px'
-                                          : '0'
-                                    }}
-                                  >
-
-                                    {initials}
-
-                                  </div>
-
+                              {evt.attendeeAvatars
+                                .slice(
+                                  0,
+                                  3
                                 )
-                              )}
+                                .map(
+                                  (
+                                    initials,
+                                    idx
+                                  ) => (
 
-                          </div>
+                                    <div
+
+                                      key={
+                                        idx
+                                      }
+
+                                      style={{
+                                        width:
+                                          '22px',
+
+                                        height:
+                                          '22px',
+
+                                        borderRadius:
+                                          '50%',
+
+                                        backgroundColor:
+                                          idx === 0
+                                            ? '#10b981'
+                                            : idx === 1
+                                              ? '#ef4444'
+                                              : '#f59e0b',
+
+                                        color:
+                                          '#ffffff',
+
+                                        fontSize:
+                                          '9px',
+
+                                        fontWeight:
+                                          '800',
+
+                                        display:
+                                          'flex',
+
+                                        alignItems:
+                                          'center',
+
+                                        justifyContent:
+                                          'center',
+
+                                        border:
+                                          '2px solid #ffffff',
+
+                                        marginLeft:
+                                          idx > 0
+                                            ? '-6px'
+                                            : '0'
+                                      }}
+                                    >
+
+                                      {initials}
+
+                                    </div>
+
+                                  )
+                                )}
+
+                            </div>
+                          )}
 
 
                           <span
@@ -3719,10 +3803,10 @@ const [
                                 '11px',
 
                               color:
-                                C.muted,
+                                C.primary,
 
                               fontWeight:
-                                '600'
+                                '700'
                             }}
                           >
 
@@ -3732,7 +3816,7 @@ const [
 
                           </span>
 
-                        </div>
+                        </button>
 
 
                         {/* ACTIONS */}
@@ -4698,10 +4782,22 @@ const [
                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <Users size={15} color={C.primary} style={{ marginTop: 2, flexShrink: 0 }} />
                     <div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Organizer & Attendance</div>
-                      <div style={{ fontWeight: 600 }}>
-                        {selectedEvent.organizer || 'Community Organizer'} · {selectedEvent.attendees} attending
-                      </div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Attendance</div>
+                      <button
+                        type="button"
+                        onClick={() => setViewingAttendeesEvent(selectedEvent)}
+                        style={{
+                          fontWeight: 700,
+                          color: C.primary,
+                          background: 'transparent',
+                          border: 'none',
+                          padding: 0,
+                          cursor: 'pointer',
+                          fontSize: 13,
+                        }}
+                      >
+                        {selectedEvent.attendees} attending
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -4720,7 +4816,9 @@ const [
                       background: '#ffffff',
                     }}
                   >
-                    {selectedEvent.description || 'No description provided for this event.'}
+                    {selectedEvent.description
+                      ? renderMentionText(String(selectedEvent.description).replace(/(<([^>]+)>)/gi, ''))
+                      : 'No description provided for this event.'}
                   </div>
                 </div>
 
@@ -5071,7 +5169,9 @@ const [
                 </label>
 
 
-                <textarea
+                <MentionInput
+
+                  multiline
 
                   value={
                     editDescription
@@ -5651,6 +5751,102 @@ const [
         </div>
 
       )}
+
+      {viewingAttendeesEvent && (() => {
+        const latest = events.find((e) => e.id === viewingAttendeesEvent.id) || viewingAttendeesEvent;
+        const list = Array.isArray(latest.attendeeUsers) ? latest.attendeeUsers : [];
+        return (
+          <div
+            onClick={() => setViewingAttendeesEvent(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(15, 23, 42, 0.5)',
+              backdropFilter: 'blur(3px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 1300,
+              padding: 20,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: 420,
+                maxHeight: '72vh',
+                backgroundColor: '#ffffff',
+                borderRadius: 16,
+                boxShadow: S.cardHover,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 20px', borderBottom: '1px solid #e2e8f0' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: C.heading }}>
+                    Attending ({list.length})
+                  </h3>
+                  <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{latest.title}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingAttendeesEvent(null)}
+                  style={{ border: 'none', backgroundColor: '#f1f5f9', borderRadius: '50%', width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: C.muted }}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div style={{ flex: 1, overflowY: 'auto', padding: '12px 20px' }}>
+                {list.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '28px 12px', color: C.muted, fontSize: 13 }}>
+                    No one has RSVP&apos;d yet. Click <strong>+ RSVP</strong> to attend!
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {list.map((att, idx) => {
+                      const display = att?.name || att?.username || 'Member';
+                      const handle = att?.username || att?.name || '';
+                      const initials = display.trim().substring(0, 2).toUpperCase();
+                      return (
+                        <a
+                          key={`${handle}-${idx}`}
+                          href={`/profile?username=${encodeURIComponent(handle)}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 12,
+                            padding: '8px 10px',
+                            borderRadius: 12,
+                            backgroundColor: '#f8fafc',
+                            border: '1px solid #e2e8f0',
+                            textDecoration: 'none',
+                            color: C.heading,
+                          }}
+                        >
+                          <div style={{ width: 36, height: 36, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 }}>
+                            {initials}
+                          </div>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {display}
+                            </div>
+                            {handle && (
+                              <div style={{ fontSize: 12, color: C.muted }}>@{handle}</div>
+                            )}
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
     </AppShell>
 

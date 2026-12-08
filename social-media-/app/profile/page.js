@@ -15,6 +15,8 @@ import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 import { followUser, removeFollower } from '../../lib/drupalFollow';
 import { notifyFollowers } from '../../lib/notifications';
+import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
+import MentionInput from '../../components/MentionInput';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache, rewriteMediaUrl, avatarProxyUrl } from '../../lib/session';
 import { compressImageFile } from '../../lib/imageProcess';
 import {
@@ -1040,6 +1042,12 @@ function ProfileContent() {
         'create_post_profile',
         `${name || activeUsername} created a new post: "${preview.length > 30 ? preview.substring(0, 30) + '...' : preview}"`
       );
+      notifyMentionedUsers({
+        text: postText,
+        actorName: name || activeUsername,
+        actorUid: sessionUser?.uid,
+        contextLabel: 'a profile post',
+      });
       await loadPosts();
     } catch (err) {
       toast.error(friendlyMediaError(err) || 'Network error — could not create post');
@@ -1477,10 +1485,11 @@ function ProfileContent() {
                           ) : (
                             <div style={{ width: 48, height: 48, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '18px', fontWeight: 800 }}>{initials}</div>
                           )}
-                          <textarea
+                          <MentionInput
+                            multiline
                             value={newPostText}
                             onChange={(e) => setNewPostText(e.target.value)}
-                            placeholder="Share an update, publication, or thought..."
+                            placeholder="Share an update, publication, or thought... (type @ to mention)"
                             style={{ flex: 1, border: 'none', outline: 'none', fontSize: '16px', backgroundColor: 'transparent', color: C.text, resize: 'none', minHeight: '60px', fontFamily: 'inherit', paddingTop: '12px' }}
                           />
                         </div>
@@ -1810,7 +1819,7 @@ function ProfileContent() {
                 }}
               />
             ))}
-            <p style={{ margin: 0, color: C.text, lineHeight: 1.5 }}>{viewingPost.text}</p>
+            <p style={{ margin: 0, color: C.text, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{renderMentionText(viewingPost.text)}</p>
             {viewingPost.created ? (
               <p style={{ margin: '10px 0 0', color: C.muted, fontSize: 12, fontWeight: 600 }}>
                 {new Date(viewingPost.created).toLocaleString(undefined, {

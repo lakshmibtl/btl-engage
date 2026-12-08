@@ -9,6 +9,8 @@ import { Lightbulb, Rocket, Search, Sprout, X, CornerDownRight } from 'lucide-re
 import { C, G, S, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
+import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
+import MentionInput from '../../components/MentionInput';
 
 // getApiUrl() resolved per request
 const MAX_IMAGE_MB = 5;
@@ -373,6 +375,12 @@ export default function InnovationIdeasPage() {
       }
 
       toast.success('Idea saved');
+      notifyMentionedUsers({
+        text: `${newTitle.trim()} ${newDescription.trim()}`,
+        actorName: currentUser?.name,
+        actorUid: currentUser?.uid,
+        contextLabel: 'an innovation idea',
+      });
 
       await fetchIdeas();
     } catch (err) {
@@ -766,6 +774,12 @@ export default function InnovationIdeasPage() {
       setCommentTexts((prev) => ({ ...prev, [ideaId]: '' }));
       if (parentId) setReplyTo(null);
       showToast(parentId ? 'Reply posted!' : 'Discussion posted!');
+      notifyMentionedUsers({
+        text,
+        actorName: currentUser?.name,
+        actorUid: currentUser?.uid,
+        contextLabel: 'an idea discussion',
+      });
 
       // Reload from the backend so the new comment shows with its real id and author.
       await fetchCommentsForIdea(ideaId);
@@ -920,8 +934,9 @@ export default function InnovationIdeasPage() {
 
           <div style={{ marginBottom: '16px' }}>
             <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#475569', marginBottom: '6px' }}>Detailed Description</label>
-            <textarea
-              placeholder="Host a one-day hackathon every month..."
+            <MentionInput
+              multiline
+              placeholder="Host a one-day hackathon every month... (type @ to mention)"
               value={newDescription}
               onChange={(e) => {
                 setNewDescription(e.target.value);
@@ -1081,7 +1096,8 @@ export default function InnovationIdeasPage() {
                     </div>
                     <div style={{ marginBottom: '12px' }}>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#475569', marginBottom: '6px' }}>Detailed Description</label>
-                      <textarea
+                      <MentionInput
+                        multiline
                         rows={3}
                         value={editDescription}
                         onChange={(e) => {
@@ -1113,7 +1129,7 @@ export default function InnovationIdeasPage() {
                 ) : (
                   <>
                     <h3 style={styles.ideaTitle}>{idea.attributes?.title}</h3>
-                    <p style={styles.ideaDesc}>{bodySnippet}</p>
+                    <p style={styles.ideaDesc}>{renderMentionText(bodySnippet)}</p>
                   </>
                 )}
 
@@ -1260,7 +1276,7 @@ export default function InnovationIdeasPage() {
                                   <span style={{ fontWeight: 800, fontSize: '12px', display: 'block', color: '#0f172a' }}>
                                     {cAuthor}
                                   </span>
-                                  <span style={{ fontSize: '13px', color: '#334155' }}>{cBody}</span>
+                                  <span style={{ fontSize: '13px', color: '#334155' }}>{renderMentionText(cBody)}</span>
                                   <button
                                     type="button"
                                     onClick={() => setReplyTo({ ideaId: idea.id, commentId: c.id, author: cAuthor })}
@@ -1332,9 +1348,10 @@ export default function InnovationIdeasPage() {
                         initials={(currentUser?.name || 'M').trim().charAt(0).toUpperCase() || 'M'}
                         size={32}
                       />
-                      <input
+                      <MentionInput
                         style={styles.commentInput}
-                        placeholder={replyTo?.ideaId === idea.id ? `Reply to ${replyTo.author}...` : 'Join the discussion...'}
+                        dropdownPlacement="top"
+                        placeholder={replyTo?.ideaId === idea.id ? `Reply to ${replyTo.author}...` : 'Join the discussion... (@ to mention)'}
                         value={commentTexts[idea.id] || ''}
                         onChange={(e) => setCommentTexts((prev) => ({ ...prev, [idea.id]: e.target.value }))}
                         disabled={!!commentSubmitting[idea.id]}

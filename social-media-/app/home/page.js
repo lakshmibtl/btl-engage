@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
-import { ThumbsUp, MessageCircle, Image, Globe, Users, Calendar, MapPin, Plus, Hand, ChevronDown, ArrowRight, CornerDownRight, Trophy, X, Smile, UserPlus, Cake, Pencil, Trash2 } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback, Suspense } from 'react';
+import Link from 'next/link';
+import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { ThumbsUp, MessageCircle, Image, Globe, Users, Calendar, MapPin, Plus, Hand, ChevronDown, ArrowRight, ArrowLeft, CornerDownRight, Trophy, X, Smile, UserPlus, Cake, Pencil, Trash2 } from 'lucide-react';
 import useResponsive from '../../lib/useResponsive';
 import AppShell from '../../components/Appshell';
 import { C, G, S as STheme, P } from '../../lib/theme';
@@ -11,6 +12,8 @@ import { toast } from '../../lib/toast';
 import { followUser } from '../../lib/drupalFollow';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
 import { sendNotification, notifyFollowers } from '../../lib/notifications';
+import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
+import MentionInput from '../../components/MentionInput';
 import {
   assertAuthenticated,
   ensurePostVideoField,
@@ -83,25 +86,7 @@ function computeTrendingTopics(postsList = [], limit = 6) {
     .slice(0, limit);
 }
 
-const renderContentWithTags = (content) => {
-  if (!content) return '';
-  const parts = content.split(/(@[a-zA-Z0-9_\-\.]+)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('@')) {
-      const username = part.substring(1);
-      return (
-        <a
-          key={idx}
-          href={`/messages?chat=${encodeURIComponent(username)}`}
-          style={{ color: C.primary, fontWeight: '700', textDecoration: 'none', cursor: 'pointer' }}
-        >
-          {part}
-        </a>
-      );
-    }
-    return part;
-  });
-};
+const renderContentWithTags = (content) => renderMentionText(content);
 
 // ✅ Detect old demo/fake posts so we can purge them
 const isDemoPost = (p) =>
@@ -326,11 +311,14 @@ async function fetchPostBatch(textOffset, photoOffset, limit) {
 
 // Auth is resolved from Drupal session via fetchCurrentSessionUser().
 
-export default function MainMasterSocialFrontend() {
+function MainMasterSocialFrontendContent() {
 
   /* ---------- Shell state ---------- */
   const router = useRouter();
-const pathname = usePathname();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const rawTopicParam = (searchParams.get('topic') || '').trim().replace(/^#/, '');
+  const activeTopicKey = rawTopicParam ? `#${rawTopicParam.toLowerCase()}` : '';
 
   const { isMobile } = useResponsive();
   const [toastMsg, setToastMsg] = useState('');
@@ -897,7 +885,6 @@ const apiPeople = usrJson.data
       return { ...p, userReaction: type, likesCount: likes, likedBy: nextLikedBy, lovesCount: loves, dislikesCount: dislikes };
     });
     savePostsState(updated);
-    showToast(isRemoving ? 'Removed reaction' : 'Reacted to post!');
 
     if (type === 'like' && post.apiType) {
       try {
@@ -907,13 +894,20 @@ const apiPeople = usrJson.data
         const currentLoggedUser = currentUser.name || 'admin';
 
         if (isRemoving) {
-          await fetch(`${getApiUrl()}/likes_proxy.php?id=${encodeURIComponent(postId)}`, {
+          const delRes = await fetch(`${getApiUrl()}/likes_proxy.php?id=${encodeURIComponent(postId)}`, {
             method: 'DELETE', credentials: 'include',
             headers: {
               'X-CSRF-Token': csrfToken,
               'X-Logged-In-User': currentLoggedUser
             }
           });
+          if (!delRes.ok) {
+            savePostsState(posts);
+            const errData = await delRes.json().catch(() => null);
+            showToast(`Could not remove like: ${errData?.error || delRes.statusText}`);
+            return;
+          }
+          showToast('Removed reaction');
         } else {
           const body = { data: { type: 'vote--like', relationships: { entity_id: { data: { type: post.apiType, id: postId } } } } };
           const res = await fetch(`${getApiUrl()}/likes_proxy.php`, {
@@ -928,19 +922,21 @@ const apiPeople = usrJson.data
           });
           if (!res.ok) {
             const errData = await res.json().catch(() => null);
-            const errMsg = errData?.errors?.[0]?.detail || res.statusText || 'Forbidden/Access Denied';
+            const errMsg = errData?.error || errData?.errors?.[0]?.detail || res.statusText || 'Forbidden/Access Denied';
             showToast(`Like Database Error: ${errMsg}`);
-            setPosts(prev => prev.map(p => p.id === postId ? {
-              ...p,
-              userReaction: null,
-              likesCount: Math.max(0, p.likesCount - 1)
-            } : p));
+            savePostsState(posts);
+            return;
           }
+          showToast('Reacted to post!');
         }
       } catch (e) {
         console.error('Like API failed', e);
-        showToast('Backend Offline: Like saved locally only.');
+        savePostsState(posts);
+        showToast('Could not update reaction. Please try again.');
+        return;
       }
+    } else {
+      showToast(isRemoving ? 'Removed reaction' : 'Reacted to post!');
     }
 
     const actionText = type === 'like' ? 'liked the post' : type === 'love' ? 'loved the post' : 'disliked the post';
@@ -1179,6 +1175,12 @@ const apiPeople = usrJson.data
         'create_post_profile',
         `${currentUser.name} created a new post: "${preview.length > 30 ? preview.substring(0, 30) + '...' : preview}"`
       );
+      notifyMentionedUsers({
+        text: textToPost,
+        actorName: currentUser.name,
+        actorUid: currentUser.uid,
+        contextLabel: 'a post',
+      });
 
       const realId = json.data?.id;
       if (realId && postVisibility === '3') {
@@ -1230,75 +1232,108 @@ const apiPeople = usrJson.data
     savePostsState(updated);
     setCommentInputs({ ...commentInputs, [postId]: '' });
     setReplyTo(null);
-    showToast(parentId ? 'Reply added!' : 'Comment added!');
 
-    recordActivityLog(
-      currentUser.name,
-      parentId ? 'replied on a comment:' : 'commented on the post:',
-      text.length > 30 ? text.substring(0, 30) + '...' : text,
-      'comment',
-      post.image
-    );
-    sendNotification(
-      'create_comment_author_node_post',
-      `${currentUser.name} ${parentId ? 'replied on' : 'commented on'} a post: "${text.length > 30 ? text.substring(0, 30) + '...' : text}"`,
-      isOwn ? null : post.authorDrupalUid
-    );
-    if (parentId) {
-      const parentComment = (post.comments || []).find((c) => c.id === parentId);
-      const parentAuthorUid = parentComment?.authorDrupalUid || parentComment?.uid || null;
-      if (
-        parentAuthorUid &&
-        String(parentAuthorUid) !== String(post.authorDrupalUid || '') &&
-        String(parentComment?.author || '').toLowerCase() !== String(currentUser.name || '').toLowerCase()
-      ) {
-        sendNotification(
-          'create_comment_author_node_post',
-          `${currentUser.name} replied to your comment: "${text.length > 30 ? text.substring(0, 30) + '...' : text}"`,
-          parentAuthorUid
-        );
+    const emitCommentSideEffects = () => {
+      showToast(parentId ? 'Reply added!' : 'Comment added!');
+      recordActivityLog(
+        currentUser.name,
+        parentId ? 'replied on a comment:' : 'commented on the post:',
+        text.length > 30 ? text.substring(0, 30) + '...' : text,
+        'comment',
+        post.image
+      );
+      sendNotification(
+        'create_comment_author_node_post',
+        `${currentUser.name} ${parentId ? 'replied on' : 'commented on'} a post: "${text.length > 30 ? text.substring(0, 30) + '...' : text}"`,
+        isOwn ? null : post.authorDrupalUid
+      );
+      notifyMentionedUsers({
+        text,
+        actorName: currentUser.name,
+        actorUid: currentUser.uid,
+        contextLabel: 'a comment',
+      });
+      if (parentId) {
+        const parentComment = (post.comments || []).find((c) => c.id === parentId);
+        const parentAuthorUid = parentComment?.authorDrupalUid || parentComment?.uid || null;
+        if (
+          parentAuthorUid &&
+          String(parentAuthorUid) !== String(post.authorDrupalUid || '') &&
+          String(parentComment?.author || '').toLowerCase() !== String(currentUser.name || '').toLowerCase()
+        ) {
+          sendNotification(
+            'create_comment_author_node_post',
+            `${currentUser.name} replied to your comment: "${text.length > 30 ? text.substring(0, 30) + '...' : text}"`,
+            parentAuthorUid
+          );
+        }
       }
-    }
+    };
+
+    const rollbackTempComment = () => {
+      setPosts(prev => prev.map(p => p.id === postId ? {
+        ...p, commentsCount: Math.max(0, p.commentsCount - 1),
+        comments: (p.comments || []).filter(c => c.id !== tempCommentId)
+      } : p));
+    };
 
     if (post.apiType) {
       try {
         const tokenRes = await fetch(`${getApiUrl()}/session/token`, { credentials: 'include' });
         const csrfToken = await tokenRes.text();
-        const relationships = {
-          entity_id: { data: { type: post.apiType, id: postId } }
-        };
-        if (parentId) {
-          relationships.pid = { data: { type: 'comment--post_comment', id: parentId } };
-        }
-        const body = {
-          data: {
-            type: 'comment--post_comment',
-            attributes: {
-              field_comment_body: { value: text.trim(), format: 'basic_html' },
-              entity_type: 'post',
-              field_name: 'field_post_comments'
-            },
-            relationships
+
+        const postCommentForBundle = async (entityBundle) => {
+          const relationships = {
+            entity_id: { data: { type: entityBundle, id: postId } }
+          };
+          if (parentId) {
+            relationships.pid = { data: { type: 'comment--post_comment', id: parentId } };
           }
+          const body = {
+            data: {
+              type: 'comment--post_comment',
+              attributes: {
+                field_comment_body: { value: text.trim(), format: 'basic_html' },
+                entity_type: 'post',
+                field_name: 'field_post_comments'
+              },
+              relationships
+            }
+          };
+          return fetch(`${getApiUrl()}/jsonapi/comment/post_comment`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/vnd.api+json',
+              'Accept': 'application/vnd.api+json',
+              'X-CSRF-Token': csrfToken
+            },
+            body: JSON.stringify(body)
+          });
         };
-        const res = await fetch(`${getApiUrl()}/jsonapi/comment/post_comment`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/vnd.api+json',
-            'Accept': 'application/vnd.api+json',
-            'X-CSRF-Token': csrfToken
-          },
-          body: JSON.stringify(body)
-        });
+
+        let res = await postCommentForBundle(post.apiType);
+        let errData = !res.ok ? await res.json().catch(() => null) : null;
+        let errMsg = errData?.errors?.[0]?.detail || res.statusText || '';
+
+        if (!res.ok && /could not be found/i.test(errMsg)) {
+          const altType = post.apiType === 'post--post' ? 'post--photo' : 'post--post';
+          const altRes = await postCommentForBundle(altType);
+          if (altRes.ok) {
+            res = altRes;
+            errData = null;
+            errMsg = '';
+          }
+        }
+
         if (!res.ok) {
-          const errData = await res.json().catch(() => null);
-          const errMsg = errData?.errors?.[0]?.detail || res.statusText || 'Forbidden/Access Denied';
-          showToast(`Backend Sync Failed: ${errMsg}`);
-          setPosts(prev => prev.map(p => p.id === postId ? {
-            ...p, commentsCount: Math.max(0, p.commentsCount - 1),
-            comments: p.comments.filter(c => c.id !== tempCommentId)
-          } : p));
+          rollbackTempComment();
+          if (/could not be found/i.test(errMsg)) {
+            showToast('This post is no longer available. Refreshing feed…');
+            setFeedReloadKey((k) => k + 1);
+          } else {
+            showToast(`Backend Sync Failed: ${errMsg || 'Forbidden/Access Denied'}`);
+          }
         } else {
           const json = await res.json();
           const realCommentId = json.data?.id;
@@ -1308,13 +1343,15 @@ const apiPeople = usrJson.data
               comments: p.comments.map(c => c.id === tempCommentId ? { ...c, id: realCommentId } : c)
             } : p));
           }
+          emitCommentSideEffects();
         }
       } catch (e) {
         console.error('Comment API failed', e);
-        showToast('Backend Offline: Comment saved locally only.');
+        rollbackTempComment();
+        showToast('Could not save comment. Check your connection and try again.');
       }
     } else {
-      showToast('Local Post: Comment saved in browser session only.');
+      emitCommentSideEffects();
     }
   };
 
@@ -1329,7 +1366,7 @@ const apiPeople = usrJson.data
         />
         <div style={{ backgroundColor: depth > 0 ? C.primarySoft : '#f8fbff', padding: '8px 12px', borderRadius: '10px', flex: 1, borderLeft: depth > 0 ? `3px solid ${C.primarySoft}` : 'none' }}>
           <span style={{ fontWeight: 800, fontSize: '12px', display: 'block' }}>{comment.author}</span>
-          <span style={{ fontSize: '13px', color: '#334155' }}>{renderContentWithTags(comment.text)}</span>
+          <div style={{ fontSize: '13px', color: '#334155', marginTop: '2px', lineHeight: 1.45, wordBreak: 'break-word' }}>{renderContentWithTags(comment.text)}</div>
           <button
             type="button"
             onClick={() => {
@@ -1559,79 +1596,98 @@ const apiPeople = usrJson.data
       <div style={{ ...S.pageGrid, gridTemplateColumns: isMobile ? '1fr' : '1fr 360px', gap: isMobile ? '16px' : '24px' }}>
         {/* CENTER */}
         <div style={S.centerCol}>
-          <div style={S.hero}>
-            <div>
-              <div style={S.heroKicker}>Good Morning, {currentUser.name.split(' ')[0]}!</div>
-              <h1 style={S.heroTitle}>Welcome back! Let&apos;s make today productive and impactful.</h1>
-              <div style={S.heroDate}>
-                {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
-              </div>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.9 }}>
-              <Globe size={72} color="#fff" strokeWidth={1.2} />
-            </div>
-          </div>
-
-          {/* Composer */}
-          <div style={S.card}>
-            <div style={{ display: 'flex', gap: '14px', alignItems: 'center', marginBottom: '14px' }}>
-              {currentUser.avatar ? (
-                <SafeAvatar
-                  src={currentUser.avatar}
-                  alt={currentUser.name}
-                  style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
-                  fallback={<div style={S.avatarBlue}>{currentUser.initials}</div>}
-                />
-              ) : (
-                <div style={S.avatarBlue}>{currentUser.initials}</div>
-              )}
-              <input value={newPostText} onChange={(e) => setNewPostText(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handlePublishPost(e)}
-                placeholder="Share an update with your team..." style={S.composerInput} />
-            </div>
-            <div style={S.composerActions}>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                <button type="button" onClick={() => setShowMediaModal(true)} style={S.chip}><Image size={14} style={{ marginRight: '5px' }} />Photo / Video</button>
-                <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><Smile size={14} style={{ marginRight: '5px' }} />Feeling / Activity</button>
-                <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><MapPin size={14} style={{ marginRight: '5px' }} />Check-in</button>
-                <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><UserPlus size={14} style={{ marginRight: '5px' }} />Tag People</button>
-              </div>
-              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <div style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    onClick={() => setIsVisibilityMenuOpen(!isVisibilityMenuOpen)}
-                    style={{
-                      padding: '8px 16px', borderRadius: '20px', border: `1px solid ${C.border}`,
-                      backgroundColor: C.primarySoft, fontSize: '13px', fontWeight: 600,
-                      color: C.heading, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px'
-                    }}
-                  >
-                    {postVisibility === '1' ? <Globe size={14} color={C.primary} /> : <Users size={14} color={C.primary} />}
-                    <span>{postVisibility === '1' ? 'Public' : 'Followers'}</span>
-                    <ChevronDown size={14} color={C.muted} />
-                  </button>
-                  {isVisibilityMenuOpen && (
-                    <div style={{
-                      position: 'absolute', bottom: '100%', left: '0', marginBottom: '8px',
-                      backgroundColor: '#fff', border: `1px solid ${C.border}`, borderRadius: '12px',
-                      boxShadow: '0 10px 25px rgba(0,0,0,0.1)', overflow: 'hidden', minWidth: '180px', zIndex: 100
-                    }}>
-                      <div onClick={() => { setPostVisibility('1'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', borderBottom: `1px solid ${C.borderLight}`, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '1' ? 700 : 500, backgroundColor: postVisibility === '1' ? C.primarySoft : '#fff', color: C.heading }}><Globe size={15} /> Public</div>
-                      <div onClick={() => { setPostVisibility('3'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '3' ? 700 : 500, backgroundColor: postVisibility === '3' ? C.primarySoft : '#fff', color: C.heading }}><Users size={15} /> Followers</div>
-                    </div>
-                  )}
+          {activeTopicKey ? (
+            <div style={{ ...S.card, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <Link
+                  href="/home"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 12px', borderRadius: '10px', border: `1px solid ${C.border}`, backgroundColor: C.bg, color: C.heading, textDecoration: 'none', fontSize: '13px', fontWeight: 700 }}
+                >
+                  <ArrowLeft size={15} /> Back to Feed
+                </Link>
+                <div>
+                  <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 800, color: C.heading }}>#{rawTopicParam}</h1>
+                  <div style={{ fontSize: '12px', color: C.muted, fontWeight: 500 }}>Posts tagged with #{rawTopicParam}</div>
                 </div>
-                <button
-  type="button"
-  onClick={handlePublishPost}
-  style={S.postBtn}
->
-  Post
-</button>
               </div>
             </div>
-          </div>
+          ) : (
+            <>
+              <div style={S.hero}>
+                <div>
+                  <div style={S.heroKicker}>Good Morning, {currentUser.name.split(' ')[0]}!</div>
+                  <h1 style={S.heroTitle}>Welcome back! Let&apos;s make today productive and impactful.</h1>
+                  <div style={S.heroDate}>
+                    {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.9 }}>
+                  <Globe size={72} color="#fff" strokeWidth={1.2} />
+                </div>
+              </div>
+
+              {/* Composer */}
+              <div style={S.card}>
+                <div style={{ display: 'flex', gap: '14px', alignItems: 'center', marginBottom: '14px' }}>
+                  {currentUser.avatar ? (
+                    <SafeAvatar
+                      src={currentUser.avatar}
+                      alt={currentUser.name}
+                      style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                      fallback={<div style={S.avatarBlue}>{currentUser.initials}</div>}
+                    />
+                  ) : (
+                    <div style={S.avatarBlue}>{currentUser.initials}</div>
+                  )}
+                  <MentionInput value={newPostText} onChange={(e) => setNewPostText(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handlePublishPost(e)}
+                    placeholder="Share an update with your team... (type @ to mention)" style={S.composerInput} />
+                </div>
+                <div style={S.composerActions}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button type="button" onClick={() => setShowMediaModal(true)} style={S.chip}><Image size={14} style={{ marginRight: '5px' }} />Photo / Video</button>
+                    <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><Smile size={14} style={{ marginRight: '5px' }} />Feeling / Activity</button>
+                    <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><MapPin size={14} style={{ marginRight: '5px' }} />Check-in</button>
+                    <button type="button" style={S.chip} onClick={() => setNewPostText((t) => (t && !t.endsWith(' ') ? `${t} @` : `${t || ''}@`))}><UserPlus size={14} style={{ marginRight: '5px' }} />Tag People</button>
+                  </div>
+                  <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div style={{ position: 'relative' }}>
+                      <button
+                        type="button"
+                        onClick={() => setIsVisibilityMenuOpen(!isVisibilityMenuOpen)}
+                        style={{
+                          padding: '8px 16px', borderRadius: '20px', border: `1px solid ${C.border}`,
+                          backgroundColor: C.primarySoft, fontSize: '13px', fontWeight: 600,
+                          color: C.heading, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px'
+                        }}
+                      >
+                        {postVisibility === '1' ? <Globe size={14} color={C.primary} /> : <Users size={14} color={C.primary} />}
+                        <span>{postVisibility === '1' ? 'Public' : 'Followers'}</span>
+                        <ChevronDown size={14} color={C.muted} />
+                      </button>
+                      {isVisibilityMenuOpen && (
+                        <div style={{
+                          position: 'absolute', bottom: '100%', left: '0', marginBottom: '8px',
+                          backgroundColor: '#fff', border: `1px solid ${C.border}`, borderRadius: '12px',
+                          boxShadow: '0 10px 25px rgba(0,0,0,0.1)', overflow: 'hidden', minWidth: '180px', zIndex: 100
+                        }}>
+                          <div onClick={() => { setPostVisibility('1'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', borderBottom: `1px solid ${C.borderLight}`, display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '1' ? 700 : 500, backgroundColor: postVisibility === '1' ? C.primarySoft : '#fff', color: C.heading }}><Globe size={15} /> Public</div>
+                          <div onClick={() => { setPostVisibility('3'); setIsVisibilityMenuOpen(false); }} style={{ padding: '12px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px', fontWeight: postVisibility === '3' ? 700 : 500, backgroundColor: postVisibility === '3' ? C.primarySoft : '#fff', color: C.heading }}><Users size={15} /> Followers</div>
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handlePublishPost}
+                      style={S.postBtn}
+                    >
+                      Post
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
 
           {/* Posts — ONLY real database posts now */}
           {loadingInitial && (
@@ -1656,21 +1712,30 @@ const apiPeople = usrJson.data
               ...(feedContextRef.current?.followingSet || {}),
               ...followingPeople,
             };
-            const visiblePosts = posts.filter((post) =>
-              canViewFeedPost(post, currentUser, activeFollowMap)
-            );
+            const visiblePosts = posts.filter((post) => {
+              if (!canViewFeedPost(post, currentUser, activeFollowMap)) return false;
+              if (activeTopicKey) {
+                return extractPostHashtags(post?.content || '').some(([k]) => k === activeTopicKey);
+              }
+              return true;
+            });
             if (!loadingInitial && visiblePosts.length === 0) {
               return (
                 <div style={{ ...S.card, textAlign: 'center', padding: '40px 20px', color: C.muted }}>
                   <div style={{ fontSize: '36px', marginBottom: '8px' }}>📰</div>
-                  <div style={{ fontWeight: 700, color: C.heading }}>No posts yet</div>
-                  <div style={{ fontSize: '13px', marginTop: '4px' }}>Be the first to share something!</div>
+                  <div style={{ fontWeight: 700, color: C.heading }}>
+                    {activeTopicKey ? `No posts found for #${rawTopicParam}` : 'No posts yet'}
+                  </div>
+                  <div style={{ fontSize: '13px', marginTop: '4px' }}>
+                    {activeTopicKey ? 'Try another trending topic or return to all posts.' : 'Be the first to share something!'}
+                  </div>
                 </div>
               );
             }
             return visiblePosts.map((post) => (
             <article
               key={post.id}
+              id={`post-${post.id}`}
               style={S.card}
               onDoubleClick={(e) => {
                 if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT' || e.target.tagName === 'A' || e.target.tagName === 'TEXTAREA') return;
@@ -1755,7 +1820,7 @@ const apiPeople = usrJson.data
               )}
               {editPostId === post.id ? (
                 <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <textarea value={editPostText} onChange={(e) => setEditPostText(e.target.value)} style={{ width: '100%', minHeight: '60px', borderRadius: '8px', border: `1px solid ${C.borderLight}`, padding: '8px' }} />
+                  <MentionInput multiline value={editPostText} onChange={(e) => setEditPostText(e.target.value)} style={{ width: '100%', minHeight: '60px', borderRadius: '8px', border: `1px solid ${C.borderLight}`, padding: '8px' }} />
                   <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
                     <button onClick={() => setEditPostId(null)} style={{ padding: '6px 12px', borderRadius: '8px', border: `1px solid ${C.borderLight}`, backgroundColor: '#fff', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>Cancel</button>
                     <button onClick={() => handleEditPostSubmit(post.id)} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: G.brand, color: '#fff', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>Save</button>
@@ -1909,10 +1974,11 @@ const apiPeople = usrJson.data
                     </div>
                   )}
                   <div style={{ display: 'flex', gap: '8px' }}>
-                    <input value={commentInputs[post.id] || ''}
+                    <MentionInput value={commentInputs[post.id] || ''}
                       onChange={(e) => setCommentInputs({ ...commentInputs, [post.id]: e.target.value })}
                       onKeyDown={(e) => e.key === 'Enter' && handleAddComment(post.id)}
-                      placeholder={replyTo?.postId === post.id ? `Reply to ${replyTo.author}...` : 'Write a comment...'}
+                      dropdownPlacement="top"
+                      placeholder={replyTo?.postId === post.id ? `Reply to ${replyTo.author}...` : 'Write a comment... (@ to mention)'}
                       style={S.textInput} />
                     <button onClick={() => handleAddComment(post.id)} style={S.postBtn}>
                       {replyTo?.postId === post.id ? 'Reply' : 'Send'}
@@ -1952,25 +2018,40 @@ const apiPeople = usrJson.data
                   </div>
                 );
               }
-              return trendingTopics.map((t, idx, arr) => (
-                <div
-                  key={t.key}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    padding: '12px 0',
-                    borderBottom: idx < arr.length - 1 ? `1px solid ${C.borderLight}` : 'none',
-                    fontSize: '14px',
-                    fontWeight: 600,
-                    color: C.heading,
-                  }}
-                >
-                  <span>{t.tag}</span>
-                  <span style={{ color: C.muted, fontWeight: 500 }}>
-                    {t.count} {t.count === 1 ? 'post' : 'posts'}
-                  </span>
-                </div>
-              ));
+              return trendingTopics.map((t, idx, arr) => {
+                const isSelectedTopic = activeTopicKey === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => {
+                      const slug = t.tag.replace(/^#/, '');
+                      router.push(isSelectedTopic ? '/home' : `/home?topic=${encodeURIComponent(slug)}`);
+                    }}
+                    style={{
+                      width: '100%',
+                      background: isSelectedTopic ? C.primarySoft : 'transparent',
+                      border: 'none',
+                      borderBottom: idx < arr.length - 1 ? `1px solid ${C.borderLight}` : 'none',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '12px 8px',
+                      fontSize: '14px',
+                      fontWeight: isSelectedTopic ? 700 : 600,
+                      color: C.heading,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <span style={{ color: C.primary }}>{t.tag}</span>
+                    <span style={{ color: C.muted, fontWeight: 500 }}>
+                      {t.count} {t.count === 1 ? 'post' : 'posts'}
+                    </span>
+                  </button>
+                );
+              });
             })()}
           </div>
 
@@ -2110,6 +2191,14 @@ const apiPeople = usrJson.data
         totalCount={likesModal?.totalCount || 0}
       />
     </AppShell>
+  );
+}
+
+export default function MainMasterSocialFrontend() {
+  return (
+    <Suspense fallback={<div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b' }}>Loading feed...</div>}>
+      <MainMasterSocialFrontendContent />
+    </Suspense>
   );
 }
 

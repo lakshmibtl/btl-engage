@@ -36,6 +36,43 @@ async function getCsrfToken() {
   return (await res.text()).trim();
 }
 
+function UserAvatar({ src, name, size = 74 }) {
+  const [failed, setFailed] = useState(false);
+  const initials = String(name || '?').trim().substring(0, 2).toUpperCase() || '?';
+  return (
+    <div style={{ ...S.avatarWrap, width: `${size + 6}px`, height: `${size + 6}px` }}>
+      <div
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+          borderRadius: '50%',
+          background: G.brand,
+          color: '#ffffff',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: `${Math.round(size * 0.34)}px`,
+          fontWeight: 800,
+          overflow: 'hidden',
+          border: `3px solid ${C.card}`,
+          boxSizing: 'border-box',
+        }}
+      >
+        {initials}
+        {src && !failed && (
+          <img
+            src={src}
+            alt={name}
+            onError={() => setFailed(true)}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function UsersDirectoryPage() {
   const { isMobile } = useResponsive();
   const [currentUser, setCurrentUser] = useState({ name: '', username: '', uid: null, uuid: null, role: 'Member', initials: '?' });
@@ -750,9 +787,7 @@ export default function UsersDirectoryPage() {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '24px' }}>
-                <div style={S.avatarWrap}>
-                  <img src={selectedUser.avatar} alt={selectedUser.name} style={S.avatar} />
-                </div>
+                <UserAvatar src={selectedUser.avatar} name={selectedUser.displayName || selectedUser.name} size={74} />
                 <strong style={{ ...S.userName, marginTop: '16px', textAlign: 'center' }}>{selectedUser.displayName || selectedUser.name}</strong>
                 <span style={S.userEmail}>{selectedUser.email}</span>
                 {selectedUser.uid != null && <span style={S.userMeta}>Employee ID: #{selectedUser.uid}</span>}
@@ -1099,9 +1134,7 @@ export default function UsersDirectoryPage() {
                   style={{ ...S.userCard, cursor: 'pointer' }}
                 >
                   <div style={S.cardHeader}>
-                    <div style={S.avatarWrap}>
-                      <img src={usr.avatar} alt={usr.name} style={S.avatar} />
-                    </div>
+                    <UserAvatar src={usr.avatar} name={usr.displayName || usr.name} size={74} />
                     <div style={{ textAlign: 'center', marginTop: '16px' }}>
                       <strong style={S.userName}>{usr.displayName || usr.name}</strong>
                       <span style={S.userEmail}>{usr.email}</span>

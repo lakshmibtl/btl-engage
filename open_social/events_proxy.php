@@ -44,6 +44,9 @@ function events_proxy_map_node(\Drupal\node\NodeInterface $node, array $overlayR
 
   $owner = method_exists($node, 'getOwner') ? $node->getOwner() : NULL;
   $uuid = $node->uuid();
+  $attendees = isset($overlayRow['attendees']) && is_array($overlayRow['attendees'])
+    ? array_values($overlayRow['attendees'])
+    : [];
   return [
     'id' => $uuid,
     'uuid' => $uuid,
@@ -60,6 +63,8 @@ function events_proxy_map_node(\Drupal\node\NodeInterface $node, array $overlayR
     'organizer' => $overlayRow['organizer'] ?? NULL,
     'tag' => $overlayRow['tag'] ?? NULL,
     'imageUrl' => $overlayRow['imageUrl'] ?? NULL,
+    'attendees' => $attendees,
+    'attendeeCount' => count($attendees),
     'attributes' => [
       'title' => $node->label(),
       'body' => ['value' => $body],
@@ -166,6 +171,65 @@ try {
   }
 
   if ($method === 'POST') {
+    $rsvpAction = strtolower(trim((string) ($_GET['action'] ?? $payload['action'] ?? '')));
+    if ($rsvpAction === 'rsvp') {
+      $eid = $id ?: ($payload['id'] ?? $payload['uuid'] ?? NULL);
+      if (!$eid) {
+        openserver_json(['error' => 'Missing event id'], 400);
+      }
+      $storage = \Drupal::entityTypeManager()->getStorage('node');
+      $nodes = $storage->loadByProperties(['uuid' => $eid, 'type' => 'event']);
+      $node = $nodes ? reset($nodes) : NULL;
+      if (!$node && ctype_digit((string) $eid)) {
+        $node = $storage->load((int) $eid);
+      }
+      if (!$node || $node->bundle() !== 'event') {
+        openserver_json(['error' => 'Event not found'], 404);
+      }
+      $uuid = $node->uuid();
+      $row = events_proxy_overlay_get($overlay, $uuid);
+      $list = isset($row['attendees']) && is_array($row['attendees']) ? array_values($row['attendees']) : [];
+
+      $meUid = (int) $account->id();
+      $meUsername = (string) $account->getAccountName();
+      $meName = (string) $account->getDisplayName();
+      $foundIdx = -1;
+      foreach ($list as $idx => $att) {
+        if (!is_array($att)) {
+          continue;
+        }
+        $aUid = (int) ($att['uid'] ?? 0);
+        $aUser = (string) ($att['username'] ?? '');
+        if (($meUid > 0 && $aUid === $meUid) || ($meUsername !== '' && strcasecmp($aUser, $meUsername) === 0)) {
+          $foundIdx = $idx;
+          break;
+        }
+      }
+
+      $goingNow = FALSE;
+      if ($foundIdx >= 0) {
+        array_splice($list, $foundIdx, 1);
+        $goingNow = FALSE;
+      } else {
+        $list[] = [
+          'uid' => $meUid,
+          'username' => $meUsername,
+          'name' => $meName ?: $meUsername,
+        ];
+        $goingNow = TRUE;
+      }
+
+      $row['attendees'] = array_values($list);
+      $overlay[$uuid] = $row;
+      openserver_kv_set($COLLECTION, $OVERLAY_KEY, $overlay);
+
+      openserver_json([
+        'status' => 'success',
+        'going' => $goingNow,
+        'data' => events_proxy_map_node($node, $row),
+      ]);
+    }
+
     $attrs = events_proxy_extract_attrs($payload);
     if ($attrs['title'] === '') {
       openserver_json(['error' => 'Title is required'], 400);
@@ -229,6 +293,7 @@ try {
       'tag' => $attrs['tag'] ?? ($prev['tag'] ?? NULL),
       'imageUrl' => $attrs['imageUrl'] ?? ($prev['imageUrl'] ?? NULL),
       'location' => $attrs['location'] !== '' ? $attrs['location'] : ($prev['location'] ?? NULL),
+      'attendees' => $prev['attendees'] ?? NULL,
     ], static fn($v) => $v !== NULL && $v !== '');
     openserver_kv_set($COLLECTION, $OVERLAY_KEY, $overlay);
     openserver_json([

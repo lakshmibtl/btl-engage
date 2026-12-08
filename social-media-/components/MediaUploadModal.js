@@ -16,6 +16,7 @@ import {
 } from '../lib/postMedia';
 import { getApiUrl } from '../lib/config';
 import useResponsive from '../lib/useResponsive';
+import MentionInput from './MentionInput';
 
 const PREPARE_MS = 20_000;
 const SUCCESS_MS = 900;
@@ -1294,12 +1295,14 @@ export default function MediaUploadModal({
                 >
                   Caption
                 </label>
-                <textarea
+                <MentionInput
+                  multiline
                   value={caption}
                   onChange={(e) => setCaption(e.target.value)}
-                  placeholder="Write a caption…"
+                  placeholder="Write a caption… (@ to mention)"
                   disabled={sharing}
                   rows={3}
+                  dropdownPlacement="top"
                   style={{
                     width: '100%',
                     boxSizing: 'border-box',

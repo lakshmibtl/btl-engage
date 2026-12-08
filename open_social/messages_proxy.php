@@ -1,7 +1,7 @@
 <?php
 
 require_once __DIR__ . '/openserver_bootstrap.php';
-openserver_cors('GET, POST, OPTIONS');
+openserver_cors('GET, POST, PATCH, DELETE, OPTIONS');
 
 // Bootstrap Drupal
 use Drupal\Core\DrupalKernel;
@@ -228,9 +228,243 @@ if ($method === 'GET') {
     }
 }
 
-// POST Actions
-if ($method === 'POST') {
+// POST / PATCH / DELETE Actions
+if ($method === 'POST' || $method === 'PATCH' || $method === 'DELETE') {
     $input = json_decode(file_get_contents('php://input'), true) ?? [];
+    if ($action === '' && $method === 'PATCH') {
+        $action = 'edit_message';
+    } elseif ($action === '' && $method === 'DELETE') {
+        $action = 'delete_message';
+    }
+
+    // ACTION: Edit message
+    if ($action === 'edit_message') {
+        try {
+            $account = \Drupal::currentUser();
+            if (!$account || !$account->isAuthenticated()) {
+                http_response_code(401);
+                echo json_encode(['errors' => [['title' => 'Unauthorized', 'detail' => 'Authentication required']]]);
+                exit;
+            }
+
+            $msgId = $_GET['id'] ?? $input['id'] ?? $input['data']['id'] ?? null;
+            $newText = trim((string) ($input['text'] ?? $input['message'] ?? $input['data']['attributes']['message']['value'] ?? ''));
+
+            if (!$msgId || !is_numeric($msgId)) {
+                http_response_code(400);
+                echo json_encode(['errors' => [['title' => 'Missing parameter', 'detail' => 'Message ID is required']]]);
+                exit;
+            }
+            if ($newText === '') {
+                http_response_code(400);
+                echo json_encode(['errors' => [['title' => 'Invalid message', 'detail' => 'Message text cannot be empty']]]);
+                exit;
+            }
+
+            $msg_storage = \Drupal::entityTypeManager()->getStorage('private_message');
+            $msg = $msg_storage->load((int) $msgId);
+            if (!$msg) {
+                http_response_code(404);
+                echo json_encode(['errors' => [['title' => 'Not found', 'detail' => 'Message not found']]]);
+                exit;
+            }
+
+            $actingUid = (int) $account->id();
+            $ownerUid = (int) $msg->getOwnerId();
+            $isAdmin = $account->hasRole('administrator') || $account->hasPermission('administer private messages');
+            if ($ownerUid !== $actingUid && !$isAdmin) {
+                http_response_code(403);
+                echo json_encode(['errors' => [['title' => 'Forbidden', 'detail' => 'You can only edit your own messages']]]);
+                exit;
+            }
+
+            $msg->set('message', [
+                'value' => $newText,
+                'format' => 'basic_html',
+            ]);
+            $msg->save();
+
+            echo json_encode([
+                'status' => 'updated',
+                'data' => [
+                    'type' => 'private_message--private_message',
+                    'id' => (string) $msg->id(),
+                    'text' => $newText,
+                ],
+            ]);
+            exit;
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['errors' => [['title' => 'Edit Message Error', 'detail' => $e->getMessage()]]]);
+            exit;
+        }
+    }
+
+    // ACTION: Delete message
+    if ($action === 'delete_message') {
+        try {
+            $account = \Drupal::currentUser();
+            if (!$account || !$account->isAuthenticated()) {
+                http_response_code(401);
+                echo json_encode(['errors' => [['title' => 'Unauthorized', 'detail' => 'Authentication required']]]);
+                exit;
+            }
+
+            $msgId = $_GET['id'] ?? $input['id'] ?? $input['data']['id'] ?? null;
+            $threadId = $_GET['thread_id'] ?? $input['thread_id'] ?? null;
+
+            if (!$msgId || !is_numeric($msgId)) {
+                http_response_code(400);
+                echo json_encode(['errors' => [['title' => 'Missing parameter', 'detail' => 'Message ID is required']]]);
+                exit;
+            }
+
+            $msg_storage = \Drupal::entityTypeManager()->getStorage('private_message');
+            $msg = $msg_storage->load((int) $msgId);
+            if (!$msg) {
+                http_response_code(404);
+                echo json_encode(['errors' => [['title' => 'Not found', 'detail' => 'Message not found']]]);
+                exit;
+            }
+
+            $actingUid = (int) $account->id();
+            $ownerUid = (int) $msg->getOwnerId();
+            $isAdmin = $account->hasRole('administrator') || $account->hasPermission('administer private messages');
+            if ($ownerUid !== $actingUid && !$isAdmin) {
+                http_response_code(403);
+                echo json_encode(['errors' => [['title' => 'Forbidden', 'detail' => 'You can only delete your own messages']]]);
+                exit;
+            }
+
+            // Detach message reference from any private_message_thread so thread loads cleanly.
+            $thread_storage = \Drupal::entityTypeManager()->getStorage('private_message_thread');
+            $tids = [];
+            if ($threadId && is_numeric($threadId)) {
+                $tids[] = (int) $threadId;
+            } else {
+                $tids = $thread_storage->getQuery()
+                    ->condition('private_messages', (int) $msgId)
+                    ->accessCheck(FALSE)
+                    ->execute();
+            }
+            if (!empty($tids)) {
+                $threads = $thread_storage->loadMultiple($tids);
+                foreach ($threads as $thread) {
+                    $items = $thread->get('private_messages');
+                    $changed = FALSE;
+                    for ($idx = count($items) - 1; $idx >= 0; $idx--) {
+                        if ((int) ($items->get($idx)->target_id ?? 0) === (int) $msgId) {
+                            $items->removeItem($idx);
+                            $changed = TRUE;
+                        }
+                    }
+                    if ($changed) {
+                        $thread->set('updated', time());
+                        $thread->save();
+                    }
+                }
+            }
+
+            $msg->delete();
+
+            echo json_encode([
+                'status' => 'deleted',
+                'id' => (string) $msgId,
+            ]);
+            exit;
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['errors' => [['title' => 'Delete Message Error', 'detail' => $e->getMessage()]]]);
+            exit;
+        }
+    }
+
+    // ACTION: Delete thread / conversation
+    if ($action === 'delete_thread') {
+        try {
+            $account = \Drupal::currentUser();
+            if (!$account || !$account->isAuthenticated()) {
+                http_response_code(401);
+                echo json_encode(['errors' => [['title' => 'Unauthorized', 'detail' => 'Authentication required']]]);
+                exit;
+            }
+
+            $actingUid = (int) $account->id();
+            $isAdmin = $account->hasRole('administrator') || $account->hasPermission('administer private messages');
+            $thread_storage = \Drupal::entityTypeManager()->getStorage('private_message_thread');
+            $msg_storage = \Drupal::entityTypeManager()->getStorage('private_message');
+
+            $tids = [];
+            if (!empty($input['thread_ids']) && is_array($input['thread_ids'])) {
+                foreach ($input['thread_ids'] as $tid) {
+                    if (is_numeric($tid)) $tids[] = (int) $tid;
+                }
+            }
+            $singleTid = $_GET['thread_id'] ?? $input['thread_id'] ?? null;
+            if ($singleTid && is_numeric($singleTid)) {
+                $tids[] = (int) $singleTid;
+            }
+            if (empty($tids)) {
+                $recipientUid = resolve_uid($input['recipient_id'] ?? null);
+                if ($recipientUid) {
+                    $found = $thread_storage->getQuery()
+                        ->condition('members', $actingUid)
+                        ->condition('members', $recipientUid)
+                        ->accessCheck(FALSE)
+                        ->execute();
+                    foreach ($found as $tid) {
+                        $tids[] = (int) $tid;
+                    }
+                }
+            }
+            $tids = array_values(array_unique(array_filter($tids)));
+
+            if (empty($tids)) {
+                http_response_code(400);
+                echo json_encode(['errors' => [['title' => 'Missing parameter', 'detail' => 'thread_id is required']]]);
+                exit;
+            }
+
+            $deletedIds = [];
+            foreach ($thread_storage->loadMultiple($tids) as $thread) {
+                $isMember = FALSE;
+                foreach ($thread->get('members') as $m) {
+                    if ($m->entity && (int) $m->entity->id() === $actingUid) {
+                        $isMember = TRUE;
+                        break;
+                    }
+                }
+                if (!$isMember && !$isAdmin) {
+                    continue;
+                }
+
+                $msgIdsToDelete = [];
+                foreach ($thread->get('private_messages') as $pm) {
+                    if ($pm->target_id) {
+                        $msgIdsToDelete[] = (int) $pm->target_id;
+                    }
+                }
+                $deletedIds[] = (string) $thread->id();
+                $thread->delete();
+                if (!empty($msgIdsToDelete)) {
+                    $msgEntities = $msg_storage->loadMultiple($msgIdsToDelete);
+                    if (!empty($msgEntities)) {
+                        $msg_storage->delete($msgEntities);
+                    }
+                }
+            }
+
+            echo json_encode([
+                'status' => 'deleted',
+                'thread_ids' => $deletedIds,
+            ]);
+            exit;
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['errors' => [['title' => 'Delete Thread Error', 'detail' => $e->getMessage()]]]);
+            exit;
+        }
+    }
 
     // ACTION: Create thread
     if ($action === 'create_thread') {

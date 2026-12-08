@@ -9,6 +9,8 @@ import { getApiUrl } from '../../lib/config';
 import { toast, apiErrorMessage } from '../../lib/toast';
 import { fetchCurrentSessionUser } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
+import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
+import MentionInput from '../../components/MentionInput';
 
 export default function RecognitionPage() {
   const { isMobile } = useResponsive();
@@ -247,6 +249,12 @@ liked_by: [],
       const saved = json?.data || createdRec;
       saveRecognitionsState([saved, ...recognitions]);
       toast.success('Recognition saved');
+      notifyMentionedUsers({
+        text: message.trim(),
+        actorName: currentUser.name,
+        actorUid: currentUser.uid,
+        contextLabel: 'a recognition badge',
+      });
     } catch (err) {
       console.error('Send recognition error:', err);
       toast.error(err.message || 'Could not save recognition');
@@ -515,7 +523,7 @@ liked_by: [],
 
             <div style={{ marginBottom: '16px' }}>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#5b5394', marginBottom: '6px' }}>Recognition Message</label>
-              <textarea placeholder="Describe why you are recognizing this team member..." value={message} onChange={(e) => { setMessage(e.target.value); clearError('message'); }} rows={3}
+              <MentionInput multiline placeholder="Describe why you are recognizing this team member... (@ to mention)" value={message} onChange={(e) => { setMessage(e.target.value); clearError('message'); }} rows={3}
                 style={{ width: '100%', backgroundColor: '#fff', border: `1px solid ${errors.message ? '#dc2626' : C.faint}`, borderRadius: '10px', padding: '10px 14px', fontSize: '13px', color: C.heading, outline: 'none', boxSizing: 'border-box', fontFamily: 'inherit' }} required />
               {errors.message && <span style={{ display: 'block', fontSize: '11px', color: '#dc2626', fontWeight: 600, marginTop: '4px' }}>{errors.message}</span>}
             </div>
@@ -635,7 +643,8 @@ liked_by: [],
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#5b5394', marginBottom: '5px' }}>Recognition Message</label>
-                        <textarea
+                        <MentionInput
+                          multiline
                           rows={3}
                           value={editMessage}
                           onChange={(e) => { setEditMessage(e.target.value); setEditErrors((prev) => ({ ...prev, message: undefined })); }}
@@ -692,7 +701,7 @@ liked_by: [],
                     </form>
                   ) : (
                     <p style={{ fontSize: '14px', color: C.text, lineHeight: 1.6, margin: 0, backgroundColor: '#faf8ff', padding: '14px', borderRadius: '12px', border: `1px solid ${C.borderLight}` }}>
-                      "{rec.message}"
+                      &ldquo;{renderMentionText(rec.message)}&rdquo;
                     </p>
                   )}
 

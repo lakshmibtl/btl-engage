@@ -5,10 +5,12 @@ import { useSearchParams } from 'next/navigation';
 import AppShell from '../../components/Appshell';
 import useResponsive from '../../lib/useResponsive';
 import { C, G, S, P } from '../../lib/theme';
-import { MessageCircle, Search, Phone, Settings, Send, ArrowLeft, Plus, Users } from 'lucide-react';
+import { MessageCircle, Search, Phone, Settings, Send, ArrowLeft, Plus, Users, Pencil, Trash2, Check, X } from 'lucide-react';
 import { getApiUrl, getRealtimeUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
+import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
+import MentionInput from '../../components/MentionInput';
 import { io } from 'socket.io-client';
 
 /* ---------- Helpers ---------- */
@@ -140,6 +142,10 @@ function PrivateMessagesContent() {
   const [activeConvId, setActiveConvId] = useState('');
   const [messages, setMessages] = useState([]);
   const [newMessageText, setNewMessageText] = useState('');
+  const [editingMsgId, setEditingMsgId] = useState(null);
+  const [editingMsgText, setEditingMsgText] = useState('');
+  const [msgActionBusy, setMsgActionBusy] = useState(null);
+  const [deletingConvId, setDeletingConvId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [toastMsg, setToastMsg] = useState('');
   const [allPeople, setAllPeople] = useState([]);
@@ -206,6 +212,7 @@ function PrivateMessagesContent() {
       return {
         id: 'conv-' + g.recipientId,
         threadId: latestThread?.id || null,
+        threadIds: g.threads.map((t) => t.id).filter(Boolean),
         recipient: g.recipient,
         recipientId: g.recipientId,
         role: 'Member',
@@ -255,8 +262,8 @@ function PrivateMessagesContent() {
         const active = convs.find((c) => c.id === activeId);
         if (active) {
           setMessages((prev) => {
-            const serverIds = new Set((active.msgs || []).map((m) => m.id));
-            const pendingLocal = prev.filter((m) => m.id && !serverIds.has(m.id));
+            const serverIds = new Set((active.msgs || []).map((m) => String(m.id)));
+            const pendingLocal = prev.filter((m) => m.id && m.pending && !serverIds.has(String(m.id)));
             return [...(active.msgs || []), ...pendingLocal];
           });
         }
@@ -700,6 +707,12 @@ function PrivateMessagesContent() {
         : c));
       setNewMessageText('');
       showToast('Message saved to database!');
+      notifyMentionedUsers({
+        text,
+        actorName: currentUser.name,
+        actorUid: currentUser.uid,
+        contextLabel: 'a direct message',
+      });
     } catch (err) {
       console.error(err);
       const msg = err.message || 'Unknown error';
@@ -708,6 +721,146 @@ function PrivateMessagesContent() {
       } else {
         showToast(`Message error: ${msg}`);
       }
+    }
+  };
+
+  const handleDeleteConversation = async (conv, e) => {
+    e?.stopPropagation?.();
+    if (!conv || deletingConvId) return;
+    if (!window.confirm(`Delete conversation with "${conv.recipient}"?`)) return;
+
+    const prevConvs = conversations;
+    const prevMessages = messages;
+    const prevActive = activeConvId;
+    setDeletingConvId(conv.id);
+
+    setConversations((prev) => prev.filter((c) => c.id !== conv.id));
+    if (activeConvId === conv.id) {
+      setActiveConvId('');
+      setMessages([]);
+      setViewChat(false);
+    }
+
+    if (!conv.threadId && (!conv.threadIds || conv.threadIds.length === 0)) {
+      setDeletingConvId(null);
+      showToast('Conversation removed');
+      return;
+    }
+
+    try {
+      await apiProxyWrite(`?action=delete_thread&thread_id=${encodeURIComponent(conv.threadId || '')}`, {
+        thread_id: conv.threadId || null,
+        thread_ids: conv.threadIds || (conv.threadId ? [conv.threadId] : []),
+        recipient_id: conv.recipientId || null,
+      });
+      showToast('Conversation deleted');
+    } catch (err) {
+      setConversations(prevConvs);
+      if (prevActive === conv.id) {
+        setActiveConvId(prevActive);
+        setMessages(prevMessages);
+      }
+      const detail = err?.message || 'Could not delete conversation';
+      if (/Unknown action/i.test(detail)) {
+        showToast('Delete failed: pull open_social/messages_proxy.php on server');
+      } else {
+        showToast(`Delete error: ${detail}`);
+      }
+    } finally {
+      setDeletingConvId(null);
+    }
+  };
+
+  const handleStartEditMessage = (msg) => {
+    setEditingMsgId(msg.id);
+    setEditingMsgText(asText(msg.text, ''));
+  };
+
+  const handleSaveEditMessage = async (e, msg) => {
+    e?.preventDefault();
+    const nextText = editingMsgText.trim();
+    if (!nextText || !msg?.id || msgActionBusy) return;
+    const prevMessages = messages;
+    const prevConvs = conversations;
+    setMsgActionBusy(msg.id);
+
+    setMessages((prev) => prev.map((m) => (String(m.id) === String(msg.id) ? { ...m, text: nextText } : m)));
+    setConversations((prev) =>
+      prev.map((c) => {
+        if (c.id !== activeConvId) return c;
+        const nextMsgs = (c.msgs || []).map((m) => (String(m.id) === String(msg.id) ? { ...m, text: nextText } : m));
+        return {
+          ...c,
+          msgs: nextMsgs,
+          lastMessage: nextMsgs.length ? nextMsgs[nextMsgs.length - 1].text : c.lastMessage,
+        };
+      })
+    );
+    setEditingMsgId(null);
+
+    try {
+      await apiProxyWrite(`?action=edit_message&id=${encodeURIComponent(msg.id)}`, {
+        id: msg.id,
+        text: nextText,
+      });
+      showToast('Message updated');
+    } catch (err) {
+      setMessages(prevMessages);
+      setConversations(prevConvs);
+      const detail = err?.message || 'Could not update message';
+      if (/Unknown action/i.test(detail)) {
+        showToast('Edit failed: pull open_social/messages_proxy.php on server');
+      } else {
+        showToast(`Edit error: ${detail}`);
+      }
+    } finally {
+      setMsgActionBusy(null);
+    }
+  };
+
+  const handleDeleteMessage = async (msg) => {
+    if (!msg?.id || msgActionBusy) return;
+    if (!window.confirm('Delete this message?')) return;
+    const conv = conversations.find((c) => c.id === activeConvId);
+    const prevMessages = messages;
+    const prevConvs = conversations;
+    setMsgActionBusy(msg.id);
+
+    setMessages((prev) => prev.filter((m) => String(m.id) !== String(msg.id)));
+    setConversations((prev) =>
+      prev.map((c) => {
+        if (c.id !== activeConvId) return c;
+        const nextMsgs = (c.msgs || []).filter((m) => String(m.id) !== String(msg.id));
+        return {
+          ...c,
+          msgs: nextMsgs,
+          lastMessage: nextMsgs.length ? nextMsgs[nextMsgs.length - 1].text : 'No messages yet',
+          time: nextMsgs.length ? nextMsgs[nextMsgs.length - 1].time : 'Now',
+        };
+      })
+    );
+    if (String(editingMsgId) === String(msg.id)) {
+      setEditingMsgId(null);
+      setEditingMsgText('');
+    }
+
+    try {
+      await apiProxyWrite(`?action=delete_message&id=${encodeURIComponent(msg.id)}`, {
+        id: msg.id,
+        thread_id: conv?.threadId || null,
+      });
+      showToast('Message deleted');
+    } catch (err) {
+      setMessages(prevMessages);
+      setConversations(prevConvs);
+      const detail = err?.message || 'Could not delete message';
+      if (/Unknown action/i.test(detail)) {
+        showToast('Delete failed: pull open_social/messages_proxy.php on server');
+      } else {
+        showToast(`Delete error: ${detail}`);
+      }
+    } finally {
+      setMsgActionBusy(null);
     }
   };
 
@@ -946,8 +1099,14 @@ function PrivateMessagesContent() {
               )}
               {conversations.map((conv) => {
                 const isSelected = activeConvId === conv.id;
+                const isDeletingConv = deletingConvId === conv.id;
                 return (
-                  <button key={conv.id} onClick={() => openConversation(conv)}
+                  <div
+                    key={conv.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openConversation(conv)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') openConversation(conv); }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '12px', padding: isMobile ? '12px 14px' : '16px 20px',
                       border: 'none', borderBottom: `1px solid ${C.borderLight}`,
@@ -959,16 +1118,38 @@ function PrivateMessagesContent() {
                   >
                     <Avatar src={conv.avatar} name={conv.recipient} online={conv.online} />
                     <div style={{ flex: 1, overflow: 'hidden' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <span style={{ fontWeight: 700, fontSize: '14px', color: C.heading }}>{conv.recipient}</span>
-                        <span style={{ fontSize: '11px', color: C.muted }}>{conv.time}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '6px' }}>
+                        <span style={{ fontWeight: 700, fontSize: '14px', color: C.heading, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{conv.recipient}</span>
+                        <span style={{ fontSize: '11px', color: C.muted, flexShrink: 0 }}>{conv.time}</span>
                       </div>
                       <p style={{ fontSize: '12px', color: C.muted, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{conv.lastMessage}</p>
                     </div>
                     {conv.unread > 0 && (
                       <span style={{ backgroundColor: C.primary, color: '#fff', fontSize: '10px', fontWeight: 800, borderRadius: '50%', width: '18px', height: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{conv.unread}</span>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      title={`Delete conversation with ${conv.recipient}`}
+                      aria-label={`Delete conversation with ${conv.recipient}`}
+                      disabled={isDeletingConv}
+                      onClick={(e) => handleDeleteConversation(conv, e)}
+                      style={{
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        color: C.danger || '#dc2626',
+                        padding: '6px',
+                        borderRadius: '8px',
+                        cursor: isDeletingConv ? 'not-allowed' : 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                        opacity: isDeletingConv ? 0.5 : 0.85,
+                      }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
                 );
               })}
             </div>
@@ -1053,36 +1234,97 @@ function PrivateMessagesContent() {
                       <span style={{ fontSize: '12px' }}>Start the conversation by typing below.</span>
                     </div>
                   )}
-                  {messages.map((msg) => (
-                    <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', alignItems: msg.isMe ? 'flex-end' : 'flex-start' }}>
-                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px', maxWidth: isMobile ? '84%' : '70%', flexDirection: msg.isMe ? 'row-reverse' : 'row' }}>
-                        {!msg.isMe && <Avatar name={activeConv.recipient} size={28} />}
-                        <div style={{
-                          padding: isMobile ? '10px 14px' : '12px 16px',
-                          borderRadius: msg.isMe ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
-                          background: msg.isMe ? G.brand : '#ffffff',
-                          color: msg.isMe ? '#ffffff' : C.text,
-                          fontSize: '14px',
-                          lineHeight: 1.5,
-                          boxShadow: msg.isMe ? S.card : '0 2px 6px rgba(0,0,0,0.03)',
-                          border: msg.isMe ? 'none' : `1px solid ${C.borderLight}`,
-                          wordBreak: 'break-word'
-                        }}>
-                          {asText(msg.text)}
+                  {messages.map((msg) => {
+                    const isEditing = String(editingMsgId) === String(msg.id);
+                    const isBusy = String(msgActionBusy) === String(msg.id);
+                    return (
+                      <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', alignItems: msg.isMe ? 'flex-end' : 'flex-start' }}>
+                        <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px', maxWidth: isMobile ? '84%' : '70%', flexDirection: msg.isMe ? 'row-reverse' : 'row' }}>
+                          {!msg.isMe && <Avatar name={activeConv.recipient} size={28} />}
+                          {isEditing ? (
+                            <form
+                              onSubmit={(e) => handleSaveEditMessage(e, msg)}
+                              style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#ffffff', border: `1px solid ${C.primary}`, borderRadius: '14px', padding: '6px 10px', boxShadow: S.card, minWidth: isMobile ? '200px' : '260px' }}
+                            >
+                              <MentionInput
+                                type="text"
+                                dropdownPlacement="top"
+                                value={editingMsgText}
+                                onChange={(e) => setEditingMsgText(e.target.value)}
+                                autoFocus
+                                style={{ border: 'none', outline: 'none', fontSize: isMobile ? '16px' : '13px', color: C.heading, background: 'transparent', flex: 1, minWidth: 0 }}
+                              />
+                              <button
+                                type="submit"
+                                title="Save"
+                                disabled={isBusy || !editingMsgText.trim()}
+                                style={{ border: 'none', backgroundColor: C.primary, color: '#fff', borderRadius: '8px', width: '28px', height: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                              >
+                                <Check size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                title="Cancel"
+                                onClick={() => { setEditingMsgId(null); setEditingMsgText(''); }}
+                                style={{ border: 'none', backgroundColor: C.bg, color: C.muted, borderRadius: '8px', width: '28px', height: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                              >
+                                <X size={14} />
+                              </button>
+                            </form>
+                          ) : (
+                            <div style={{
+                              padding: isMobile ? '10px 14px' : '12px 16px',
+                              borderRadius: msg.isMe ? '16px 16px 4px 16px' : '16px 16px 16px 4px',
+                              background: msg.isMe ? G.brand : '#ffffff',
+                              color: msg.isMe ? '#ffffff' : C.text,
+                              fontSize: '14px',
+                              lineHeight: 1.5,
+                              boxShadow: msg.isMe ? S.card : '0 2px 6px rgba(0,0,0,0.03)',
+                              border: msg.isMe ? 'none' : `1px solid ${C.borderLight}`,
+                              wordBreak: 'break-word'
+                            }}>
+                              {renderMentionText(asText(msg.text), { color: msg.isMe ? '#e0f2fe' : C.primary })}
+                            </div>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', marginLeft: msg.isMe ? 0 : '36px', marginRight: msg.isMe ? '4px' : 0 }}>
+                          <span style={{ fontSize: '10px', color: C.muted }}>
+                            {msg.time}
+                          </span>
+                          {msg.isMe && !isEditing && (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <button
+                                type="button"
+                                title="Edit message"
+                                disabled={isBusy}
+                                onClick={() => handleStartEditMessage(msg)}
+                                style={{ border: 'none', background: 'transparent', color: C.muted, padding: '2px 4px', cursor: isBusy ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', borderRadius: '4px' }}
+                              >
+                                <Pencil size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                title="Delete message"
+                                disabled={isBusy}
+                                onClick={() => handleDeleteMessage(msg)}
+                                style={{ border: 'none', background: 'transparent', color: C.danger || '#dc2626', padding: '2px 4px', cursor: isBusy ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', borderRadius: '4px' }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </div>
-                      <span style={{ fontSize: '10px', color: C.muted, marginTop: '4px', marginLeft: msg.isMe ? 0 : '36px', marginRight: msg.isMe ? '12px' : 0 }}>
-                        {msg.time}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Form Input Footer */}
                 <form onSubmit={handleSendMessage} style={{ padding: isMobile ? '10px 12px' : '16px 24px', backgroundColor: '#ffffff', borderTop: `1px solid ${C.borderLight}`, display: 'flex', gap: isMobile ? '8px' : '12px', alignItems: 'center', flexShrink: 0 }}>
-                  <input
+                  <MentionInput
                     type="text"
-                    placeholder={`Type a message to ${activeConv.recipient}...`}
+                    dropdownPlacement="top"
+                    placeholder={`Type a message to ${activeConv.recipient}... (@ to mention)`}
                     value={newMessageText}
                     onChange={(e) => setNewMessageText(e.target.value)}
                     style={{

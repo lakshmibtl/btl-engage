@@ -9,6 +9,8 @@ import { toast } from '../../lib/toast';
 import { fetchCurrentSessionUser } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
 import { notifyFollowers } from '../../lib/notifications';
+import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
+import MentionInput from '../../components/MentionInput';
 
 const getApiBase = getApiUrl;
 const POLL_ENDPOINT = '/jsonapi/node/page';
@@ -415,6 +417,12 @@ export default function PollsPage() {
         'create_poll',
         `${currentUser.name} created a new poll: "${createdPoll.question.length > 40 ? createdPoll.question.substring(0, 40) + '...' : createdPoll.question}"`
       );
+      notifyMentionedUsers({
+        text: createdPoll.question,
+        actorName: currentUser.name,
+        actorUid: currentUser.uid,
+        contextLabel: 'a poll',
+      });
     } catch (err) {
       console.error('Error creating poll:', err);
       showToast('Failed to save poll to backend');
@@ -569,7 +577,7 @@ export default function PollsPage() {
 
             <div style={{ marginBottom: '14px' }}>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: '700', color: '#5b5394', marginBottom: '6px' }}>Poll Question</label>
-              <input type="text" placeholder="e.g. Which feature should we build next?" value={newQuestion} onChange={(e) => { setNewQuestion(e.target.value); setFormErrors(prev => ({ ...prev, question: undefined })); }} style={{ width: '100%', backgroundColor: '#ffffff', border: `1px solid ${formErrors.question ? '#ef4444' : C.faint}`, borderRadius: '10px', padding: '10px 14px', fontSize: '13px', color: C.heading, outline: 'none', boxSizing: 'border-box' }} required />
+              <MentionInput type="text" placeholder="e.g. Which feature should we build next? (@ to mention)" value={newQuestion} onChange={(e) => { setNewQuestion(e.target.value); setFormErrors(prev => ({ ...prev, question: undefined })); }} style={{ width: '100%', backgroundColor: '#ffffff', border: `1px solid ${formErrors.question ? '#ef4444' : C.faint}`, borderRadius: '10px', padding: '10px 14px', fontSize: '13px', color: C.heading, outline: 'none', boxSizing: 'border-box' }} required />
               {formErrors.question && <div style={{ marginTop: '6px', fontSize: '12px', fontWeight: 600, color: '#dc2626' }}>{formErrors.question}</div>}
             </div>
 
@@ -715,7 +723,7 @@ export default function PollsPage() {
                 <form onSubmit={(e) => handleSaveEditPoll(e, poll)} style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '16px', padding: '14px', backgroundColor: '#faf8ff', borderRadius: '12px', border: `1px solid ${C.border}` }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#5b5394', marginBottom: '5px' }}>Poll Question</label>
-                    <input
+                    <MentionInput
                       type="text"
                       value={editQuestion}
                       onChange={(e) => { setEditQuestion(e.target.value); setEditErrors(prev => ({ ...prev, question: undefined })); }}
@@ -801,7 +809,7 @@ export default function PollsPage() {
                 </form>
               ) : (
                 <>
-                  <h3 style={{ fontSize: '16px', fontWeight: '800', color: C.heading, marginBottom: '14px' }}>{poll.question}</h3>
+                  <h3 style={{ fontSize: '16px', fontWeight: '800', color: C.heading, marginBottom: '14px' }}>{renderMentionText(poll.question)}</h3>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
                     {(poll.options || []).map((opt) => {

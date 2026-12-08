@@ -10,6 +10,8 @@ import { getApiUrl } from '../../../lib/config';
 import { fetchCurrentSessionUser } from '../../../lib/session';
 import { isAdminPortalRole } from '../../../lib/authRole';
 import { sendNotification, resolveGroupOwnerRecipient, isSameNotificationUser } from '../../../lib/notifications';
+import { notifyMentionedUsers, renderMentionText } from '../../../lib/mentions';
+import MentionInput from '../../../components/MentionInput';
 import {
   assertAuthenticated,
   ensurePostVideoField,
@@ -138,25 +140,7 @@ function AuthenticatedImage({ url, alt, style }) {
   if (!imgSrc) return <div style={{ ...style, display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f0ebff' }}>Loading image...</div>;
   return <img src={imgSrc} alt={alt} style={style} />;
 }
-const renderContentWithTags = (content) => {
-  if (!content) return '';
-  const parts = content.split(/(@[a-zA-Z0-9_\-\.]+)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('@')) {
-      const username = part.substring(1);
-      return (
-        <a
-          key={idx}
-          href={`/messages?chat=${encodeURIComponent(username)}`}
-          style={{ color: '#6d28d9', fontWeight: '700', textDecoration: 'none', cursor: 'pointer' }}
-        >
-          {part}
-        </a>
-      );
-    }
-    return part;
-  });
-};
+const renderContentWithTags = (content) => renderMentionText(content, { color: '#6d28d9' });
 
 
 export default function CommunityPage({ params }) {
@@ -1053,6 +1037,12 @@ export default function CommunityPage({ params }) {
         setCommentTexts(prev => ({ ...prev, [postId]: '' }));
         setReplyTo(null);
         showToast(parentId ? 'Reply added!' : 'Comment added!');
+        notifyMentionedUsers({
+          text,
+          actorName: sessionUser?.name || sessionUser?.username,
+          actorUid: sessionUser?.uid,
+          contextLabel: `a comment in ${groupInfo?.attributes?.label || 'community'}`,
+        });
         fetchCommentsForPost(postId);
       } else {
         const errJson = await res.json().catch(() => null);
@@ -1071,7 +1061,7 @@ export default function CommunityPage({ params }) {
           <div style={{ ...G.userMiniAvatarSmall, backgroundColor: C.primary, color: '#fff' }}>{initials}</div>
           <div style={{ background: depth > 0 ? '#f3f0ff' : '#faf8ff', padding: '10px 14px', borderRadius: '16px', fontSize: '14px', color: '#334155', flex: 1, borderLeft: depth > 0 ? `3px solid ${C.primarySoft}` : 'none' }}>
             <span style={{ fontWeight: 'bold', display: 'block', marginBottom: '2px', color: C.heading }}>{author}</span>
-            {cText}
+            {renderContentWithTags(cText)}
             <button
               type="button"
               onClick={() => setReplyTo({ postId, commentId: comment.id, author })}
@@ -1206,6 +1196,12 @@ export default function CommunityPage({ params }) {
 
       if (res.ok) {
         reportProgress?.({ label: 'Uploaded!', percent: 100 });
+        notifyMentionedUsers({
+          text,
+          actorName: sessionUser?.name || sessionUser?.username,
+          actorUid: sessionUser?.uid,
+          contextLabel: groupInfo?.attributes?.label || 'a community post',
+        });
         setPostText('');
         setSelectedFiles([]);
         setShowMediaModal(false);
@@ -1519,10 +1515,11 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
               <div style={G.composerTop}>
                 <div style={G.userMiniAvatar}>{(sessionUser?.name || 'M').trim().charAt(0).toUpperCase() || 'M'}</div>
                 <div style={{ flex: 1 }}>
-                  <textarea
+                  <MentionInput
+                    multiline
                     className="light-input"
                     style={G.textarea}
-                    placeholder="Share an update, ask a question, or post a discussion..."
+                    placeholder="Share an update, ask a question, or post a discussion... (@ to mention)"
                     value={postText}
                     onChange={(e) => setPostText(e.target.value)}
                   />
@@ -1681,7 +1678,8 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                       {/* Post Body */}
                       {editPostId === post.id ? (
                         <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          <textarea
+                          <MentionInput
+                            multiline
                             value={editPostText}
                             onChange={(e) => setEditPostText(e.target.value)}
                             style={{
@@ -1727,7 +1725,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                           </div>
                         </div>
                       ) : (
-                        content.trim() && <p style={G.postText}>{content}</p>
+                        content.trim() && <p style={G.postText}>{renderContentWithTags(content)}</p>
                       )}
 
                       {/* Render Image / Video Attachments */}
@@ -1855,10 +1853,11 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                       <div style={G.commentSection}>
                         <div style={G.userMiniAvatarSmall}>M</div>
                         <form style={{ flex: 1, position: 'relative' }} onSubmit={(e) => handleComment(e, post.id, post.type)}>
-                          <input
+                          <MentionInput
                             type="text"
                             className="light-input"
-                            placeholder={replyTo?.postId === post.id ? `Reply to ${replyTo.author}...` : 'Write a comment...'}
+                            dropdownPlacement="top"
+                            placeholder={replyTo?.postId === post.id ? `Reply to ${replyTo.author}...` : 'Write a comment... (@ to mention)'}
                             style={G.commentInput}
                             value={commentTexts[post.id] || ''}
                             onChange={(e) => setCommentTexts(prev => ({ ...prev, [post.id]: e.target.value }))}
