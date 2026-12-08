@@ -144,6 +144,7 @@ function PrivateMessagesContent() {
   const [editingMsgText, setEditingMsgText] = useState('');
   const [msgActionBusy, setMsgActionBusy] = useState(null);
   const [deletingConvId, setDeletingConvId] = useState(null);
+  const [pendingConfirm, setPendingConfirm] = useState(null); // { type: 'message', msg } | { type: 'conversation', conv }
   const [loading, setLoading] = useState(true);
   const [toastMsg, setToastMsg] = useState('');
   const [allPeople, setAllPeople] = useState([]);
@@ -189,24 +190,34 @@ function PrivateMessagesContent() {
       }
     });
 
+    const myLower = String(myId || '').toLowerCase();
     const byPerson = {};
     (json.data || []).forEach((t) => {
       const memberIds = (t.relationships?.members?.data || []).map((m) => m.id);
-      const otherId = memberIds.find((id) => id !== myId) || memberIds[0] || 'unknown';
-      if (!byPerson[otherId]) {
-        byPerson[otherId] = { recipient: userName[otherId] || 'User', recipientId: otherId, threads: [], msgs: [] };
+      const otherId = memberIds.find((id) => String(id || '').toLowerCase() !== myLower) || memberIds[0] || 'unknown';
+      const personKey = String(otherId).toLowerCase();
+      if (!byPerson[personKey]) {
+        byPerson[personKey] = { recipient: userName[otherId] || 'User', recipientId: otherId, threads: [], msgs: [] };
       }
-      byPerson[otherId].threads.push({ id: t.id, updated: t.attributes?.updated || '' });
+      byPerson[personKey].threads.push({ id: t.id, updated: t.attributes?.updated || '' });
       (t.relationships?.private_messages?.data || []).forEach((d) => {
-        if (msgById[d.id]) byPerson[otherId].msgs.push(msgById[d.id]);
+        if (msgById[d.id]) byPerson[personKey].msgs.push(msgById[d.id]);
       });
     });
 
     const convs = Object.values(byPerson).map((g) => {
-      const msgs = g.msgs
-        .sort((a, b) => (a.created || '').localeCompare(b.created || ''))
-        .map((m) => ({ id: m.id, sender: userName[m.ownerId] || 'User', isMe: m.ownerId === myId, text: m.text, time: fmtTime(m.created) }));
-      const latestThread = g.threads.sort((a, b) => (a.updated || '').localeCompare(b.updated || ''))[g.threads.length - 1];
+      const sortedRaw = [...g.msgs].sort((a, b) => new Date(a.created || 0).getTime() - new Date(b.created || 0).getTime());
+      const msgs = sortedRaw.map((m) => ({
+        id: m.id,
+        sender: userName[m.ownerId] || 'User',
+        isMe: String(m.ownerId || '').toLowerCase() === myLower,
+        text: m.text,
+        time: fmtTime(m.created),
+      }));
+      const latestThread = [...g.threads].sort((a, b) => new Date(a.updated || 0).getTime() - new Date(b.updated || 0).getTime())[g.threads.length - 1];
+      const lastMsgTs = sortedRaw.length ? new Date(sortedRaw[sortedRaw.length - 1].created || 0).getTime() : 0;
+      const threadTs = latestThread?.updated ? new Date(latestThread.updated).getTime() : 0;
+      const lastTs = Math.max(Number.isFinite(lastMsgTs) ? lastMsgTs : 0, Number.isFinite(threadTs) ? threadTs : 0);
       return {
         id: 'conv-' + g.recipientId,
         threadId: latestThread?.id || null,
@@ -219,11 +230,12 @@ function PrivateMessagesContent() {
         online: true,
         msgs,
         lastMessage: msgs.length ? msgs[msgs.length - 1].text : 'No messages yet',
-        time: msgs.length ? msgs[msgs.length - 1].time : 'Now'
+        time: msgs.length ? msgs[msgs.length - 1].time : 'Now',
+        lastTs,
       };
     });
 
-    convs.sort((a, b) => (b.msgs.length ? b.msgs[b.msgs.length - 1].time : '').localeCompare(a.msgs.length ? a.msgs[a.msgs.length - 1].time : ''));
+    convs.sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
     return convs;
   }, []);
 
@@ -467,6 +479,7 @@ function PrivateMessagesContent() {
             msgs,
             lastMessage: newMsg.text,
             time: 'Now',
+            lastTs: Date.now(),
           };
         });
         if (!matched && !isMe && from) {
@@ -482,9 +495,10 @@ function PrivateMessagesContent() {
             msgs: [newMsg],
             lastMessage: newMsg.text,
             time: 'Now',
+            lastTs: Date.now(),
           });
         }
-        return next;
+        return [...next].sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
       });
 
       const activeId = activeConvIdRef.current;
@@ -699,10 +713,17 @@ function PrivateMessagesContent() {
       });
 
       const newMsg = { id: msgId, sender: currentUser.name, isMe: true, text, time: 'Just now' };
+      const nowTs = Date.now();
       setMessages((prev) => [...prev, newMsg]);
-      setConversations((prev) => prev.map((c) => c.id === activeConvId
-        ? { ...c, threadId, msgs: [...(c.msgs || []), newMsg], lastMessage: text, time: 'Now' }
-        : c));
+      setConversations((prev) =>
+        prev
+          .map((c) =>
+            c.id === activeConvId
+              ? { ...c, threadId, msgs: [...(c.msgs || []), newMsg], lastMessage: text, time: 'Now', lastTs: nowTs }
+              : c
+          )
+          .sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0))
+      );
       setNewMessageText('');
       showToast('Message saved to database!');
     } catch (err) {
@@ -716,10 +737,14 @@ function PrivateMessagesContent() {
     }
   };
 
-  const handleDeleteConversation = async (conv, e) => {
+  const handleDeleteConversation = (conv, e) => {
     e?.stopPropagation?.();
     if (!conv || deletingConvId) return;
-    if (!window.confirm(`Delete conversation with "${conv.recipient}"?`)) return;
+    setPendingConfirm({ type: 'conversation', conv });
+  };
+
+  const executeDeleteConversation = async (conv) => {
+    if (!conv || deletingConvId) return;
 
     const prevConvs = conversations;
     const prevMessages = messages;
@@ -810,9 +835,13 @@ function PrivateMessagesContent() {
     }
   };
 
-  const handleDeleteMessage = async (msg) => {
+  const handleDeleteMessage = (msg) => {
     if (!msg?.id || msgActionBusy) return;
-    if (!window.confirm('Delete this message?')) return;
+    setPendingConfirm({ type: 'message', msg });
+  };
+
+  const executeDeleteMessage = async (msg) => {
+    if (!msg?.id || msgActionBusy) return;
     const conv = conversations.find((c) => c.id === activeConvId);
     const prevMessages = messages;
     const prevConvs = conversations;
@@ -853,6 +882,17 @@ function PrivateMessagesContent() {
       }
     } finally {
       setMsgActionBusy(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    const item = pendingConfirm;
+    if (!item) return;
+    setPendingConfirm(null);
+    if (item.type === 'conversation') {
+      await executeDeleteConversation(item.conv);
+    } else if (item.type === 'message') {
+      await executeDeleteMessage(item.msg);
     }
   };
 
@@ -1358,6 +1398,135 @@ function PrivateMessagesContent() {
           </div>
         )}
       </div>
+
+      {pendingConfirm && (
+        <div
+          onClick={() => setPendingConfirm(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.48)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 10000,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '20px',
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="msg-confirm-title"
+            style={{
+              width: '100%',
+              maxWidth: '400px',
+              backgroundColor: '#ffffff',
+              borderRadius: '20px',
+              padding: '24px',
+              boxShadow: '0 24px 48px rgba(15, 23, 42, 0.22)',
+              border: `1px solid ${C.border}`,
+              textAlign: 'center',
+            }}
+          >
+            <div
+              style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '14px',
+                backgroundColor: '#fef2f2',
+                color: '#dc2626',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 14px',
+              }}
+            >
+              <Trash2 size={22} />
+            </div>
+            <h3
+              id="msg-confirm-title"
+              style={{
+                margin: '0 0 8px',
+                fontSize: '18px',
+                fontWeight: 800,
+                color: C.heading,
+              }}
+            >
+              {pendingConfirm.type === 'conversation' ? 'Delete Conversation?' : 'Delete Message?'}
+            </h3>
+            <p
+              style={{
+                margin: '0 0 16px',
+                fontSize: '13px',
+                color: C.muted,
+                lineHeight: 1.5,
+              }}
+            >
+              {pendingConfirm.type === 'conversation'
+                ? `All messages with "${pendingConfirm.conv?.recipient}" will be permanently removed.`
+                : 'This message will be permanently removed from the conversation.'}
+            </p>
+            {pendingConfirm.type === 'message' && pendingConfirm.msg?.text && (
+              <div
+                style={{
+                  marginBottom: '18px',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  backgroundColor: '#f8fafc',
+                  border: `1px solid ${C.borderLight}`,
+                  fontSize: '13px',
+                  color: C.text,
+                  maxHeight: '72px',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  wordBreak: 'break-word',
+                }}
+              >
+                &ldquo;{asText(pendingConfirm.msg.text)}&rdquo;
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                style={{
+                  flex: 1,
+                  padding: '10px 16px',
+                  borderRadius: '12px',
+                  border: `1px solid ${C.border}`,
+                  backgroundColor: '#ffffff',
+                  color: C.heading,
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                style={{
+                  flex: 1,
+                  padding: '10px 16px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  boxShadow: '0 6px 14px rgba(220, 38, 38, 0.25)',
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
