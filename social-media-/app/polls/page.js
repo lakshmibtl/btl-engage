@@ -816,25 +816,18 @@ export default function PollsPage() {
                       const userVotes = poll.userVotes || {};
                       const hasVoted = Boolean(userVotes[currentUser.name]);
                       const isSelected = userVotes[currentUser.name] === opt.id;
-                      const optionVoters = Object.keys(userVotes).filter((u) => userVotes[u] === opt.id);
                       const pct = poll.totalVotes > 0 ? Math.round((opt.votes / poll.totalVotes) * 100) : 0;
                       const locked = poll.status === 'Closed' || poll.status === 'Inactive';
 
                       return (
                         <button key={opt.id} type="button" disabled={locked} onClick={() => handleVote(poll.id, opt.id)} style={{ width: '100%', borderRadius: '12px', border: isSelected ? `1px solid ${C.primary}` : `1px solid ${C.border}`, backgroundColor: isSelected ? C.primarySoft : '#faf8ff', padding: '12px 16px', textAlign: 'left', cursor: locked ? 'not-allowed' : 'pointer', opacity: locked ? 0.75 : 1 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: (hasVoted || optionVoters.length > 0) ? '6px' : '0', fontSize: '13px', fontWeight: '700', color: C.heading, flexWrap: 'wrap', gap: '6px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: hasVoted ? '6px' : '0', fontSize: '13px', fontWeight: '700', color: C.heading, flexWrap: 'wrap', gap: '6px' }}>
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>{isSelected ? <Check size={14} color={C.primary} /> : null}{opt.text}</span>
                             {hasVoted && <span style={{ color: C.primary }}>{pct}% ({opt.votes} votes)</span>}
                           </div>
                           {hasVoted && (
                             <div style={{ height: '6px', backgroundColor: C.border, borderRadius: '3px', overflow: 'hidden' }}>
                               <div style={{ height: '100%', background: G.brand, borderRadius: '3px', width: `${pct}%`, transition: 'width 0.4s ease' }} />
-                            </div>
-                          )}
-                          {optionVoters.length > 0 && (
-                            <div style={{ marginTop: '6px', fontSize: '11px', color: C.muted, fontWeight: 600 }}>
-                              Liked by: {optionVoters.slice(0, 4).join(', ')}
-                              {optionVoters.length > 4 ? ` +${optionVoters.length - 4} more` : ''}
                             </div>
                           )}
                         </button>

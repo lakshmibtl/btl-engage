@@ -9,8 +9,6 @@ import { MessageCircle, Search, Phone, Settings, Send, ArrowLeft, Plus, Users, P
 import { getApiUrl, getRealtimeUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
-import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
-import MentionInput from '../../components/MentionInput';
 import { io } from 'socket.io-client';
 
 /* ---------- Helpers ---------- */
@@ -707,12 +705,6 @@ function PrivateMessagesContent() {
         : c));
       setNewMessageText('');
       showToast('Message saved to database!');
-      notifyMentionedUsers({
-        text,
-        actorName: currentUser.name,
-        actorUid: currentUser.uid,
-        contextLabel: 'a direct message',
-      });
     } catch (err) {
       console.error(err);
       const msg = err.message || 'Unknown error';
@@ -1246,9 +1238,8 @@ function PrivateMessagesContent() {
                               onSubmit={(e) => handleSaveEditMessage(e, msg)}
                               style={{ display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#ffffff', border: `1px solid ${C.primary}`, borderRadius: '14px', padding: '6px 10px', boxShadow: S.card, minWidth: isMobile ? '200px' : '260px' }}
                             >
-                              <MentionInput
+                              <input
                                 type="text"
-                                dropdownPlacement="top"
                                 value={editingMsgText}
                                 onChange={(e) => setEditingMsgText(e.target.value)}
                                 autoFocus
@@ -1283,7 +1274,7 @@ function PrivateMessagesContent() {
                               border: msg.isMe ? 'none' : `1px solid ${C.borderLight}`,
                               wordBreak: 'break-word'
                             }}>
-                              {renderMentionText(asText(msg.text), { color: msg.isMe ? '#e0f2fe' : C.primary })}
+                              {asText(msg.text)}
                             </div>
                           )}
                         </div>
@@ -1321,10 +1312,9 @@ function PrivateMessagesContent() {
 
                 {/* Form Input Footer */}
                 <form onSubmit={handleSendMessage} style={{ padding: isMobile ? '10px 12px' : '16px 24px', backgroundColor: '#ffffff', borderTop: `1px solid ${C.borderLight}`, display: 'flex', gap: isMobile ? '8px' : '12px', alignItems: 'center', flexShrink: 0 }}>
-                  <MentionInput
+                  <input
                     type="text"
-                    dropdownPlacement="top"
-                    placeholder={`Type a message to ${activeConv.recipient}... (@ to mention)`}
+                    placeholder={`Type a message to ${activeConv.recipient}...`}
                     value={newMessageText}
                     onChange={(e) => setNewMessageText(e.target.value)}
                     style={{

@@ -980,8 +980,8 @@ const [
 
       showToast(
         isGoingNow
-          ? '✓ RSVP Confirmed: You are attending!'
-          : 'RSVP Cancelled'
+          ? '✓ Attending Confirmed!'
+          : 'Marked as Not Attending'
       );
 
       try {
@@ -1966,7 +1966,7 @@ const [
               }}
             >
 
-              RSVP to Town Halls,
+              Attend Town Halls,
               Department standups,
               and Wellness training sessions.
 
@@ -3955,18 +3955,12 @@ const [
                                     size={11}
                                   />
 
-                                  Going
+                                  Attending
                                 </>
                               )
 
                               : (
-                                <>
-                                  <Plus
-                                    size={11}
-                                  />
-
-                                  RSVP
-                                </>
+                                'Not Attending'
                               )}
 
                           </button>
@@ -4854,12 +4848,10 @@ const [
                     >
                       {selectedEvent.going ? (
                         <>
-                          <Check size={13} /> Going
+                          <Check size={13} /> Attending
                         </>
                       ) : (
-                        <>
-                          <Plus size={13} /> RSVP
-                        </>
+                        'Not Attending'
                       )}
                     </button>
 
@@ -5802,7 +5794,7 @@ const [
               <div style={{ flex: 1, overflowY: 'auto', padding: '12px 20px' }}>
                 {list.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '28px 12px', color: C.muted, fontSize: 13 }}>
-                    No one has RSVP&apos;d yet. Click <strong>+ RSVP</strong> to attend!
+                    No one is attending yet. Click <strong>Not Attending</strong> to attend!
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
