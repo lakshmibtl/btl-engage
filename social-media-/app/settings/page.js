@@ -9,7 +9,7 @@ import { getApiUrl } from '../../lib/config';
 import { toast, apiErrorMessage } from '../../lib/toast';
 import { logoutDrupalSession } from '../../lib/authRole';
 import { fetchCurrentSessionUser } from '../../lib/session';
-import { respondToFollowRequest, getFollowRequestInfo } from '../../lib/drupalFollow';
+import { respondToFollowRequest, getFollowRequestInfo, toggleFollowBackFromNotification } from '../../lib/drupalFollow';
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
@@ -189,18 +189,52 @@ export default function SettingsPage() {
       showToast('Could not update follow request', 'error');
       return;
     }
+    const reverseStatus = res.data?.reverse_status || 'none';
     setAllNotifications((prev) => prev.map((item) => {
       if (item.id !== n.id) return item;
       return {
         ...item,
         unread: false,
         resolved: accept ? 'accepted' : 'declined',
+        meta: {
+          ...(item.meta || {}),
+          status: accept ? 'accepted' : 'declined',
+          ...(accept ? { reverse_status: reverseStatus } : {}),
+        },
         text: accept
           ? `You accepted ${actorName}'s follow request`
           : `You declined ${actorName}'s follow request`,
       };
     }));
     showToast(accept ? `Accepted ${actorName}'s follow request` : `Declined ${actorName}'s follow request`);
+  };
+
+  const handleFollowBackDecision = async (n) => {
+    const { meta, reverseStatus } = getFollowRequestInfo(n);
+    if (!meta) return;
+    const actorName = meta.follower_name || 'User';
+    const res = await toggleFollowBackFromNotification(meta, reverseStatus);
+    if (!res.ok) {
+      showToast('Could not update follow request', 'error');
+      return;
+    }
+    setAllNotifications((prev) => prev.map((item) => {
+      if (item.id !== n.id) return item;
+      return {
+        ...item,
+        meta: {
+          ...(item.meta || {}),
+          reverse_status: res.reverseStatus,
+        },
+      };
+    }));
+    showToast(
+      res.reverseStatus === 'requested'
+        ? `Follow request sent to ${actorName}`
+        : res.reverseStatus === 'none'
+          ? `Updated follow status for ${actorName}`
+          : `Now following ${actorName}`
+    );
   };
 
   const handleNotifAction = async (action) => {
@@ -770,7 +804,7 @@ export default function SettingsPage() {
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {allNotifications.map((n) => {
-                      const { isPending, resolved } = getFollowRequestInfo(n);
+                      const { isPending, resolved, reverseStatus } = getFollowRequestInfo(n);
                       return (
                       <div
                         key={n.id}
@@ -813,17 +847,36 @@ export default function SettingsPage() {
                             </button>
                           </div>
                         ) : resolved ? (
-                          <span style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '3px 9px',
-                            borderRadius: '999px',
-                            backgroundColor: resolved === 'accepted' ? '#ecfdf5' : '#f1f5f9',
-                            color: resolved === 'accepted' ? '#047857' : '#64748b',
-                            flexShrink: 0,
-                          }}>
-                            {resolved === 'accepted' ? 'Accepted' : 'Declined'}
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                            <span style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '3px 9px',
+                              borderRadius: '999px',
+                              backgroundColor: resolved === 'accepted' ? '#ecfdf5' : '#f1f5f9',
+                              color: resolved === 'accepted' ? '#047857' : '#64748b',
+                            }}>
+                              {resolved === 'accepted' ? 'Accepted' : 'Declined'}
+                            </span>
+                            {resolved === 'accepted' && (
+                              <button
+                                type="button"
+                                onClick={() => handleFollowBackDecision(n)}
+                                style={{
+                                  padding: '6px 12px',
+                                  borderRadius: '8px',
+                                  border: reverseStatus === 'none' ? 'none' : `1px solid ${C.border}`,
+                                  backgroundColor: reverseStatus === 'none' ? C.primary : '#fff',
+                                  color: reverseStatus === 'none' ? '#fff' : C.heading,
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                {reverseStatus === 'following' ? 'Following' : reverseStatus === 'requested' ? 'Requested' : 'Follow Back'}
+                              </button>
+                            )}
+                          </div>
                         ) : null}
                         {n.unread && (
                           <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: C.primary, flexShrink: 0 }} />

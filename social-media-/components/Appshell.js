@@ -15,7 +15,7 @@ import { getApiUrl } from '../lib/config';
 import BrandLockup from './BrandLockup';
 import { isAdminPortalRole, logoutDrupalSession } from '../lib/authRole';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache, avatarProxyUrl, rewriteMediaUrl } from '../lib/session';
-import { respondToFollowRequest, getFollowRequestInfo } from '../lib/drupalFollow';
+import { respondToFollowRequest, getFollowRequestInfo, toggleFollowBackFromNotification } from '../lib/drupalFollow';
 
 const RECENT_SEARCH_KEY = 'openserver_recent_searches';
 const MAX_RECENT_SEARCHES = 6;
@@ -707,6 +707,7 @@ export default function AppShell({ children }) {
         });
         setBusyFollowNotifId(null);
         if (res.ok) {
+            const reverseStatus = res.data?.reverse_status || 'none';
             setNotifs((prev) => prev.map((item) => {
                 if (item.id !== n.id) return item;
                 return {
@@ -715,9 +716,39 @@ export default function AppShell({ children }) {
                         ...item.attributes,
                         unread: false,
                         resolved: accept ? 'accepted' : 'declined',
+                        meta: {
+                            ...(item.attributes?.meta || {}),
+                            status: accept ? 'accepted' : 'declined',
+                            ...(accept ? { reverse_status: reverseStatus } : {}),
+                        },
                         text: accept
                             ? `You accepted ${actorName}'s follow request`
                             : `You declined ${actorName}'s follow request`,
+                    },
+                };
+            }));
+        }
+    };
+
+    const handleFollowBackAction = async (e, n) => {
+        e.stopPropagation();
+        if (busyFollowNotifId === n.id) return;
+        const { meta, reverseStatus } = getFollowRequestInfo(n);
+        if (!meta) return;
+        setBusyFollowNotifId(n.id);
+        const res = await toggleFollowBackFromNotification(meta, reverseStatus);
+        setBusyFollowNotifId(null);
+        if (res.ok) {
+            setNotifs((prev) => prev.map((item) => {
+                if (item.id !== n.id) return item;
+                return {
+                    ...item,
+                    attributes: {
+                        ...item.attributes,
+                        meta: {
+                            ...(item.attributes?.meta || {}),
+                            reverse_status: res.reverseStatus,
+                        },
                     },
                 };
             }));
@@ -1341,7 +1372,7 @@ export default function AppShell({ children }) {
                                                     || 'New activity in your network';
                                                 const isRead = !n.attributes?.unread;
                                                 const iconMeta = getNotifIcon(msg);
-                                                const { isPending, resolved } = getFollowRequestInfo(n);
+                                                const { isPending, resolved, reverseStatus } = getFollowRequestInfo(n);
                                                 const isBusy = busyFollowNotifId === n.id;
 
                                                 return (
@@ -1422,17 +1453,38 @@ export default function AppShell({ children }) {
                                                                     </button>
                                                                 </div>
                                                             ) : resolved ? (
-                                                                <div style={{
-                                                                    display: 'inline-block',
-                                                                    marginTop: '6px',
-                                                                    fontSize: '11px',
-                                                                    fontWeight: 700,
-                                                                    padding: '2px 8px',
-                                                                    borderRadius: '999px',
-                                                                    backgroundColor: resolved === 'accepted' ? '#ecfdf5' : '#f1f5f9',
-                                                                    color: resolved === 'accepted' ? '#047857' : '#64748b',
-                                                                }}>
-                                                                    {resolved === 'accepted' ? 'Accepted' : 'Declined'}
+                                                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }} onClick={(e) => e.stopPropagation()}>
+                                                                    <span style={{
+                                                                        display: 'inline-block',
+                                                                        fontSize: '11px',
+                                                                        fontWeight: 700,
+                                                                        padding: '2px 8px',
+                                                                        borderRadius: '999px',
+                                                                        backgroundColor: resolved === 'accepted' ? '#ecfdf5' : '#f1f5f9',
+                                                                        color: resolved === 'accepted' ? '#047857' : '#64748b',
+                                                                    }}>
+                                                                        {resolved === 'accepted' ? 'Accepted' : 'Declined'}
+                                                                    </span>
+                                                                    {resolved === 'accepted' && (
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={isBusy}
+                                                                            onClick={(e) => handleFollowBackAction(e, n)}
+                                                                            style={{
+                                                                                padding: '4px 10px',
+                                                                                borderRadius: '8px',
+                                                                                border: reverseStatus === 'none' ? 'none' : `1px solid ${theme.border}`,
+                                                                                backgroundColor: reverseStatus === 'none' ? C.primary : 'transparent',
+                                                                                color: reverseStatus === 'none' ? '#fff' : theme.text,
+                                                                                fontSize: '11px',
+                                                                                fontWeight: 700,
+                                                                                cursor: isBusy ? 'not-allowed' : 'pointer',
+                                                                                opacity: isBusy ? 0.7 : 1,
+                                                                            }}
+                                                                        >
+                                                                            {reverseStatus === 'following' ? 'Following' : reverseStatus === 'requested' ? 'Requested' : 'Follow Back'}
+                                                                        </button>
+                                                                    )}
                                                                 </div>
                                                             ) : null}
                                                         </div>

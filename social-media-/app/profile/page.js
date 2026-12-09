@@ -14,7 +14,7 @@ import { useSearchParams } from 'next/navigation';
 import { C, G, S, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
-import { followUser, removeFollower, matchesFollowRow, respondToFollowRequest } from '../../lib/drupalFollow';
+import { followUser, removeFollower, matchesFollowRow, respondToFollowRequest, toggleFollowBackFromNotification } from '../../lib/drupalFollow';
 import { notifyFollowers } from '../../lib/notifications';
 import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
@@ -29,6 +29,7 @@ import {
 } from '../../lib/postMedia';
 import { isPostOwner, patchPostText, deletePostEntity } from '../../lib/postCrud';
 import MediaUploadModal from '../../components/MediaUploadModal';
+import { PRESET_AVATARS, presetAvatarToPngDataUrl, getPresetAvatarPreviewUrl } from '../../lib/presetAvatars';
 
 const API = `${getApiUrl()}/jsonapi`;
 const API_BASE = getApiUrl();
@@ -164,6 +165,7 @@ function ProfileContent() {
   const [avatar, setAvatar] = useState(null);
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarUrlDraft, setAvatarUrlDraft] = useState('');
+  const [selectedPresetId, setSelectedPresetId] = useState(null);
   const [cropSrc, setCropSrc] = useState(null);
   const [cropFileName, setCropFileName] = useState('avatar.jpg');
 
@@ -198,6 +200,7 @@ function ProfileContent() {
   const [isRequested, setIsRequested] = useState(false);
   const [requestsSent, setRequestsSent] = useState([]);
   const [requestsReceived, setRequestsReceived] = useState([]);
+  const [acceptedFollowBacks, setAcceptedFollowBacks] = useState([]);
   const [followId, setFollowId] = useState(null);
 
   const API_ENDPOINT = `${API}/profile/profile`;
@@ -559,10 +562,47 @@ function ProfileContent() {
         showToast('Could not update follow request');
         return;
       }
+      if (accept) {
+        setAcceptedFollowBacks((prev) => {
+          const keyId = req.follower_uuid || req.follower_uid || req.follower_name;
+          if (prev.some((x) => (x.follower_uuid || x.follower_uid || x.follower_name) === keyId)) return prev;
+          return [...prev, { ...req, reverseStatus: res.data?.reverse_status || 'none' }];
+        });
+      }
       await fetchFollowData(profile?.userUuid || null, activeUsername || name);
       showToast(accept ? `Accepted ${req.follower_name}'s follow request` : `Declined ${req.follower_name}'s follow request`);
     } catch (_) {
       showToast('Could not update follow request');
+    } finally {
+      setRemovingFollowKey(null);
+    }
+  };
+
+  const handleAcceptedFollowBack = async (req, currentStatus) => {
+    const key = req?.id || req?.follower_uid || req?.follower_name;
+    if (!key || removingFollowKey) return;
+    setRemovingFollowKey(key);
+    try {
+      const res = await toggleFollowBackFromNotification(req, currentStatus);
+      if (!res.ok) {
+        showToast('Could not update follow status');
+        return;
+      }
+      setAcceptedFollowBacks((prev) => prev.map((x) => (
+        (x.id || x.follower_uid || x.follower_name) === key
+          ? { ...x, reverseStatus: res.reverseStatus }
+          : x
+      )));
+      await fetchFollowData(profile?.userUuid || null, activeUsername || name);
+      showToast(
+        res.reverseStatus === 'requested'
+          ? `Follow request sent to ${req.follower_name}`
+          : res.reverseStatus === 'none'
+            ? `Cancelled follow request to ${req.follower_name}`
+            : `Now following ${req.follower_name}`
+      );
+    } catch (_) {
+      showToast('Could not update follow status');
     } finally {
       setRemovingFollowKey(null);
     }
@@ -803,6 +843,7 @@ function ProfileContent() {
       setAvatar(nextAvatar);
       setAvatarFile(null);
       setAvatarUrlDraft('');
+      setSelectedPresetId(null);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new Event('openserver:session-updated'));
       }
@@ -868,9 +909,24 @@ function ProfileContent() {
     setCropSrc(null);
     setAvatarFile(file);
     setAvatarUrlDraft('');
+    setSelectedPresetId(null);
     const preview = URL.createObjectURL(file);
     setAvatar(preview);
     showToast(`Cropped & compressed (${Math.round(file.size / 1024)} KB) — press Submit to save`);
+  };
+
+  const handleSelectPresetAvatar = async (preset) => {
+    try {
+      const pngDataUrl = await presetAvatarToPngDataUrl(preset, 256);
+      setAvatarFile(null);
+      setAvatarUrlDraft('');
+      setSelectedPresetId(preset.id);
+      setFormErrors((p) => ({ ...p, avatar: undefined, avatarUrl: undefined }));
+      setAvatar(pngDataUrl);
+      showToast(`Selected "${preset.label}" avatar — click Submit to save`);
+    } catch (_) {
+      showToast('Could not select avatar');
+    }
   };
 
   const handleAvatarImgError = () => {
@@ -1468,11 +1524,50 @@ function ProfileContent() {
                     const v = e.target.value;
                     setAvatarUrlDraft(v);
                     setAvatarFile(null);
+                    setSelectedPresetId(null);
                     if (v.trim()) setAvatar(v.trim());
                   }}
                   style={{ ...input, flex: 1 }}
                   placeholder="or paste image URL"
                 />
+              </div>
+              <div style={{ marginTop: 14 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: C.muted, marginBottom: 8 }}>
+                  Or choose an avatar
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(74px, 1fr))', gap: 10 }}>
+                  {PRESET_AVATARS.map((preset) => {
+                    const isSelected = selectedPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        title={preset.label}
+                        onClick={() => handleSelectPresetAvatar(preset)}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: 6,
+                          borderRadius: 12,
+                          border: isSelected ? `2px solid ${C.primary}` : `1px solid ${C.borderLight}`,
+                          backgroundColor: isSelected ? C.primarySoft : '#fff',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <img
+                          src={getPresetAvatarPreviewUrl(preset)}
+                          alt={preset.label}
+                          style={{ width: 56, height: 56, borderRadius: '50%', objectFit: 'cover', display: 'block' }}
+                        />
+                        <span style={{ fontSize: 11, fontWeight: isSelected ? 700 : 600, color: isSelected ? C.primary : C.muted, lineHeight: 1.1 }}>
+                          {preset.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               {formErrors.avatarUrl && <div style={{ color: '#b91c1c', fontSize: 12, fontWeight: 600, marginTop: 6 }}>{formErrors.avatarUrl}</div>}
               {formErrors.avatar && <div style={{ color: '#b91c1c', fontSize: 12, fontWeight: 600, marginTop: 6 }}>{formErrors.avatar}</div>}
@@ -1552,13 +1647,15 @@ function ProfileContent() {
             )}
 
             {/* Follow Requests Banner on own profile */}
-            {isMe && requestsReceived.length > 0 && (
+            {isMe && (requestsReceived.length > 0 || acceptedFollowBacks.length > 0) && (
               <div style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: '12px', padding: '14px 16px', marginBottom: '18px', boxShadow: S.card }}>
                 <div style={{ fontSize: '13px', fontWeight: 700, color: C.heading, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span>Follow Requests</span>
-                  <span style={{ background: C.primarySoft, color: C.primary, fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px' }}>
-                    {requestsReceived.length}
-                  </span>
+                  {requestsReceived.length > 0 && (
+                    <span style={{ background: C.primarySoft, color: C.primary, fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px' }}>
+                      {requestsReceived.length}
+                    </span>
+                  )}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {requestsReceived.map((req) => {
@@ -1587,6 +1684,38 @@ function ProfileContent() {
                             Decline
                           </button>
                         </div>
+                      </div>
+                    );
+                  })}
+                  {acceptedFollowBacks.map((req) => {
+                    const busy = removingFollowKey === (req.id || req.follower_uid || req.follower_name);
+                    const targetMatcher = { uid: req.follower_uid, uuid: req.follower_uuid, name: req.follower_name, accountName: req.follower_account_name };
+                    const liveFollowing = followingList.some((f) => matchesFollowRow({ target_uuid: f.uuid, target_uid: f.uid, target_name: f.name }, 'target', targetMatcher));
+                    const liveRequested = !liveFollowing && requestsSent.some((r) => matchesFollowRow(r, 'target', targetMatcher));
+                    const revStatus = liveFollowing ? 'following' : liveRequested ? 'requested' : (req.reverseStatus || 'none');
+                    return (
+                      <div key={`accepted-${req.id || req.follower_name}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                        <a href={`/profile?username=${encodeURIComponent(req.follower_account_name || req.follower_name)}`} style={{ fontWeight: 600, fontSize: '14px', color: C.heading, textDecoration: 'none' }}>
+                          {req.follower_name}
+                          <span style={{ fontWeight: 400, color: '#047857', fontSize: '12px', marginLeft: '8px' }}>Accepted</span>
+                        </a>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleAcceptedFollowBack(req, revStatus)}
+                          style={{
+                            padding: '6px 14px',
+                            borderRadius: '8px',
+                            border: revStatus === 'none' ? 'none' : `1px solid ${C.border}`,
+                            backgroundColor: revStatus === 'none' ? C.primary : '#fff',
+                            color: revStatus === 'none' ? '#fff' : C.heading,
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: busy ? 'not-allowed' : 'pointer',
+                          }}
+                        >
+                          {revStatus === 'following' ? 'Following' : revStatus === 'requested' ? 'Requested' : 'Follow Back'}
+                        </button>
                       </div>
                     );
                   })}

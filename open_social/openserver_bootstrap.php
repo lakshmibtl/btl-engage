@@ -531,7 +531,7 @@ function openserver_notify_user($recipient_uid, $recipient_name, $text, $type = 
 /**
  * Update or remove pending follow_request notifications in openserver_inbox_v1.
  */
-function openserver_update_follow_request_notification($follower_uid, $follower_uuid, $target_uid, $target_uuid, $resolution, $new_text = NULL) {
+function openserver_update_follow_request_notification($follower_uid, $follower_uuid, $target_uid, $target_uuid, $resolution, $new_text = NULL, array $extra_meta = []) {
   $locked = openserver_inbox_lock_acquire();
   try {
     $items = openserver_kv_get('notifications', 'openserver_inbox_v1', []);
@@ -565,6 +565,9 @@ function openserver_update_follow_request_notification($follower_uid, $follower_
           $item['resolved'] = (string) $resolution;
           $item['unread'] = FALSE;
           $item['meta']['status'] = (string) $resolution;
+          if (!empty($extra_meta)) {
+            $item['meta'] = array_merge($item['meta'], $extra_meta);
+          }
           if ($new_text !== NULL && $new_text !== '') {
             $item['text'] = (string) $new_text;
           }
@@ -574,6 +577,51 @@ function openserver_update_follow_request_notification($follower_uid, $follower_
     }
     if ($changed) {
       openserver_kv_set('notifications', 'openserver_inbox_v1', $updated);
+    }
+    return $changed;
+  }
+  finally {
+    if ($locked) {
+      openserver_inbox_lock_release();
+    }
+  }
+}
+
+/**
+ * Sync reverse follow status on accepted follow_request notifications.
+ */
+function openserver_update_follow_request_reverse_status($recipient_uid, $actor_uid, $actor_uuid, $reverse_status) {
+  $locked = openserver_inbox_lock_acquire();
+  try {
+    $items = openserver_kv_get('notifications', 'openserver_inbox_v1', []);
+    if (!is_array($items)) {
+      return FALSE;
+    }
+    $changed = FALSE;
+    $rUid = (int) $recipient_uid;
+    $aUid = (int) $actor_uid;
+    $aUuid = strtolower(trim((string) $actor_uuid));
+    foreach ($items as &$item) {
+      if (!is_array($item) || ($item['type'] ?? '') !== 'follow_request') {
+        continue;
+      }
+      if (($item['resolved'] ?? '') !== 'accepted') {
+        continue;
+      }
+      if ($rUid > 0 && (int) ($item['recipient_uid'] ?? 0) !== $rUid) {
+        continue;
+      }
+      $meta = is_array($item['meta'] ?? NULL) ? $item['meta'] : [];
+      $metaFollowerUid = (int) ($meta['follower_uid'] ?? 0);
+      $metaFollowerUuid = strtolower(trim((string) ($meta['follower_uuid'] ?? '')));
+      if (($aUid > 0 && $metaFollowerUid === $aUid) || ($aUuid !== '' && $metaFollowerUuid === $aUuid)) {
+        $item['meta']['reverse_status'] = (string) $reverse_status;
+        $changed = TRUE;
+      }
+    }
+    unset($item);
+    if ($changed) {
+      openserver_kv_set('notifications', 'openserver_inbox_v1', $items);
     }
     return $changed;
   }

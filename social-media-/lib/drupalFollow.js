@@ -121,7 +121,7 @@ export async function respondToFollowRequest({ requestId, followerUid, followerU
 
 /** Extract follow-request metadata and pending/resolved status from a notification item. */
 export function getFollowRequestInfo(notif) {
-  if (!notif) return { isFollowRequest: false, isPending: false, resolved: null, meta: null };
+  if (!notif) return { isFollowRequest: false, isPending: false, resolved: null, reverseStatus: 'none', meta: null };
   const attrs = notif.attributes || notif;
   const rawType = String(attrs?.notification_type || notif.type || '').toLowerCase();
   const meta = attrs?.meta || notif.meta || null;
@@ -132,7 +132,32 @@ export function getFollowRequestInfo(notif) {
     || rawType === 'notification--follow_request'
     || (!!meta?.request_id && rawType !== 'follow_accepted');
   const isPending = isFollowRequest && (!resolved || resolved === 'pending');
-  return { isFollowRequest, isPending, resolved, meta };
+  const reverseStatus = String(meta?.reverse_status || 'none').toLowerCase();
+  return { isFollowRequest, isPending, resolved, reverseStatus, meta };
+}
+
+/** Toggle follow-back / cancel-request directly from an accepted follow notification. */
+export async function toggleFollowBackFromNotification(meta, currentReverseStatus = 'none') {
+  if (!meta) return { ok: false, reverseStatus: currentReverseStatus };
+  const statusLower = String(currentReverseStatus || 'none').toLowerCase();
+  const action = statusLower === 'following' ? 'unfollow' : statusLower === 'requested' ? 'cancel_request' : 'follow';
+  const res = await followUser({
+    targetUid: meta.follower_uid || null,
+    targetUuid: meta.follower_uuid || null,
+    targetName: meta.follower_account_name || meta.follower_name || null,
+    action,
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (res.ok && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('btl:follow-updated'));
+    window.dispatchEvent(new CustomEvent('btl:notifs-refresh'));
+  }
+  return {
+    ok: res.ok,
+    action,
+    reverseStatus: payload?.follow_status || (action === 'follow' ? 'requested' : 'none'),
+    data: payload,
+  };
 }
 
 /** Remove an existing follower from the current logged-in user's account. */

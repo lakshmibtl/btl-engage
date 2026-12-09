@@ -146,6 +146,32 @@ function follow_proxy_partition_requests($requests, $currentUid, $currentUuid, $
 }
 
 /**
+ * Determine current follow relationship status from $from user to $to user.
+ */
+function follow_proxy_relation_status($map, $requests, $fromUid, $fromUuid, $fromName, $fromAccount, $toUid, $toUuid, $toName, $toAccount) {
+    $fromKey = (string) $fromUid;
+    $fromRows = (isset($map[$fromKey]) && is_array($map[$fromKey])) ? $map[$fromKey] : [];
+    foreach ($fromRows as $row) {
+        if (is_array($row) && follow_proxy_identity_matches($row, 'target', $toUid, $toUuid, $toName, $toAccount)) {
+            return 'following';
+        }
+    }
+    if (is_array($requests)) {
+        foreach ($requests as $req) {
+            if (!is_array($req)) {
+                continue;
+            }
+            $isFrom = follow_proxy_identity_matches($req, 'follower', $fromUid, $fromUuid, $fromName, $fromAccount);
+            $isTo = follow_proxy_identity_matches($req, 'target', $toUid, $toUuid, $toName, $toAccount);
+            if ($isFrom && $isTo) {
+                return 'requested';
+            }
+        }
+    }
+    return 'none';
+}
+
+/**
  * Emit standard follow_proxy JSON payload.
  */
 function follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, $extra = []) {
@@ -326,6 +352,19 @@ if ($method === 'POST') {
                 $state->set($STATE_KEY, $map);
             }
 
+            $reverseStatus = follow_proxy_relation_status(
+                $map,
+                $requests,
+                $currentUid,
+                $currentUuid,
+                $currentName,
+                $currentAccountName,
+                $fUid,
+                $fUuid,
+                $fDisplay,
+                $fAccount
+            );
+
             if (function_exists('openserver_update_follow_request_notification')) {
                 openserver_update_follow_request_notification(
                     $fUid,
@@ -333,8 +372,12 @@ if ($method === 'POST') {
                     $currentUid,
                     $currentUuid,
                     'accepted',
-                    "You accepted {$fDisplay}'s follow request"
+                    "You accepted {$fDisplay}'s follow request",
+                    ['reverse_status' => $reverseStatus]
                 );
+            }
+            if (function_exists('openserver_update_follow_request_reverse_status')) {
+                openserver_update_follow_request_reverse_status($fUid, $currentUid, $currentUuid, 'following');
             }
 
             if ((int) $fUid > 0 && function_exists('openserver_notify_user')) {
@@ -353,6 +396,7 @@ if ($method === 'POST') {
 
             follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
                 'follow_status' => 'accepted',
+                'reverse_status' => $reverseStatus,
             ]);
         }
 
@@ -432,6 +476,9 @@ if ($method === 'POST') {
                 'cancelled'
             );
         }
+        if (function_exists('openserver_update_follow_request_reverse_status')) {
+            openserver_update_follow_request_reverse_status($currentUid, $tUid, $tUuid, 'none');
+        }
 
         follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
             'follow_status' => 'none',
@@ -441,6 +488,9 @@ if ($method === 'POST') {
     // Check if already following
     foreach ($mine as $row) {
         if (is_array($row) && follow_proxy_identity_matches($row, 'target', $tUid, $tUuid, $tDisplay, $tAccount)) {
+            if (function_exists('openserver_update_follow_request_reverse_status')) {
+                openserver_update_follow_request_reverse_status($currentUid, $tUid, $tUuid, 'following');
+            }
             follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
                 'follow_status' => 'following',
             ]);
@@ -455,6 +505,9 @@ if ($method === 'POST') {
         $isMine = follow_proxy_identity_matches($req, 'follower', $currentUid, $currentUuid, $currentName, $currentAccountName);
         $sameTarget = follow_proxy_identity_matches($req, 'target', $tUid, $tUuid, $tDisplay, $tAccount);
         if ($isMine && $sameTarget) {
+            if (function_exists('openserver_update_follow_request_reverse_status')) {
+                openserver_update_follow_request_reverse_status($currentUid, $tUid, $tUuid, 'requested');
+            }
             follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
                 'follow_status' => 'requested',
             ]);
@@ -477,6 +530,10 @@ if ($method === 'POST') {
         'created' => date('c'),
     ];
     $state->set($REQUESTS_KEY, array_values($requests));
+
+    if (function_exists('openserver_update_follow_request_reverse_status')) {
+        openserver_update_follow_request_reverse_status($currentUid, $tUid, $tUuid, 'requested');
+    }
 
     if ((int) $tUid > 0 && function_exists('openserver_notify_user')) {
         openserver_notify_user(
