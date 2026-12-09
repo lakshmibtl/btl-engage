@@ -213,7 +213,7 @@ function buildCommentsGrouped(commentsJson, usersMap) {
 function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
   const {
     usersMap, filesMap, commentsGroupedByPost, likesCountMap, likesUsersMap = {}, userLikesMap,
-    followingMeta, authorPrefs,
+    followingMeta, feelingsMeta = {}, authorPrefs,
   } = ctx;
 
   return items.map((item, idx) => {
@@ -275,6 +275,7 @@ function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
       time: created ? new Date(created).toLocaleString() : 'Recently',
       sortTs: created ? new Date(created).getTime() : 0,
       content: item.attributes?.field_post?.value || item.attributes?.body?.value || 'Shared an update',
+      feeling: feelingsMeta[item.id] || null,
       image: postImg,
       images: postImgs,
       videos: postVideos,
@@ -481,6 +482,7 @@ function MainMasterSocialFrontendContent() {
   const [selectedFeeling, setSelectedFeeling] = useState(null);
   const [showFeelingPicker, setShowFeelingPicker] = useState(false);
   const [feelingTab, setFeelingTab] = useState('feelings');
+  const [feelingOptions, setFeelingOptions] = useState(FEELING_OPTIONS);
   const [postVisibility, setPostVisibility] = useState('1');
   const [isVisibilityMenuOpen, setIsVisibilityMenuOpen] = useState(false);
   const [editPostId, setEditPostId] = useState(null);
@@ -534,12 +536,18 @@ function MainMasterSocialFrontendContent() {
           cache: 'no-store',
           headers: { Accept: 'application/json' },
         }),
+        fetch(`${getApiUrl()}/feeling_proxy.php`, {
+          credentials: 'include',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        }),
       ]);
 
       const commentsRes = settled[0].status === 'fulfilled' ? settled[0].value : null;
       const likesRes = settled[1].status === 'fulfilled' ? settled[1].value : null;
       const metaRes = settled[2].status === 'fulfilled' ? settled[2].value : null;
       const prefsRes = settled[3].status === 'fulfilled' ? settled[3].value : null;
+      const feelingRes = settled[4].status === 'fulfilled' ? settled[4].value : null;
 
       const usersMap = {};
       const filesMap = {};
@@ -594,6 +602,17 @@ function MainMasterSocialFrontendContent() {
         } catch (_) { /* keep empty */ }
       }
 
+      let feelingsMeta = {};
+      if (feelingRes?.ok) {
+        try {
+          const fj = await feelingRes.json();
+          feelingsMeta = fj.data || {};
+          if (Array.isArray(fj.options) && fj.options.length > 0) {
+            setFeelingOptions(fj.options);
+          }
+        } catch (_) { /* keep empty */ }
+      }
+
       const nextFollows = {};
       try {
         const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include', cache: 'no-store' });
@@ -629,6 +648,7 @@ function MainMasterSocialFrontendContent() {
         likesUsersMap,
         userLikesMap,
         followingMeta,
+        feelingsMeta,
         followingSet: nextFollows,
         authorPrefs,
         currentLoggedUser,
@@ -1060,15 +1080,12 @@ const apiPeople = usrJson.data
   const handlePublishPost = async (e, override = null) => {
     e?.preventDefault();
     const rawText = override?.text != null ? String(override.text) : newPostText;
-    const feelingPrefix = selectedFeeling ? `${selectedFeeling.emoji} ${selectedFeeling.label}` : '';
+    const feelingToSave = selectedFeeling ? { ...selectedFeeling } : null;
     const trimmedRaw = String(rawText || '').trim();
-    const textToPost = feelingPrefix
-      ? (trimmedRaw ? `${feelingPrefix} — ${trimmedRaw}` : feelingPrefix)
-      : trimmedRaw;
     const filesToPost = override?.files != null ? override.files : newPostFiles;
     const reportProgress = typeof override?.onProgress === 'function' ? override.onProgress : null;
 
-    if (!textToPost && filesToPost.length === 0) {
+    if (!trimmedRaw && !feelingToSave && filesToPost.length === 0) {
       showToast('Please enter some text or select a photo/video.');
       return;
     }
@@ -1139,7 +1156,7 @@ const apiPeople = usrJson.data
           type: isPhoto ? 'post--photo' : 'post--post',
           attributes: {
             field_post: {
-              value: String(textToPost || '').trim() || (videoIds.length ? 'Shared a video' : 'Shared an image'),
+              value: trimmedRaw || (videoIds.length ? 'Shared a video' : imageIds.length ? 'Shared an image' : 'Shared a feeling'),
               format: 'basic_html'
             },
             field_visibility: postVisibility === '3' ? '2' : postVisibility
@@ -1204,7 +1221,8 @@ const apiPeople = usrJson.data
       showToast('Post published successfully!');
 
       const preview =
-        String(textToPost || '').trim() ||
+        trimmedRaw ||
+        (feelingToSave ? `${feelingToSave.emoji} ${feelingToSave.label}` : '') ||
         (videoIds.length ? 'Shared a video' : isPhoto ? 'Shared an image' : 'Shared an update');
       recordActivityLog(
         currentUser.name,
@@ -1218,13 +1236,30 @@ const apiPeople = usrJson.data
         `${currentUser.name} created a new post: "${preview.length > 30 ? preview.substring(0, 30) + '...' : preview}"`
       );
       notifyMentionedUsers({
-        text: textToPost,
+        text: trimmedRaw,
         actorName: currentUser.name,
         actorUid: currentUser.uid,
         contextLabel: 'a post',
       });
 
       const realId = json.data?.id;
+      if (realId && feelingToSave) {
+        const feelingRes = await fetch(`${getApiUrl()}/feeling_proxy.php`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            id: realId,
+            emoji: feelingToSave.emoji,
+            label: feelingToSave.label,
+            short: feelingToSave.short,
+            group: feelingToSave.group,
+          }),
+        }).catch(() => null);
+        if (!feelingRes || !feelingRes.ok) {
+          showToast('Post saved, but pull open_social/feeling_proxy.php on server to save Feeling API.');
+        }
+      }
       if (realId && postVisibility === '3') {
         await fetch(`${getApiUrl()}/post_meta_proxy.php`, {
           method: 'POST',
@@ -1492,6 +1527,10 @@ const apiPeople = usrJson.data
           showToast('Could not delete post. Please try again.');
           return;
         }
+        fetch(`${getApiUrl()}/feeling_proxy.php?id=${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+        }).catch(() => {});
       }
       showToast('Post deleted');
       recordActivityLog(currentUser.name, 'deleted a post:', postTitle, 'delete');
@@ -1702,7 +1741,7 @@ const apiPeople = usrJson.data
                       }}
                     >
                       <span>{selectedFeeling.emoji}</span>
-                      <span>is {selectedFeeling.label}</span>
+                      <span style={{ textTransform: 'capitalize' }}>{selectedFeeling.label}</span>
                       <button
                         type="button"
                         aria-label="Remove feeling"
@@ -1729,7 +1768,6 @@ const apiPeople = usrJson.data
                     >
                       <Smile size={14} style={{ marginRight: '5px' }} />Feeling / Activity
                     </button>
-                    <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><MapPin size={14} style={{ marginRight: '5px' }} />Check-in</button>
                     <button type="button" style={S.chip} onClick={() => setNewPostText((t) => (t && !t.endsWith(' ') ? `${t} @` : `${t || ''}@`))}><UserPlus size={14} style={{ marginRight: '5px' }} />Tag People</button>
 
                     {showFeelingPicker && (
@@ -1780,7 +1818,7 @@ const apiPeople = usrJson.data
                           </button>
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
-                          {FEELING_OPTIONS.filter((opt) => opt.group === feelingTab).map((opt) => {
+                          {feelingOptions.filter((opt) => opt.group === feelingTab).map((opt) => {
                             const active = selectedFeeling?.label === opt.label;
                             return (
                               <button
@@ -1931,14 +1969,6 @@ const apiPeople = usrJson.data
                         {post.author}
                       </a>
                       {post.role && <span style={S.roleTag}>{post.role}</span>}
-                      {(() => {
-                        const parsed = parsePostFeeling(post.content);
-                        return parsed.feeling ? (
-                          <span style={{ fontSize: '12px', color: C.muted, fontWeight: 600 }}>
-                            is {parsed.feeling.emoji} {parsed.feeling.label}
-                          </span>
-                        ) : null;
-                      })()}
                     </div>
                     <span style={{ fontSize: '11px', color: C.faint, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       {post.time} · {String(post.visibility || '1') === '3' ? <><Users size={11} /> Followers</> : <><Globe size={11} /> Public</>}
@@ -2000,9 +2030,37 @@ const apiPeople = usrJson.data
                 </div>
               ) : (() => {
                 const parsed = parsePostFeeling(post.content);
-                return parsed.body ? (
-                  <p style={S.postBody}>{renderContentWithTags(parsed.body)}</p>
-                ) : null;
+                const postFeeling = post.feeling || parsed.feeling;
+                const displayBody =
+                  postFeeling && parsed.body === 'Shared a feeling' ? '' : parsed.body;
+                return (
+                  <>
+                    {postFeeling && (
+                      <div style={{ marginTop: '4px', marginBottom: displayBody ? '6px' : '10px' }}>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '4px 12px',
+                            borderRadius: '999px',
+                            backgroundColor: C.primarySoft,
+                            color: C.primary,
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            textTransform: 'capitalize',
+                          }}
+                        >
+                          <span>{postFeeling.emoji}</span>
+                          <span>{postFeeling.label}</span>
+                        </span>
+                      </div>
+                    )}
+                    {displayBody ? (
+                      <p style={S.postBody}>{renderContentWithTags(displayBody)}</p>
+                    ) : null}
+                  </>
+                );
               })()}
               {((post.images?.length ? post.images : post.image ? [post.image] : []).length > 0 || (post.videos || []).length > 0) && (
                 <div style={{ ...S.media, position: 'relative', cursor: 'pointer', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>

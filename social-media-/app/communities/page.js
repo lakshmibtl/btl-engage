@@ -1813,36 +1813,6 @@ async function deleteCommunity(group, e) {
 
               </span>
 
-
-              <span
-                style={
-                  styles.statChip
-                }
-              >
-
-                <Unlock
-                  size={12}
-                />
-
-                5 Group Types
-
-              </span>
-
-
-              <span
-                style={
-                  styles.statChip
-                }
-              >
-
-                <Sparkles
-                  size={12}
-                />
-
-                Updated today
-
-              </span>
-
             </div>
 
           </div>
@@ -2240,121 +2210,91 @@ const canDelete =
                     <div
                       style={{
                         ...styles.cardCover,
-
-                        background:
-                          coverGradients[
-                            index %
-                            coverGradients.length
-                          ]
+                        background: coverGradients[index % coverGradients.length],
                       }}
                     >
-
-                      <Users
-                        size={40}
-                        color="#fff"
-                      />
-
-
-                      {/* DELETE ICON (top-right of cover) */}
-</div>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          backgroundColor: 'rgba(255,255,255,0.2)',
+                          backdropFilter: 'blur(4px)',
+                          color: '#fff',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        <TypeIcon size={12} />
+                        {typeInfo.label}
+                      </span>
+                      <Users size={34} color="rgba(255,255,255,0.85)" />
+                    </div>
 
 
                     {/* BODY */}
 
-                    <div
-                      style={
-                        styles.cardBody
-                      }
-                    >
+                    <div style={styles.cardBody}>
 
-                      {/* AVATAR */}
+                      {/* AVATAR + STATUS ROW */}
 
                       <div
-                        style={
-                          styles.cardAvatar
-                        }
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-end',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          marginBottom: '14px',
+                        }}
                       >
+                        <div style={styles.cardAvatar}>
+                          {(label.charAt(0) || 'C').toUpperCase()}
+                        </div>
 
-                        {(
-                          label.charAt(0) ||
-                          'C'
-                        ).toUpperCase()}
-
+                        {isMember ? (
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: '#065f46',
+                              backgroundColor: '#d1fae5',
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                            }}
+                          >
+                            Member
+                          </span>
+                        ) : isPending ? (
+                          <span
+                            style={{
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              color: '#92400e',
+                              backgroundColor: '#fef3c7',
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                            }}
+                          >
+                            Pending
+                          </span>
+                        ) : null}
                       </div>
 
 
                       {/* NAME */}
 
-                      <h2
-                        style={
-                          styles.communityName
-                        }
-                      >
-
+                      <h2 style={styles.communityName}>
                         {label}
-
                       </h2>
 
 
                       {/* DESCRIPTION */}
 
-                      <p
-                        style={
-                          styles.description
-                        }
-                      >
-
-                        {group
-                          ?.attributes
-                          ?.field_group_description
-                          ?.value ||
-
-                          typeInfo.description}
-
+                      <p style={styles.description}>
+                        {group?.attributes?.field_group_description?.value || typeInfo.description}
                       </p>
-
-
-                      {/* META */}
-
-                      <div
-                        style={
-                          styles.cardMeta
-                        }
-                      >
-
-                        <span
-                          style={
-                            styles.metaChip
-                          }
-                        >
-
-                          <TypeIcon
-                            size={12}
-                          />
-
-                          {typeInfo.label}
-
-                        </span>
-
-
-                        <span
-                          style={
-                            styles.memberText
-                          }
-                        >
-
-                          #
-
-                          {String(
-                            group.id
-                          ).slice(
-                            0,
-                            8
-                          )}
-
-                        </span>
-
-                      </div>
 
 
                       {/* BUTTON ROW */}
@@ -3345,45 +3285,24 @@ const styles = {
 
 
   groupCard: {
-
-    backgroundColor:
-      C.card,
-
-    border:
-      `1px solid ${C.border}`,
-
-    borderRadius:
-      '24px',
-
-    overflow:
-      'hidden',
-
-    boxShadow:
-      S.card
-
+    backgroundColor: C.card,
+    border: `1px solid ${C.border}`,
+    borderRadius: '20px',
+    overflow: 'hidden',
+    boxShadow: S.card,
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
   },
 
 
   cardCover: {
-
-    height:
-      '100px',
-
-    display:
-      'flex',
-
-    alignItems:
-      'center',
-
-    justifyContent:
-      'flex-end',
-
-    padding:
-      '0 20px',
-
-    position:
-      'relative'
-
+    height: '76px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '0 18px',
+    position: 'relative',
   },
 
 
@@ -3432,120 +3351,59 @@ const styles = {
 
 
   cardBody: {
-
-    padding:
-      '0 24px 24px'
-
+    padding: '0 20px 20px',
+    display: 'flex',
+    flexDirection: 'column',
+    flex: 1,
   },
 
 
   cardAvatar: {
-
-    width:
-      '56px',
-
-    height:
-      '56px',
-
-    borderRadius:
-      '16px',
-
-    backgroundColor:
-      '#fff',
-
-    color:
-      C.primary,
-
-    border:
-      `2px solid ${C.border}`,
-
-    boxShadow:
-      S.cardHover,
-
-    fontWeight:
-      800,
-
-    fontSize:
-      '24px',
-
-    display:
-      'flex',
-
-    alignItems:
-      'center',
-
-    justifyContent:
-      'center',
-
-    margin:
-      '-28px 0 16px 0'
-
+    width: '54px',
+    height: '54px',
+    borderRadius: '16px',
+    backgroundColor: '#fff',
+    color: C.primary,
+    border: '3px solid #fff',
+    boxShadow: '0 8px 20px rgba(15, 23, 42, 0.12)',
+    fontWeight: 800,
+    fontSize: '22px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: '-27px',
+    position: 'relative',
+    zIndex: 2,
+    flexShrink: 0,
   },
 
 
   communityName: {
-
-    margin:
-      '0 0 8px',
-
-    fontSize:
-      '18px',
-
-    fontWeight:
-      800,
-
-    color:
-      C.heading
-
+    margin: '0 0 6px',
+    fontSize: '17px',
+    fontWeight: 800,
+    color: C.heading,
   },
 
 
   description: {
-
-    color:
-      C.text,
-
-    margin:
-      '0 0 16px',
-
-    fontSize:
-      '14px',
-
-    lineHeight:
-      '1.6',
-
-    minHeight:
-      '44px',
-
-    display:
-      '-webkit-box',
-
-    WebkitBoxOrient:
-      'vertical',
-
-    WebkitLineClamp:
-      2,
-
-    overflow:
-      'hidden'
-
+    color: C.muted,
+    margin: '0 0 14px',
+    fontSize: '13.5px',
+    lineHeight: '1.55',
+    minHeight: '42px',
+    display: '-webkit-box',
+    WebkitBoxOrient: 'vertical',
+    WebkitLineClamp: 2,
+    overflow: 'hidden',
   },
 
 
   cardMeta: {
-
-    display:
-      'flex',
-
-    justifyContent:
-      'space-between',
-
-    alignItems:
-      'center',
-
-    marginBottom:
-      '16px'
-
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: '14px',
   },
 
 
@@ -3596,65 +3454,34 @@ const styles = {
 
 
   buttonRow: {
-
-    display:
-      'flex',
-
-    gap:
-      '8px'
-
+    display: 'flex',
+    gap: '8px',
+    marginTop: 'auto',
+    paddingTop: '4px',
   },
 
 
   joinBtn: {
-
     ...P.btnGhost,
-
-    flex:
-      1,
-
-    padding:
-      '12px 0',
-
-    fontSize:
-      '14px'
-
+    flex: 1,
+    padding: '10px 12px',
+    fontSize: '13px',
+    borderRadius: '12px',
   },
 
 
   leaveBtn: {
-
     ...P.btnGhost,
-
-    display:
-      'flex',
-
-    alignItems:
-      'center',
-
-    justifyContent:
-      'center',
-
-    gap:
-      '6px',
-
-    padding:
-      '12px 16px',
-
-    fontSize:
-      '13px',
-
-    fontWeight:
-      700,
-
-    borderRadius:
-      'inherit',
-
-    border:
-      `1.5px solid ${C.dangerSoft || '#fecaca'}`,
-
-    backgroundColor:
-      '#fff',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '6px',
+    padding: '10px 12px',
+    fontSize: '13px',
+    fontWeight: 700,
+    borderRadius: '12px',
+    border: `1.5px solid ${C.dangerSoft || '#fecaca'}`,
+    backgroundColor: '#fff',
 
     color:
       C.danger ||
