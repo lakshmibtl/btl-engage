@@ -25,6 +25,38 @@ import { isPostOwner, patchPostText, deletePostEntity } from '../../lib/postCrud
 import MediaUploadModal from '../../components/MediaUploadModal';
 import PostLikesModal from '../../components/PostLikesModal';
 
+const FEELING_OPTIONS = [
+  { group: 'feelings', emoji: '😊', short: 'Happy', label: 'feeling happy' },
+  { group: 'feelings', emoji: '🥳', short: 'Excited', label: 'feeling excited' },
+  { group: 'feelings', emoji: '🙏', short: 'Grateful', label: 'feeling grateful' },
+  { group: 'feelings', emoji: '💪', short: 'Motivated', label: 'feeling motivated' },
+  { group: 'feelings', emoji: '🤩', short: 'Proud', label: 'feeling proud' },
+  { group: 'feelings', emoji: '😎', short: 'Cool', label: 'feeling cool' },
+  { group: 'feelings', emoji: '😌', short: 'Relaxed', label: 'feeling relaxed' },
+  { group: 'feelings', emoji: '🤔', short: 'Thoughtful', label: 'feeling thoughtful' },
+  { group: 'activities', emoji: '🎉', short: 'Celebrating', label: 'celebrating' },
+  { group: 'activities', emoji: '💻', short: 'Working', label: 'working on a project' },
+  { group: 'activities', emoji: '🚀', short: 'Launching', label: 'launching something new' },
+  { group: 'activities', emoji: '📚', short: 'Learning', label: 'learning' },
+  { group: 'activities', emoji: '🤝', short: 'Collaborating', label: 'collaborating' },
+  { group: 'activities', emoji: '☕', short: 'Coffee break', label: 'having coffee' },
+  { group: 'activities', emoji: '🏆', short: 'Winning', label: 'achieving a milestone' },
+];
+
+function parsePostFeeling(content = '') {
+  const raw = String(content || '');
+  for (const opt of FEELING_OPTIONS) {
+    const prefix = `${opt.emoji} ${opt.label}`;
+    if (raw === prefix) {
+      return { feeling: opt, body: '' };
+    }
+    if (raw.startsWith(`${prefix} — `)) {
+      return { feeling: opt, body: raw.slice(`${prefix} — `.length) };
+    }
+  }
+  return { feeling: null, body: raw };
+}
+
 /** Avatar img that falls back to initials on load failure. */
 function SafeAvatar({ src, alt, style, fallback }) {
   const [failed, setFailed] = useState(false);
@@ -446,6 +478,9 @@ function MainMasterSocialFrontendContent() {
   }, [authChecked]);
 
   const [newPostText, setNewPostText] = useState('');
+  const [selectedFeeling, setSelectedFeeling] = useState(null);
+  const [showFeelingPicker, setShowFeelingPicker] = useState(false);
+  const [feelingTab, setFeelingTab] = useState('feelings');
   const [postVisibility, setPostVisibility] = useState('1');
   const [isVisibilityMenuOpen, setIsVisibilityMenuOpen] = useState(false);
   const [editPostId, setEditPostId] = useState(null);
@@ -1024,11 +1059,16 @@ const apiPeople = usrJson.data
 
   const handlePublishPost = async (e, override = null) => {
     e?.preventDefault();
-    const textToPost = override?.text != null ? String(override.text) : newPostText;
+    const rawText = override?.text != null ? String(override.text) : newPostText;
+    const feelingPrefix = selectedFeeling ? `${selectedFeeling.emoji} ${selectedFeeling.label}` : '';
+    const trimmedRaw = String(rawText || '').trim();
+    const textToPost = feelingPrefix
+      ? (trimmedRaw ? `${feelingPrefix} — ${trimmedRaw}` : feelingPrefix)
+      : trimmedRaw;
     const filesToPost = override?.files != null ? override.files : newPostFiles;
     const reportProgress = typeof override?.onProgress === 'function' ? override.onProgress : null;
 
-    if (!String(textToPost || '').trim() && filesToPost.length === 0) {
+    if (!textToPost && filesToPost.length === 0) {
       showToast('Please enter some text or select a photo/video.');
       return;
     }
@@ -1155,6 +1195,8 @@ const apiPeople = usrJson.data
 
       // Only clear composer / close modal after a successful create.
       setNewPostText('');
+      setSelectedFeeling(null);
+      setShowFeelingPicker(false);
       setNewPostImages([]);
       setNewPostFiles([]);
       setNewImageUrlInput('');
@@ -1643,12 +1685,134 @@ const apiPeople = usrJson.data
                     onKeyDown={(e) => e.key === 'Enter' && handlePublishPost(e)}
                     placeholder="Share an update with your team... (type @ to mention)" style={S.composerInput} />
                 </div>
+                {selectedFeeling && (
+                  <div style={{ display: 'flex', alignItems: 'center', marginBottom: '12px' }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '5px 12px',
+                        borderRadius: '999px',
+                        backgroundColor: C.primarySoft,
+                        border: `1px solid ${C.primary}33`,
+                        color: C.primary,
+                        fontSize: '12px',
+                        fontWeight: 700,
+                      }}
+                    >
+                      <span>{selectedFeeling.emoji}</span>
+                      <span>is {selectedFeeling.label}</span>
+                      <button
+                        type="button"
+                        aria-label="Remove feeling"
+                        onClick={() => setSelectedFeeling(null)}
+                        style={{ border: 'none', background: 'transparent', color: C.primary, cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center' }}
+                      >
+                        <X size={13} />
+                      </button>
+                    </span>
+                  </div>
+                )}
                 <div style={S.composerActions}>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', position: 'relative' }}>
                     <button type="button" onClick={() => setShowMediaModal(true)} style={S.chip}><Image size={14} style={{ marginRight: '5px' }} />Photo / Video</button>
-                    <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><Smile size={14} style={{ marginRight: '5px' }} />Feeling / Activity</button>
+                    <button
+                      type="button"
+                      onClick={() => setShowFeelingPicker((v) => !v)}
+                      style={{
+                        ...S.chip,
+                        backgroundColor: selectedFeeling || showFeelingPicker ? C.primarySoft : S.chip.backgroundColor,
+                        color: selectedFeeling || showFeelingPicker ? C.primary : S.chip.color,
+                        borderColor: selectedFeeling || showFeelingPicker ? C.primary : S.chip.borderColor,
+                      }}
+                    >
+                      <Smile size={14} style={{ marginRight: '5px' }} />Feeling / Activity
+                    </button>
                     <button type="button" style={S.chip} onClick={() => toast.info('Coming soon')}><MapPin size={14} style={{ marginRight: '5px' }} />Check-in</button>
                     <button type="button" style={S.chip} onClick={() => setNewPostText((t) => (t && !t.endsWith(' ') ? `${t} @` : `${t || ''}@`))}><UserPlus size={14} style={{ marginRight: '5px' }} />Tag People</button>
+
+                    {showFeelingPicker && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: 'calc(100% + 8px)',
+                          left: 0,
+                          width: 'min(340px, 86vw)',
+                          backgroundColor: '#fff',
+                          border: `1px solid ${C.border}`,
+                          borderRadius: '14px',
+                          boxShadow: '0 16px 36px rgba(15, 23, 42, 0.14)',
+                          padding: '12px',
+                          zIndex: 120,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px' }}>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            {['feelings', 'activities'].map((tab) => (
+                              <button
+                                key={tab}
+                                type="button"
+                                onClick={() => setFeelingTab(tab)}
+                                style={{
+                                  border: 'none',
+                                  borderRadius: '8px',
+                                  padding: '5px 10px',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  textTransform: 'capitalize',
+                                  backgroundColor: feelingTab === tab ? C.primarySoft : '#f1f5f9',
+                                  color: feelingTab === tab ? C.primary : C.muted,
+                                }}
+                              >
+                                {tab}
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="Close feeling picker"
+                            onClick={() => setShowFeelingPicker(false)}
+                            style={{ border: 'none', background: 'transparent', color: C.muted, cursor: 'pointer', padding: '4px', display: 'inline-flex' }}
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
+                          {FEELING_OPTIONS.filter((opt) => opt.group === feelingTab).map((opt) => {
+                            const active = selectedFeeling?.label === opt.label;
+                            return (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedFeeling(opt);
+                                  setShowFeelingPicker(false);
+                                }}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                  padding: '8px 10px',
+                                  borderRadius: '10px',
+                                  border: `1px solid ${active ? C.primary : C.borderLight}`,
+                                  backgroundColor: active ? C.primarySoft : '#f8fafc',
+                                  color: C.heading,
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  textAlign: 'left',
+                                }}
+                              >
+                                <span style={{ fontSize: '15px' }}>{opt.emoji}</span>
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{opt.short}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                     <div style={{ position: 'relative' }}>
@@ -1757,7 +1921,7 @@ const apiPeople = usrJson.data
                     fallback={<div style={S.avatarBlue}>{post.initials || 'CM'}</div>}
                   />
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <a
                         href={`/profile?username=${encodeURIComponent(post.author)}`}
                         style={{ fontWeight: 800, fontSize: '14px', color: 'inherit', textDecoration: 'none', cursor: 'pointer' }}
@@ -1767,6 +1931,14 @@ const apiPeople = usrJson.data
                         {post.author}
                       </a>
                       {post.role && <span style={S.roleTag}>{post.role}</span>}
+                      {(() => {
+                        const parsed = parsePostFeeling(post.content);
+                        return parsed.feeling ? (
+                          <span style={{ fontSize: '12px', color: C.muted, fontWeight: 600 }}>
+                            is {parsed.feeling.emoji} {parsed.feeling.label}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                     <span style={{ fontSize: '11px', color: C.faint, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       {post.time} · {String(post.visibility || '1') === '3' ? <><Users size={11} /> Followers</> : <><Globe size={11} /> Public</>}
@@ -1826,9 +1998,12 @@ const apiPeople = usrJson.data
                     <button onClick={() => handleEditPostSubmit(post.id)} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: G.brand, color: '#fff', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>Save</button>
                   </div>
                 </div>
-              ) : (
-                <p style={S.postBody}>{renderContentWithTags(post.content)}</p>
-              )}
+              ) : (() => {
+                const parsed = parsePostFeeling(post.content);
+                return parsed.body ? (
+                  <p style={S.postBody}>{renderContentWithTags(parsed.body)}</p>
+                ) : null;
+              })()}
               {((post.images?.length ? post.images : post.image ? [post.image] : []).length > 0 || (post.videos || []).length > 0) && (
                 <div style={{ ...S.media, position: 'relative', cursor: 'pointer', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                   {(post.images?.length ? post.images : post.image ? [post.image] : []).map((img, idx) => (

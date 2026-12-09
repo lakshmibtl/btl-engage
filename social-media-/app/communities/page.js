@@ -248,12 +248,6 @@ export default function GroupsPage() {
   // ====================================================
 
   const [
-    toastMsg,
-    setToastMsg
-  ] = useState('');
-
-
-  const [
     groups,
     setGroups
   ] = useState([]);
@@ -494,11 +488,6 @@ setCurrentUserUid(
   const showToast =
     (message) => {
 
-      setToastMsg(
-        message
-      );
-
-
       if (
         /error|fail|could not|unable|already/i
           .test(message)
@@ -528,13 +517,6 @@ setCurrentUserUid(
         );
 
       }
-
-
-      setTimeout(() => {
-
-        setToastMsg('');
-
-      }, 3000);
 
     };
 
@@ -1340,11 +1322,12 @@ setForm({
       if (
         response.ok
       ) {
+        const resJson = await response.json().catch(() => null);
         const communityTitle = group?.attributes?.label || group?.label || 'the community';
         const ownerRecipient = await resolveGroupOwnerRecipient(group);
         const meIdentity = { uid: currentUserUid, uuid: currentUserUuid, username: currentUserName, name: currentUserName };
+        const isRequest = groupType === 'closed' || groupType === 'secret' || Boolean(resJson?.pending);
         if (ownerRecipient && !isSameNotificationUser(ownerRecipient, meIdentity)) {
-          const isRequest = groupType === 'closed' || groupType === 'secret';
           await sendNotification(
             isRequest ? 'group_join_request' : 'group_member_joined',
             isRequest
@@ -1354,54 +1337,42 @@ setForm({
           );
         }
 
-        if (
-          groupType === 'closed' ||
-          groupType === 'secret'
-        ) {
-
+        if (isRequest) {
+          setRequestStatus((prev) => ({ ...prev, [group.id]: 'pending' }));
           showToast(
             'Request sent! Waiting for admin approval...'
           );
-
-        }
-
-        else {
-
+          setGroups((previous) =>
+            previous.map((item) =>
+              item.id === group.id
+                ? {
+                    ...item,
+                    joined: false,
+                    isMember: false,
+                    member: false,
+                    isPending: true,
+                  }
+                : item
+            )
+          );
+        } else {
           showToast(
             'Joined successfully!'
           );
-
-        }
-
-
-        setGroups(
-          (previous) =>
-
-            previous.map(
-              (item) =>
-
-                item.id === group.id
-
-                  ? {
-
-                      ...item,
-
-                      joined:
-                        true,
-
-                      isMember:
-                        true,
-
-                      member:
-                        true
-
-                    }
-
-                  : item
-
+          setGroups((previous) =>
+            previous.map((item) =>
+              item.id === group.id
+                ? {
+                    ...item,
+                    joined: true,
+                    isMember: true,
+                    member: true,
+                    isPending: false,
+                  }
+                : item
             )
-
-        );
+          );
+        }
 
 await fetchGroups(currentUserName);
       }
@@ -1539,7 +1510,7 @@ await fetchGroups(currentUserName);
       setGroups((previous) =>
         previous.map((item) =>
           item.id === group.id
-            ? { ...item, isMember: false, member: false, joined: false }
+            ? { ...item, isMember: false, member: false, joined: false, isPending: false }
             : item
         )
       );
@@ -1547,10 +1518,17 @@ await fetchGroups(currentUserName);
       setFilteredGroups((previous) =>
         previous.map((item) =>
           item.id === group.id
-            ? { ...item, isMember: false, member: false, joined: false }
+            ? { ...item, isMember: false, member: false, joined: false, isPending: false }
             : item
         )
       );
+
+      setRequestStatus((prev) => {
+        if (!prev[group.id]) return prev;
+        const next = { ...prev };
+        delete next[group.id];
+        return next;
+      });
 
       persistRejoin(group.id);
 
@@ -1747,24 +1725,6 @@ async function deleteCommunity(group, e) {
         }
 
       `}</style>
-
-
-      {/* ================================================= */}
-      {/* TOAST */}
-      {/* ================================================= */}
-
-      {toastMsg && (
-
-        <div
-          style={
-            styles.toast
-          }
-        >
-          {toastMsg}
-        </div>
-
-      )}
-
 
       <div
         style={{
@@ -2213,12 +2173,18 @@ const isMember =
     group.joined
   );
 
+const isPending =
+  !isMember &&
+  Boolean(group.isPending || group.pending || requestStatus[group.id] === 'pending');
 
 const showFollowing =
   isGlobalAdmin ||
   isCreator ||
   isMember;
 
+const isLockedCommunity =
+  (normalizedType === 'secret' || normalizedType === 'closed') &&
+  !showFollowing;
 
 const canDelete =
   isGlobalAdmin ||
@@ -2231,6 +2197,18 @@ const canDelete =
                   deletingId ===
                   group.id;
 
+                const handleCardOpen = () => {
+                  if (!group?.id) return;
+                  if (isLockedCommunity) {
+                    showToast(
+                      isPending
+                        ? 'Your join request is pending approval.'
+                        : 'Request to join and wait for approval to open this community.'
+                    );
+                    return;
+                  }
+                  router.push(`/communities/${group.id}`);
+                };
 
                 return (
 
@@ -2241,23 +2219,19 @@ const canDelete =
 
                     className="grp-card"
 
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      if (group?.id) {
-                        router.push(`/communities/${group.id}`);
-                      }
-                    }}
+                    role={isLockedCommunity ? undefined : 'button'}
+                    tabIndex={isLockedCommunity ? undefined : 0}
+                    onClick={handleCardOpen}
                     onKeyDown={(e) => {
-                      if ((e.key === 'Enter' || e.key === ' ') && group?.id) {
+                      if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        router.push(`/communities/${group.id}`);
+                        handleCardOpen();
                       }
                     }}
 
                     style={{
                       ...styles.groupCard,
-                      cursor: 'pointer'
+                      cursor: isLockedCommunity ? 'default' : 'pointer'
                     }}
                   >
 
@@ -2457,6 +2431,23 @@ const canDelete =
                           )}
 
                           </>
+
+                        ) : isPending ? (
+
+                          <button
+                            type="button"
+                            disabled
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                              ...styles.joinBtn,
+                              background: '#e2e8f0',
+                              color: C.muted,
+                              border: 'none',
+                              cursor: 'default',
+                            }}
+                          >
+                            Request Pending
+                          </button>
 
                         ) : (
 
