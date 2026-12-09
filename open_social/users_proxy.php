@@ -76,8 +76,9 @@ try {
         : (string) $attrs['pass'];
       $pass = trim($pass);
       if ($pass !== '') {
-        if (strlen($pass) < 8) {
-          openserver_json(['error' => 'Password must be at least 8 characters'], 400);
+        [$pwValid, $pwError] = openserver_validate_password_strength($pass);
+        if (!$pwValid) {
+          openserver_json(['error' => $pwError], 400);
           exit;
         }
         $user->setPassword($pass);

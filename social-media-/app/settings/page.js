@@ -9,6 +9,9 @@ import { getApiUrl } from '../../lib/config';
 import { toast, apiErrorMessage } from '../../lib/toast';
 import { logoutDrupalSession } from '../../lib/authRole';
 import { fetchCurrentSessionUser } from '../../lib/session';
+import { respondToFollowRequest, getFollowRequestInfo } from '../../lib/drupalFollow';
+import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
+import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
 // getApiUrl() resolved per request
 
@@ -157,6 +160,8 @@ export default function SettingsPage() {
             text: n.attributes?.text || n.attributes?.field_activity_message || '',
             created: n.attributes?.created,
             unread: !!n.attributes?.unread,
+            meta: n.attributes?.meta || null,
+            resolved: n.attributes?.resolved || null,
           }))
           .filter((n) => n.text.trim() !== '');
         if (!cancelled) setAllNotifications(items);
@@ -168,6 +173,35 @@ export default function SettingsPage() {
     })();
     return () => { cancelled = true; };
   }, [activeTab]);
+
+  const handleFollowDecision = async (n, accept) => {
+    const { meta } = getFollowRequestInfo(n);
+    if (!meta) return;
+    const actorName = meta.follower_name || 'User';
+    const res = await respondToFollowRequest({
+      requestId: meta.request_id,
+      followerUid: meta.follower_uid,
+      followerUuid: meta.follower_uuid,
+      followerName: actorName,
+      accept,
+    });
+    if (!res.ok) {
+      showToast('Could not update follow request', 'error');
+      return;
+    }
+    setAllNotifications((prev) => prev.map((item) => {
+      if (item.id !== n.id) return item;
+      return {
+        ...item,
+        unread: false,
+        resolved: accept ? 'accepted' : 'declined',
+        text: accept
+          ? `You accepted ${actorName}'s follow request`
+          : `You declined ${actorName}'s follow request`,
+      };
+    }));
+    showToast(accept ? `Accepted ${actorName}'s follow request` : `Declined ${actorName}'s follow request`);
+  };
 
   const handleNotifAction = async (action) => {
     try {
@@ -204,8 +238,9 @@ export default function SettingsPage() {
       return;
     }
 
-    if (newPassword.length < 8) {
-      showToast('Password must be at least 8 characters!', 'error');
+    const pwCheck = validatePasswordStrength(newPassword);
+    if (!pwCheck.valid) {
+      showToast(pwCheck.error, 'error');
       return;
     }
 
@@ -616,7 +651,7 @@ export default function SettingsPage() {
                         type={showNewPassword ? 'text' : 'password'}
                         value={newPassword}
                         onChange={e => setNewPassword(e.target.value)}
-                        placeholder="At least 8 characters"
+                        placeholder="Min 8 chars, upper, lower, number, symbol"
                         style={{ ...S.input, paddingRight: 44 }}
                         required
                       />
@@ -625,31 +660,7 @@ export default function SettingsPage() {
                         {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                       </button>
                     </div>
-                    {newPassword && (
-                      <div style={{ marginTop: '8px', display: 'flex', gap: '6px' }}>
-                        {['Weak', 'Medium', 'Strong'].map((lvl, i) => (
-                          <div
-                            key={lvl}
-                            style={{
-                              flex: 1,
-                              height: '4px',
-                              borderRadius: '2px',
-                              backgroundColor:
-                                newPassword.length > i * 4
-                                  ? i === 0
-                                    ? '#ef4444'
-                                    : i === 1
-                                      ? '#f59e0b'
-                                      : '#10b981'
-                                  : C.border,
-                            }}
-                          />
-                        ))}
-                        <span style={{ fontSize: '11px', color: C.muted, whiteSpace: 'nowrap' }}>
-                          {newPassword.length < 5 ? 'Weak' : newPassword.length < 9 ? 'Medium' : 'Strong'}
-                        </span>
-                      </div>
-                    )}
+                    <PasswordStrengthMeter password={newPassword} />
                   </div>
 
                   <div>
@@ -695,7 +706,7 @@ export default function SettingsPage() {
                     }}
                   >
                     <KeyRound size={14} />
-                    Password requirements: Min 8 characters, mix of letters, numbers, and symbols recommended.
+                    {PASSWORD_POLICY_SUMMARY}
                   </div>
 
                   <div style={{ paddingTop: '8px', borderTop: `1px solid ${C.borderLight}` }}>
@@ -758,7 +769,9 @@ export default function SettingsPage() {
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {allNotifications.map((n) => (
+                    {allNotifications.map((n) => {
+                      const { isPending, resolved } = getFollowRequestInfo(n);
+                      return (
                       <div
                         key={n.id}
                         style={{
@@ -782,11 +795,42 @@ export default function SettingsPage() {
                             {n.created ? new Date(n.created).toLocaleString() : 'Recently'}
                           </div>
                         </div>
+                        {isPending ? (
+                          <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              onClick={() => handleFollowDecision(n, true)}
+                              style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: C.primary, color: '#fff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleFollowDecision(n, false)}
+                              style={{ padding: '6px 12px', borderRadius: '8px', border: `1px solid ${C.border}`, backgroundColor: '#fff', color: C.heading, fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        ) : resolved ? (
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            backgroundColor: resolved === 'accepted' ? '#ecfdf5' : '#f1f5f9',
+                            color: resolved === 'accepted' ? '#047857' : '#64748b',
+                            flexShrink: 0,
+                          }}>
+                            {resolved === 'accepted' ? 'Accepted' : 'Declined'}
+                          </span>
+                        ) : null}
                         {n.unread && (
                           <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: C.primary, flexShrink: 0 }} />
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

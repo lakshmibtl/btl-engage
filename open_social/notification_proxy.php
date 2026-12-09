@@ -1186,6 +1186,12 @@ $all_ids = array_values(
 
                     'notification_type' =>
                         $type,
+
+                    'meta' =>
+                        $row['meta'] ?? NULL,
+
+                    'resolved' =>
+                        $row['resolved'] ?? NULL,
                 ],
             ];
         }

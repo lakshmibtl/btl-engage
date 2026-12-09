@@ -456,6 +456,7 @@ function MainMasterSocialFrontendContent() {
   const [people, setPeople] = useState([]);
   const [peopleLoading, setPeopleLoading] = useState(true);
   const [followingPeople, setFollowingPeople] = useState({});
+  const [requestedPeople, setRequestedPeople] = useState({});
   const [birthdays, setBirthdays] = useState([]);
   const [birthdaysLoading, setBirthdaysLoading] = useState(true);
   const [likesModal, setLikesModal] = useState(null);
@@ -614,6 +615,7 @@ function MainMasterSocialFrontendContent() {
       }
 
       const nextFollows = {};
+      const nextRequested = {};
       try {
         const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include', cache: 'no-store' });
         if (fRes.ok) {
@@ -632,11 +634,18 @@ function MainMasterSocialFrontendContent() {
             if (targetUid) nextFollows[`uid:${targetUid}`] = true;
             if (targetName) nextFollows[targetName] = true;
           });
-          const prevKeys = Object.keys(followingPeople).filter((k) => followingPeople[k]).sort().join('|');
-          const nextKeys = Object.keys(nextFollows).filter((k) => nextFollows[k]).sort().join('|');
-          if (prevKeys !== nextKeys) {
-            setFollowingPeople((prev) => ({ ...prev, ...nextFollows }));
-          }
+          (fJson.requests_sent || []).forEach((row) => {
+            const targetUuid = (row.target_uuid || '').toLowerCase();
+            const targetUid = String(row.target_uid || '').trim();
+            const targetName = (row.target_name || '').toLowerCase();
+            const targetAcct = (row.target_account_name || '').toLowerCase();
+            if (targetUuid) nextRequested[targetUuid] = true;
+            if (targetUid) nextRequested[`uid:${targetUid}`] = true;
+            if (targetName) nextRequested[targetName] = true;
+            if (targetAcct) nextRequested[targetAcct] = true;
+          });
+          setFollowingPeople(nextFollows);
+          setRequestedPeople(nextRequested);
         }
       } catch (_) { /* sidebar follow state */ }
 
@@ -703,11 +712,33 @@ function MainMasterSocialFrontendContent() {
 
     async function loadWidgetsData() {
       try {
-        const evtRes = await fetch(`${getApiUrl()}/jsonapi/node/event?sort=-created&page[limit]=3`);
-        if (evtRes.ok) {
+        setPeopleLoading(true);
+        const [evtSettled, usrSettled] = await Promise.allSettled([
+          fetch(`${getApiUrl()}/jsonapi/node/event?sort=-created&page[limit]=15`),
+          fetch(`${getApiUrl()}/jsonapi/user/user?sort=-created&page[limit]=10`, {
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { 'Cache-Control': 'no-cache' }
+          }),
+        ]);
+        const evtRes = evtSettled.status === 'fulfilled' ? evtSettled.value : null;
+        const usrRes = usrSettled.status === 'fulfilled' ? usrSettled.value : null;
+        if (evtRes?.ok) {
           const evtJson = await evtRes.json();
           if (evtJson.data?.length > 0) {
-            const apiEvents = evtJson.data.map(item => {
+            const now = new Date();
+            const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+            const apiEvents = evtJson.data
+              .filter((item) => {
+                const endRaw = item.attributes?.field_event_date_end?.value
+                  || item.attributes?.field_event_date?.value
+                  || item.attributes?.field_date?.value
+                  || '';
+                const ymd = String(endRaw).slice(0, 10);
+                return !/^\d{4}-\d{2}-\d{2}$/.test(ymd) || ymd >= todayYmd;
+              })
+              .slice(0, 3)
+              .map(item => {
               const rawDate = item.attributes?.field_event_date?.value
                 || item.attributes?.field_date?.value
                 || item.attributes?.created;
@@ -734,13 +765,7 @@ function MainMasterSocialFrontendContent() {
           setEvents([]);
         }
 
-        setPeopleLoading(true);
-        const usrRes = await fetch(`${getApiUrl()}/jsonapi/user/user?sort=-created&page[limit]=10`, {
-          credentials: 'include',
-          cache: 'no-store',
-          headers: { 'Cache-Control': 'no-cache' }
-        });
-        if (usrRes.ok) {
+        if (usrRes?.ok) {
           const usrJson = await usrRes.json();
           if (usrJson.data?.length > 0) {
             const colors = [
@@ -1578,38 +1603,108 @@ const apiPeople = usrJson.data
 
   const trends = ['#Innovation', '#CompanyNews', '#Leadership', '#Wellness', '#CustomerFirst', '#AI', '#Diversity'];
 
+  const syncHomeFollowMaps = async () => {
+    try {
+      const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include', cache: 'no-store' });
+      if (!fRes.ok) return;
+      const fJson = await fRes.json();
+      const meUuid = (fJson.current_user?.uuid || currentUser.uuid || '').toLowerCase();
+      const meUid = String(fJson.current_user?.uid || currentUser.uid || '');
+      const nextFollows = {};
+      const nextRequested = {};
+      (fJson.data || []).forEach((row) => {
+        const followerUuid = String(row.follower_uuid || '').toLowerCase();
+        const followerUid = String(row.follower_uid || '');
+        if (!((meUuid && followerUuid === meUuid) || (meUid && followerUid === meUid))) return;
+        const targetUuid = (row.target_uuid || '').toLowerCase();
+        const targetUid = String(row.target_uid || '').trim();
+        const targetName = (row.target_name || '').toLowerCase();
+        if (targetUuid) nextFollows[targetUuid] = true;
+        if (targetUid) nextFollows[`uid:${targetUid}`] = true;
+        if (targetName) nextFollows[targetName] = true;
+      });
+      (fJson.requests_sent || []).forEach((row) => {
+        const targetUuid = (row.target_uuid || '').toLowerCase();
+        const targetUid = String(row.target_uid || '').trim();
+        const targetName = (row.target_name || '').toLowerCase();
+        const targetAcct = (row.target_account_name || '').toLowerCase();
+        if (targetUuid) nextRequested[targetUuid] = true;
+        if (targetUid) nextRequested[`uid:${targetUid}`] = true;
+        if (targetName) nextRequested[targetName] = true;
+        if (targetAcct) nextRequested[targetAcct] = true;
+      });
+      setFollowingPeople(nextFollows);
+      setRequestedPeople(nextRequested);
+      if (feedContextRef.current) {
+        feedContextRef.current.followingSet = nextFollows;
+      }
+    } catch (_) { /* ignore */ }
+  };
+
+  useEffect(() => {
+    if (!authChecked) return undefined;
+    window.addEventListener('btl:follow-updated', syncHomeFollowMaps);
+    return () => window.removeEventListener('btl:follow-updated', syncHomeFollowMaps);
+  }, [authChecked, currentUser.uid, currentUser.uuid]);
+
   const handleFollowPerson = async (username) => {
     const key = username.toLowerCase();
     const personObj = people.find(p => (p.username || p.name).toLowerCase() === key);
     const targetUuid = personObj?.id;
     const uuidKey = (targetUuid || '').toLowerCase();
+    const uidKey = personObj?.uid != null ? `uid:${String(personObj.uid).trim()}` : '';
 
-    const isCurrentlyFollowing = followingPeople[key] || (uuidKey && followingPeople[uuidKey]);
-    const nextState = !isCurrentlyFollowing;
-    setFollowingPeople(prev => {
-      const next = { ...prev };
-      if (key) next[key] = nextState;
-      if (uuidKey) next[uuidKey] = nextState;
-      return next;
-    });
-    if (targetUuid) {
-      followUser({
-        targetUuid,
-        targetUid: personObj?.uid,
-        targetName: username,
-        follow: nextState
-      }).catch((err) => {
-        console.error('Drupal follow sync failed:', err);
-        setFollowingPeople(prev => {
-          const next = { ...prev };
-          if (key) next[key] = !nextState;
-          if (uuidKey) next[uuidKey] = !nextState;
-          return next;
-        });
+    const isCurrentlyFollowing = Boolean(
+      followingPeople[key] || (uuidKey && followingPeople[uuidKey]) || (uidKey && followingPeople[uidKey])
+    );
+    const isCurrentlyRequested = !isCurrentlyFollowing && Boolean(
+      requestedPeople[key] || (uuidKey && requestedPeople[uuidKey]) || (uidKey && requestedPeople[uidKey])
+    );
+    const action = isCurrentlyFollowing ? 'unfollow' : isCurrentlyRequested ? 'cancel_request' : 'follow';
+
+    const setKeyMap = (setter, val) => {
+      setter((prev) => {
+        const next = { ...prev };
+        if (key) next[key] = val;
+        if (uuidKey) next[uuidKey] = val;
+        if (uidKey) next[uidKey] = val;
+        return next;
       });
+    };
+
+    if (action === 'unfollow') {
+      setKeyMap(setFollowingPeople, false);
+    } else if (action === 'cancel_request') {
+      setKeyMap(setRequestedPeople, false);
+    } else {
+      setKeyMap(setRequestedPeople, true);
     }
-    if (nextState) {
-      sendNotification('join_to_group', `${currentUser.name} is now following you`, personObj?.uid);
+
+    if (targetUuid) {
+      try {
+        const res = await followUser({
+          targetUuid,
+          targetUid: personObj?.uid,
+          targetName: username,
+          action,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json().catch(() => ({}));
+        if (json?.follow_status === 'following') {
+          setKeyMap(setFollowingPeople, true);
+          setKeyMap(setRequestedPeople, false);
+        } else if (json?.follow_status === 'requested') {
+          setKeyMap(setFollowingPeople, false);
+          setKeyMap(setRequestedPeople, true);
+        } else if (json?.follow_status === 'none') {
+          setKeyMap(setFollowingPeople, false);
+          setKeyMap(setRequestedPeople, false);
+        }
+      } catch (err) {
+        console.error('Drupal follow sync failed:', err);
+        setKeyMap(setFollowingPeople, isCurrentlyFollowing);
+        setKeyMap(setRequestedPeople, isCurrentlyRequested);
+      }
     }
   };
 
@@ -2362,18 +2457,27 @@ const apiPeople = usrJson.data
                         <div style={{ fontSize: '11px', color: C.faint, fontWeight: 600 }}>@{p.username || p.i.toLowerCase()}</div>
                       </a>
                     </div>
-                    <button
-                      onClick={() => handleFollowPerson(p.username || p.name)}
-                      style={{
-                        flexShrink: 0,
-                        border: (followingPeople[(p.username || p.name).toLowerCase()] || followingPeople[(p.id || '').toLowerCase()]) ? `1.5px solid ${C.borderLight}` : 'none',
-                        background: (followingPeople[(p.username || p.name).toLowerCase()] || followingPeople[(p.id || '').toLowerCase()]) ? '#fff' : G.brand,
-                        color: (followingPeople[(p.username || p.name).toLowerCase()] || followingPeople[(p.id || '').toLowerCase()]) ? C.heading : '#fff',
-                        borderRadius: '14px', padding: '5px 12px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {(followingPeople[(p.username || p.name).toLowerCase()] || followingPeople[(p.id || '').toLowerCase()]) ? 'Following' : '+ Follow'}
-                    </button>
+                    {(() => {
+                      const kName = (p.username || p.name).toLowerCase();
+                      const kUuid = (p.id || '').toLowerCase();
+                      const kUid = p.uid != null ? `uid:${String(p.uid).trim()}` : '';
+                      const isFol = Boolean(followingPeople[kName] || (kUuid && followingPeople[kUuid]) || (kUid && followingPeople[kUid]));
+                      const isReq = !isFol && Boolean(requestedPeople[kName] || (kUuid && requestedPeople[kUuid]) || (kUid && requestedPeople[kUid]));
+                      return (
+                        <button
+                          onClick={() => handleFollowPerson(p.username || p.name)}
+                          style={{
+                            flexShrink: 0,
+                            border: (isFol || isReq) ? `1.5px solid ${C.borderLight}` : 'none',
+                            background: (isFol || isReq) ? '#fff' : G.brand,
+                            color: (isFol || isReq) ? C.heading : '#fff',
+                            borderRadius: '14px', padding: '5px 12px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
+                          }}
+                        >
+                          {isFol ? 'Following' : isReq ? 'Requested' : '+ Follow'}
+                        </button>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>

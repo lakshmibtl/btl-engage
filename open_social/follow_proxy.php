@@ -5,136 +5,228 @@ require_once __DIR__ . '/openserver_bootstrap.php';
 openserver_cors('GET, POST, DELETE, OPTIONS');
 openserver_boot();
 
-$account = \Drupal::currentUser();
+/**
+ * Resolve a Drupal user record from uid, uuid, or username/display name.
+ */
+function follow_proxy_resolve_user($uid, $uuid, $name) {
+    $uidStr = trim((string) $uid);
+    $uuidStr = trim((string) $uuid);
+    $nameStr = trim((string) $name);
+    $storage = \Drupal::entityTypeManager()->getStorage('user');
+    $entity = NULL;
 
+    try {
+        if ($uidStr !== '' && is_numeric($uidStr) && (int) $uidStr > 0) {
+            $entity = \Drupal\user\Entity\User::load((int) $uidStr);
+        }
+        if (!$entity && $uuidStr !== '') {
+            $loaded = $storage->loadByProperties(['uuid' => $uuidStr]);
+            if (!empty($loaded)) {
+                $entity = reset($loaded);
+            }
+        }
+        if (!$entity && $nameStr !== '') {
+            $loaded = $storage->loadByProperties(['name' => $nameStr]);
+            if (!empty($loaded)) {
+                $entity = reset($loaded);
+            }
+        }
+        if (!$entity && $nameStr !== '') {
+            $needle = strtolower($nameStr);
+            foreach ($storage->loadMultiple() as $candidate) {
+                $acct = strtolower(trim((string) $candidate->getAccountName()));
+                $disp = strtolower(trim((string) $candidate->getDisplayName()));
+                if ($acct === $needle || $disp === $needle) {
+                    $entity = $candidate;
+                    break;
+                }
+            }
+        }
+    } catch (\Throwable $e) {
+        $entity = NULL;
+    }
+
+    if ($entity) {
+        return [
+            'uid' => (string) $entity->id(),
+            'uuid' => (string) $entity->uuid(),
+            'account_name' => (string) $entity->getAccountName(),
+            'display_name' => (string) $entity->getDisplayName(),
+        ];
+    }
+
+    return [
+        'uid' => $uidStr,
+        'uuid' => $uuidStr,
+        'account_name' => $nameStr,
+        'display_name' => $nameStr,
+    ];
+}
+
+/**
+ * Match a follow or request row against uid/uuid/name for either side.
+ */
+function follow_proxy_identity_matches($row, $prefix, $uid, $uuid, $name, $altName = '') {
+    $rowUid = trim((string) ($row[$prefix . '_uid'] ?? ''));
+    $rowUuid = strtolower(trim((string) ($row[$prefix . '_uuid'] ?? '')));
+    $rowName = strtolower(trim((string) ($row[$prefix . '_name'] ?? '')));
+    $rowAcct = strtolower(trim((string) ($row[$prefix . '_account_name'] ?? '')));
+
+    $uId = trim((string) $uid);
+    $uUuid = strtolower(trim((string) $uuid));
+    $uName = strtolower(trim((string) $name));
+    $uAlt = strtolower(trim((string) $altName));
+
+    if ($uUuid !== '' && $rowUuid !== '' && $rowUuid === $uUuid) {
+        return TRUE;
+    }
+    if ($uId !== '' && $uId !== '0' && $rowUid !== '' && $rowUid === $uId) {
+        return TRUE;
+    }
+    $names = array_filter([$uName, $uAlt], function ($v) {
+        return $v !== '';
+    });
+    foreach ($names as $candidate) {
+        if ($candidate === $rowName || ($rowAcct !== '' && $candidate === $rowAcct)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/**
+ * Normalize stored follow map into flat list of follow rows.
+ */
+function follow_proxy_flatten_follows($map) {
+    $allRows = [];
+    if (!is_array($map)) {
+        return $allRows;
+    }
+    foreach ($map as $followerUid => $follows) {
+        if (!is_array($follows)) {
+            continue;
+        }
+        foreach ($follows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $row['follower_uid'] = (string) ($row['follower_uid'] ?? $followerUid);
+            $row['follower_uuid'] = (string) ($row['follower_uuid'] ?? '');
+            $row['follower_name'] = (string) ($row['follower_name'] ?? '');
+            $row['target_uid'] = (string) ($row['target_uid'] ?? '');
+            $row['target_uuid'] = (string) ($row['target_uuid'] ?? '');
+            $row['target_name'] = (string) ($row['target_name'] ?? '');
+            $allRows[] = $row;
+        }
+    }
+    return array_values($allRows);
+}
+
+/**
+ * Split pending requests into outgoing and incoming arrays for current user.
+ */
+function follow_proxy_partition_requests($requests, $currentUid, $currentUuid, $currentName, $currentAccountName) {
+    $sent = [];
+    $received = [];
+    if (!is_array($requests)) {
+        return [$sent, $received];
+    }
+    foreach ($requests as $req) {
+        if (!is_array($req)) {
+            continue;
+        }
+        if (follow_proxy_identity_matches($req, 'follower', $currentUid, $currentUuid, $currentName, $currentAccountName)) {
+            $sent[] = $req;
+        }
+        if (follow_proxy_identity_matches($req, 'target', $currentUid, $currentUuid, $currentName, $currentAccountName)) {
+            $received[] = $req;
+        }
+    }
+    return [array_values($sent), array_values($received)];
+}
+
+/**
+ * Emit standard follow_proxy JSON payload.
+ */
+function follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, $extra = []) {
+    [$sent, $received] = follow_proxy_partition_requests(
+        $requests,
+        $currentUid,
+        $currentUuid,
+        $currentName,
+        $currentAccountName
+    );
+    openserver_json(array_merge([
+        'status' => 'ok',
+        'current_user' => [
+            'uid' => (string) $currentUid,
+            'uuid' => $currentUuid,
+            'name' => $currentName,
+            'account_name' => $currentAccountName,
+        ],
+        'data' => follow_proxy_flatten_follows($map),
+        'requests_sent' => $sent,
+        'requests_received' => $received,
+    ], $extra));
+}
+
+$account = \Drupal::currentUser();
 if (!$account->isAuthenticated()) {
-    openserver_json([
-        'error' => 'Authentication required'
-    ], 401);
+    openserver_json(['error' => 'Authentication required'], 401);
 }
 
 $currentUid = (int) $account->id();
 $currentUuid = '';
+$currentAccountName = (string) $account->getAccountName();
 
 try {
     $userEntity = \Drupal\user\Entity\User::load($currentUid);
     if ($userEntity) {
         $currentUuid = (string) $userEntity->uuid();
+        if ($currentAccountName === '') {
+            $currentAccountName = (string) $userEntity->getAccountName();
+        }
     }
 } catch (\Throwable $e) {
     $currentUuid = '';
 }
 
 $currentName = (string) $account->getDisplayName();
+if ($currentName === '') {
+    $currentName = $currentAccountName;
+}
 
 $state = \Drupal::state();
-
 $STATE_KEY = 'openserver_user_follows_v2';
+$REQUESTS_KEY = 'openserver_follow_requests_v1';
 
 $map = $state->get($STATE_KEY, []);
-
 if (!is_array($map)) {
     $map = [];
 }
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-
-
-/*
-|--------------------------------------------------------------------------
-| GET
-|--------------------------------------------------------------------------
-| Return ALL follow relationships.
-|--------------------------------------------------------------------------
-*/
-
-if ($method === 'GET') {
-
-    $allRows = [];
-
-    foreach ($map as $followerUid => $follows) {
-
-        if (!is_array($follows)) {
-            continue;
-        }
-
-        foreach ($follows as $row) {
-
-            if (!is_array($row)) {
-                continue;
-            }
-
-            $row['follower_uid'] =
-                (string) ($row['follower_uid'] ?? $followerUid);
-
-            $row['follower_uuid'] =
-                (string) ($row['follower_uuid'] ?? '');
-
-            $row['follower_name'] =
-                (string) ($row['follower_name'] ?? '');
-
-            $row['target_uid'] =
-                (string) ($row['target_uid'] ?? '');
-
-            $row['target_uuid'] =
-                (string) ($row['target_uuid'] ?? '');
-
-            $row['target_name'] =
-                (string) ($row['target_name'] ?? '');
-
-            $allRows[] = $row;
-        }
-    }
-
-    openserver_json([
-        'status' => 'ok',
-
-        // IMPORTANT:
-        // frontend should use these instead of localStorage
-        'current_user' => [
-            'uid' => (string) $currentUid,
-            'uuid' => $currentUuid,
-            'name' => $currentName,
-        ],
-
-        'data' => array_values($allRows),
-    ]);
+$requests = $state->get($REQUESTS_KEY, []);
+if (!is_array($requests)) {
+    $requests = [];
 }
 
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-/*
-|--------------------------------------------------------------------------
-| POST
-|--------------------------------------------------------------------------
-*/
+if ($method === 'GET') {
+    follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName);
+}
 
 if ($method === 'POST') {
-
     $input = openserver_json_input();
-
-    $action = strtolower(
-        trim((string) ($input['action'] ?? 'follow'))
-    );
+    $action = strtolower(trim((string) ($input['action'] ?? 'follow')));
 
     if ($action === 'remove_follower') {
-        $followerUid = isset($input['follower_uid'])
-            ? trim((string) $input['follower_uid'])
-            : '';
-        $followerUuid = isset($input['follower_uuid'])
-            ? trim((string) $input['follower_uuid'])
-            : '';
-        $followerName = isset($input['follower_name'])
-            ? trim((string) $input['follower_name'])
-            : '';
+        $followerUid = trim((string) ($input['follower_uid'] ?? ''));
+        $followerUuid = trim((string) ($input['follower_uuid'] ?? ''));
+        $followerName = trim((string) ($input['follower_name'] ?? ''));
 
-        if (
-            $followerUid === '' &&
-            $followerUuid === '' &&
-            $followerName === ''
-        ) {
-            openserver_json([
-                'error' => 'Follower user required'
-            ], 400);
+        if ($followerUid === '' && $followerUuid === '' && $followerName === '') {
+            openserver_json(['error' => 'Follower user required'], 400);
         }
 
         foreach ($map as $fKey => $follows) {
@@ -146,24 +238,10 @@ if ($method === 'POST') {
                 if (!is_array($row)) {
                     continue;
                 }
-                $rowTargetUid = (string) ($row['target_uid'] ?? '');
-                $rowTargetUuid = (string) ($row['target_uuid'] ?? '');
-                $rowTargetName = strtolower(trim((string) ($row['target_name'] ?? '')));
-
-                $isTargetMe =
-                    ($currentUid > 0 && $rowTargetUid === (string) $currentUid)
-                    || ($currentUuid !== '' && $rowTargetUuid === $currentUuid)
-                    || ($currentName !== '' && $rowTargetName === strtolower($currentName));
-
-                $rowFollowerUid = (string) ($row['follower_uid'] ?? $fKey);
-                $rowFollowerUuid = (string) ($row['follower_uuid'] ?? '');
-                $rowFollowerName = strtolower(trim((string) ($row['follower_name'] ?? '')));
-
-                $isMatchingFollower =
-                    ($followerUid !== '' && $rowFollowerUid === $followerUid)
-                    || ($followerUuid !== '' && $rowFollowerUuid === $followerUuid)
-                    || ($followerName !== '' && $rowFollowerName === strtolower($followerName));
-
+                $rowWithKey = $row;
+                $rowWithKey['follower_uid'] = (string) ($row['follower_uid'] ?? $fKey);
+                $isTargetMe = follow_proxy_identity_matches($rowWithKey, 'target', $currentUid, $currentUuid, $currentName, $currentAccountName);
+                $isMatchingFollower = follow_proxy_identity_matches($rowWithKey, 'follower', $followerUid, $followerUuid, $followerName);
                 if ($isTargetMe && $isMatchingFollower) {
                     continue;
                 }
@@ -173,253 +251,255 @@ if ($method === 'POST') {
         }
 
         $state->set($STATE_KEY, $map);
+        follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName);
+    }
 
-        $allRows = [];
-        foreach ($map as $fKey => $follows) {
-            if (!is_array($follows)) {
-                continue;
-            }
-            foreach ($follows as $row) {
-                if (!is_array($row)) {
-                    continue;
-                }
-                $row['follower_uid'] = (string) ($row['follower_uid'] ?? $fKey);
-                $row['follower_uuid'] = (string) ($row['follower_uuid'] ?? '');
-                $row['target_uuid'] = (string) ($row['target_uuid'] ?? '');
-                $allRows[] = $row;
-            }
+    if ($action === 'accept_request' || $action === 'decline_request') {
+        $requestId = trim((string) ($input['request_id'] ?? ''));
+        $followerUid = trim((string) ($input['follower_uid'] ?? ''));
+        $followerUuid = trim((string) ($input['follower_uuid'] ?? ''));
+        $followerName = trim((string) ($input['follower_name'] ?? ''));
+
+        if ($requestId === '' && $followerUid === '' && $followerUuid === '' && $followerName === '') {
+            openserver_json(['error' => 'Follow request identifier required'], 400);
         }
 
-        openserver_json([
-            'status' => 'ok',
-            'current_user' => [
-                'uid' => (string) $currentUid,
-                'uuid' => $currentUuid,
-                'name' => $currentName,
-            ],
-            'data' => array_values($allRows),
+        $matchedReq = NULL;
+        $remainingRequests = [];
+
+        foreach ($requests as $req) {
+            if (!is_array($req)) {
+                continue;
+            }
+            $isForMe = follow_proxy_identity_matches($req, 'target', $currentUid, $currentUuid, $currentName, $currentAccountName);
+            $idMatch = ($requestId !== '' && (string) ($req['id'] ?? '') === $requestId);
+            $followerMatch = follow_proxy_identity_matches($req, 'follower', $followerUid, $followerUuid, $followerName);
+
+            if ($isForMe && ($idMatch || $followerMatch)) {
+                if (!$matchedReq) {
+                    $matchedReq = $req;
+                }
+                continue;
+            }
+            $remainingRequests[] = $req;
+        }
+
+        $resolvedFollower = follow_proxy_resolve_user(
+            $matchedReq['follower_uid'] ?? $followerUid,
+            $matchedReq['follower_uuid'] ?? $followerUuid,
+            $matchedReq['follower_account_name'] ?? ($matchedReq['follower_name'] ?? $followerName)
+        );
+
+        $fUid = $resolvedFollower['uid'];
+        $fUuid = $resolvedFollower['uuid'];
+        $fDisplay = $resolvedFollower['display_name'] !== '' ? $resolvedFollower['display_name'] : $resolvedFollower['account_name'];
+        $fAccount = $resolvedFollower['account_name'] !== '' ? $resolvedFollower['account_name'] : $fDisplay;
+
+        $requests = array_values($remainingRequests);
+        $state->set($REQUESTS_KEY, $requests);
+
+        $actorLabel = $currentName !== '' ? $currentName : $currentAccountName;
+
+        if ($action === 'accept_request') {
+            $fKey = $fUid !== '' ? (string) $fUid : ($fUuid !== '' ? $fUuid : $fAccount);
+            if ($fKey !== '') {
+                $followerList = (isset($map[$fKey]) && is_array($map[$fKey])) ? $map[$fKey] : [];
+                $alreadyFollowing = FALSE;
+                foreach ($followerList as $row) {
+                    if (is_array($row) && follow_proxy_identity_matches($row, 'target', $currentUid, $currentUuid, $currentName, $currentAccountName)) {
+                        $alreadyFollowing = TRUE;
+                        break;
+                    }
+                }
+                if (!$alreadyFollowing) {
+                    $followerList[] = [
+                        'follower_uid' => (string) $fUid,
+                        'follower_uuid' => $fUuid,
+                        'follower_name' => $fDisplay,
+                        'target_uid' => (string) $currentUid,
+                        'target_uuid' => $currentUuid,
+                        'target_name' => $actorLabel,
+                        'created' => date('c'),
+                    ];
+                }
+                $map[$fKey] = array_values($followerList);
+                $state->set($STATE_KEY, $map);
+            }
+
+            if (function_exists('openserver_update_follow_request_notification')) {
+                openserver_update_follow_request_notification(
+                    $fUid,
+                    $fUuid,
+                    $currentUid,
+                    $currentUuid,
+                    'accepted',
+                    "You accepted {$fDisplay}'s follow request"
+                );
+            }
+
+            if ((int) $fUid > 0 && function_exists('openserver_notify_user')) {
+                openserver_notify_user(
+                    (int) $fUid,
+                    $fAccount,
+                    "{$actorLabel} accepted your follow request",
+                    'follow_accepted',
+                    [
+                        'target_uid' => (string) $currentUid,
+                        'target_uuid' => $currentUuid,
+                        'target_name' => $actorLabel,
+                    ]
+                );
+            }
+
+            follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
+                'follow_status' => 'accepted',
+            ]);
+        }
+
+        if (function_exists('openserver_update_follow_request_notification')) {
+            openserver_update_follow_request_notification(
+                $fUid,
+                $fUuid,
+                $currentUid,
+                $currentUuid,
+                'declined',
+                "You declined {$fDisplay}'s follow request"
+            );
+        }
+
+        follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
+            'follow_status' => 'declined',
         ]);
     }
 
-    $targetUid = isset($input['target_uid'])
-        ? trim((string) $input['target_uid'])
-        : '';
+    $targetUid = trim((string) ($input['target_uid'] ?? ''));
+    $targetUuid = trim((string) ($input['target_uuid'] ?? ''));
+    $targetName = trim((string) ($input['target_name'] ?? ''));
 
-    $targetUuid = isset($input['target_uuid'])
-        ? trim((string) $input['target_uuid'])
-        : '';
-
-    $targetName = isset($input['target_name'])
-        ? trim((string) $input['target_name'])
-        : '';
-
-
-    /*
-     * Target is required.
-     */
-    if (
-        $targetUuid === '' &&
-        $targetUid === '' &&
-        $targetName === ''
-    ) {
-        openserver_json([
-            'error' => 'Target user required'
-        ], 400);
+    if ($targetUuid === '' && $targetUid === '' && $targetName === '') {
+        openserver_json(['error' => 'Target user required'], 400);
     }
 
+    $resolvedTarget = follow_proxy_resolve_user($targetUid, $targetUuid, $targetName);
+    $tUid = $resolvedTarget['uid'];
+    $tUuid = $resolvedTarget['uuid'];
+    $tDisplay = $resolvedTarget['display_name'] !== '' ? $resolvedTarget['display_name'] : $targetName;
+    $tAccount = $resolvedTarget['account_name'] !== '' ? $resolvedTarget['account_name'] : $tDisplay;
 
-    /*
-     * Do not follow yourself.
-     */
-    if (
-        ($targetUid !== '' &&
-            $targetUid === (string) $currentUid)
-        ||
-        ($targetUuid !== '' &&
-            $targetUuid === $currentUuid)
-    ) {
-        openserver_json([
-            'error' => 'You cannot follow yourself'
-        ], 400);
+    if (($tUid !== '' && $tUid === (string) $currentUid) || ($tUuid !== '' && $currentUuid !== '' && strtolower($tUuid) === strtolower($currentUuid))) {
+        openserver_json(['error' => 'You cannot follow yourself'], 400);
     }
 
-
-    /*
-     * Current user's existing follows.
-     */
     $currentKey = (string) $currentUid;
+    $mine = (isset($map[$currentKey]) && is_array($map[$currentKey])) ? $map[$currentKey] : [];
 
-    $mine = (
-        isset($map[$currentKey]) &&
-        is_array($map[$currentKey])
-    )
-        ? $map[$currentKey]
-        : [];
-
-
-    /*
-     |--------------------------------------------------------------------------
-     | UNFOLLOW
-     |--------------------------------------------------------------------------
-     */
-
-    if ($action === 'unfollow') {
-
+    if ($action === 'unfollow' || $action === 'cancel_request') {
         $newMine = [];
-
-        foreach ($mine as $row) {
-
-            if (!is_array($row)) {
-                continue;
+        if ($action === 'unfollow') {
+            foreach ($mine as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                if (!follow_proxy_identity_matches($row, 'target', $tUid, $tUuid, $tDisplay, $tAccount)) {
+                    $newMine[] = $row;
+                }
             }
-
-            $rowTargetUid =
-                (string) ($row['target_uid'] ?? '');
-
-            $rowTargetUuid =
-                (string) ($row['target_uuid'] ?? '');
-
-            $rowTargetName =
-                strtolower(
-                    trim(
-                        (string) ($row['target_name'] ?? '')
-                    )
-                );
-
-            $sameTarget =
-                (
-                    $targetUuid !== '' &&
-                    $rowTargetUuid === $targetUuid
-                )
-                ||
-                (
-                    $targetUid !== '' &&
-                    $rowTargetUid === $targetUid
-                )
-                ||
-                (
-                    $targetName !== '' &&
-                    $rowTargetName === strtolower($targetName)
-                );
-
-            if (!$sameTarget) {
-                $newMine[] = $row;
-            }
+            $map[$currentKey] = array_values($newMine);
+            $state->set($STATE_KEY, $map);
         }
 
-        $mine = array_values($newMine);
+        $newRequests = [];
+        foreach ($requests as $req) {
+            if (!is_array($req)) {
+                continue;
+            }
+            $isMine = follow_proxy_identity_matches($req, 'follower', $currentUid, $currentUuid, $currentName, $currentAccountName);
+            $sameTarget = follow_proxy_identity_matches($req, 'target', $tUid, $tUuid, $tDisplay, $tAccount);
+            if ($isMine && $sameTarget) {
+                continue;
+            }
+            $newRequests[] = $req;
+        }
+        $requests = array_values($newRequests);
+        $state->set($REQUESTS_KEY, $requests);
+
+        if (function_exists('openserver_update_follow_request_notification')) {
+            openserver_update_follow_request_notification(
+                $currentUid,
+                $currentUuid,
+                $tUid,
+                $tUuid,
+                'cancelled'
+            );
+        }
+
+        follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
+            'follow_status' => 'none',
+        ]);
     }
 
-
-    /*
-     |--------------------------------------------------------------------------
-     | FOLLOW
-     |--------------------------------------------------------------------------
-     */
-
-    else {
-
-        $exists = false;
-
-        foreach ($mine as $row) {
-
-            if (!is_array($row)) {
-                continue;
-            }
-
-            $rowTargetUuid =
-                (string) ($row['target_uuid'] ?? '');
-
-            $rowTargetUid =
-                (string) ($row['target_uid'] ?? '');
-
-            if (
-                $targetUuid !== '' &&
-                $rowTargetUuid === $targetUuid
-            ) {
-                $exists = true;
-                break;
-            }
-
-            if (
-                $targetUid !== '' &&
-                $rowTargetUid === $targetUid
-            ) {
-                $exists = true;
-                break;
-            }
-        }
-
-        if (!$exists) {
-
-            $mine[] = [
-                'follower_uid' => (string) $currentUid,
-                'follower_uuid' => $currentUuid,
-                'follower_name' => $currentName,
-
-                'target_uid' => $targetUid,
-                'target_uuid' => $targetUuid,
-                'target_name' => $targetName,
-
-                'created' => date('c'),
-            ];
+    // Check if already following
+    foreach ($mine as $row) {
+        if (is_array($row) && follow_proxy_identity_matches($row, 'target', $tUid, $tUuid, $tDisplay, $tAccount)) {
+            follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
+                'follow_status' => 'following',
+            ]);
         }
     }
 
-
-    /*
-     * SAVE
-     */
-    $map[$currentKey] = array_values($mine);
-
-    $state->set($STATE_KEY, $map);
-
-
-    /*
-     * Return all relationships.
-     */
-    $allRows = [];
-
-    foreach ($map as $followerUid => $follows) {
-
-        if (!is_array($follows)) {
+    // Check if a pending follow request already exists
+    foreach ($requests as $req) {
+        if (!is_array($req)) {
             continue;
         }
-
-        foreach ($follows as $row) {
-
-            if (!is_array($row)) {
-                continue;
-            }
-
-            $row['follower_uid'] =
-                (string) ($row['follower_uid'] ?? $followerUid);
-
-            $row['follower_uuid'] =
-                (string) ($row['follower_uuid'] ?? '');
-
-            $row['target_uuid'] =
-                (string) ($row['target_uuid'] ?? '');
-
-            $allRows[] = $row;
+        $isMine = follow_proxy_identity_matches($req, 'follower', $currentUid, $currentUuid, $currentName, $currentAccountName);
+        $sameTarget = follow_proxy_identity_matches($req, 'target', $tUid, $tUuid, $tDisplay, $tAccount);
+        if ($isMine && $sameTarget) {
+            follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
+                'follow_status' => 'requested',
+            ]);
         }
     }
 
+    $reqId = 'freq-' . bin2hex(random_bytes(6));
+    $actorLabel = $currentName !== '' ? $currentName : $currentAccountName;
 
-    openserver_json([
-        'status' => 'ok',
+    $requests[] = [
+        'id' => $reqId,
+        'follower_uid' => (string) $currentUid,
+        'follower_uuid' => $currentUuid,
+        'follower_name' => $actorLabel,
+        'follower_account_name' => $currentAccountName,
+        'target_uid' => (string) $tUid,
+        'target_uuid' => $tUuid,
+        'target_name' => $tDisplay,
+        'target_account_name' => $tAccount,
+        'created' => date('c'),
+    ];
+    $state->set($REQUESTS_KEY, array_values($requests));
 
-        'current_user' => [
-            'uid' => (string) $currentUid,
-            'uuid' => $currentUuid,
-            'name' => $currentName,
-        ],
+    if ((int) $tUid > 0 && function_exists('openserver_notify_user')) {
+        openserver_notify_user(
+            (int) $tUid,
+            $tAccount,
+            "{$actorLabel} sent you a follow request",
+            'follow_request',
+            [
+                'request_id' => $reqId,
+                'follower_uid' => (string) $currentUid,
+                'follower_uuid' => $currentUuid,
+                'follower_name' => $actorLabel,
+                'follower_account_name' => $currentAccountName,
+                'target_uid' => (string) $tUid,
+                'target_uuid' => $tUuid,
+                'status' => 'pending',
+            ]
+        );
+    }
 
-        'data' => array_values($allRows),
+    follow_proxy_respond($map, $requests, $currentUid, $currentUuid, $currentName, $currentAccountName, [
+        'follow_status' => 'requested',
     ]);
 }
 
-
-openserver_json([
-    'error' => 'Invalid request'
-], 400);
+openserver_json(['error' => 'Invalid request'], 400);

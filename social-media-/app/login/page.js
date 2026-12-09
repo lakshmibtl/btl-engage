@@ -207,7 +207,12 @@ export default function LoginPage() {
                 </div>
 
               <div style={styles.inputGroup}>
-                <label style={styles.label}>Password</label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <label style={styles.label}>Password</label>
+                  <Link href="/forgot-password" style={{ ...styles.switchBtn, fontSize: '12.5px' }}>
+                    Forgot password?
+                  </Link>
+                </div>
                 <div style={{ position: 'relative' }}>
                   <input
                     type={showPassword ? 'text' : 'password'}

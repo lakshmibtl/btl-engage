@@ -76,8 +76,9 @@ try {
         ], 400);
         exit;
     }
-    if (mb_strlen($pass) < 6) {
-        openserver_json(['error' => 'Password must be at least 6 characters long.'], 400);
+    [$pwValid, $pwError] = openserver_validate_password_strength($pass);
+    if (!$pwValid) {
+        openserver_json(['error' => $pwError], 400);
         exit;
     }
 

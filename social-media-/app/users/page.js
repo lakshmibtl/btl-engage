@@ -8,10 +8,12 @@ import useResponsive from '../../lib/useResponsive';
 import { C, G, S as STheme, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
-import { followUser, removeFollower } from '../../lib/drupalFollow';
+import { followUser, removeFollower, matchesFollowRow } from '../../lib/drupalFollow';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
 import HrmsImportModal from '../../components/HrmsImportModal';
+import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
+import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
 function mapUserRecord(u) {
   const uid = u.attributes?.drupal_internal__uid ?? u.attributes?.drupal_internal_uid ?? null;
@@ -27,6 +29,7 @@ function mapUserRecord(u) {
     created: u.attributes?.created || '',
     avatar: uid ? avatarProxyUrl({ uid }) : 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',
     isFollowing: false,
+    isRequested: false,
   };
 }
 
@@ -193,11 +196,15 @@ export default function UsersDirectoryPage() {
               if (f.target_uid != null && f.target_uid !== '') byUid.add(String(f.target_uid));
               if (f.target_name) byName.add(String(f.target_name).toLowerCase());
             });
+            const requestsSent = Array.isArray(fJson.requests_sent) ? fJson.requests_sent : [];
             parsed.forEach((u) => {
               u.isFollowing =
                 byUuid.has(String(u.id)) ||
                 (u.uid != null && byUid.has(String(u.uid))) ||
                 byName.has(String(u.name).toLowerCase());
+              u.isRequested = !u.isFollowing && requestsSent.some((r) =>
+                matchesFollowRow(r, 'target', { uid: u.uid, uuid: u.id, name: u.displayName, accountName: u.name })
+              );
             });
 
             const followersToMe = follows.filter((f) => {
@@ -249,6 +256,15 @@ export default function UsersDirectoryPage() {
       const saved = window.localStorage.getItem('engage_users_view');
       if (saved === 'cards' || saved === 'list') setViewMode(saved);
     }
+    const onFollowSync = () => loadApiUsers();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('btl:follow-updated', onFollowSync);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('btl:follow-updated', onFollowSync);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -356,9 +372,13 @@ export default function UsersDirectoryPage() {
   const handleSaveUserEdit = async (e) => {
     e.preventDefault();
     if (!selectedUser || !isAdmin) return;
-    if (editPassword && editPassword.length < 8) {
-      showToast('Password must be at least 8 characters');
-      return;
+    const trimmedEditPassword = editPassword.trim();
+    if (trimmedEditPassword) {
+      const pwCheck = validatePasswordStrength(trimmedEditPassword);
+      if (!pwCheck.valid) {
+        showToast(pwCheck.error);
+        return;
+      }
     }
     setEditSaving(true);
     try {
@@ -368,8 +388,8 @@ export default function UsersDirectoryPage() {
         mail: editEmail.trim(),
         status: editStatus ? 1 : 0,
       };
-      if (editPassword.trim()) {
-        attributes.pass = editPassword;
+      if (trimmedEditPassword) {
+        attributes.pass = trimmedEditPassword;
       }
       const res = await fetch(`${getApiUrl()}/users_proxy.php`, {
         method: 'PATCH',
@@ -392,6 +412,7 @@ export default function UsersDirectoryPage() {
 
       const updated = mapUserRecord(json.data);
       updated.isFollowing = selectedUser.isFollowing;
+      updated.isRequested = selectedUser.isRequested;
       const passwordWasReset = !!editPassword.trim();
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
       setSelectedUser(updated);
@@ -420,7 +441,12 @@ export default function UsersDirectoryPage() {
 
     const username = newUsername.trim();
     const email = newEmail.trim() || `${username.toLowerCase().replace(/\s+/g, '')}@example.com`;
-    const password = newPassword || '123456789';
+    const pwCheck = validatePasswordStrength(newPassword);
+    if (!pwCheck.valid) {
+      showToast(pwCheck.error);
+      return;
+    }
+    const password = newPassword;
 
     try {
       const res = await fetch(`${getApiUrl()}/signup_proxy.php`, {
@@ -450,6 +476,7 @@ export default function UsersDirectoryPage() {
         created: new Date().toISOString(),
         avatar: result.uid ? avatarProxyUrl({ uid: result.uid }) : 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
         isFollowing: false,
+        isRequested: false,
       };
 
       setUsers((prev) => [newUser, ...prev]);
@@ -506,27 +533,46 @@ export default function UsersDirectoryPage() {
       showToast('You cannot follow your own account.');
       return;
     }
-    const isCurrentlyFollowing = !!target?.isFollowing;
-    const nextState = !isCurrentlyFollowing;
+    const wasFollowing = !!target?.isFollowing;
+    const wasRequested = !!target?.isRequested;
+    const action = wasFollowing ? 'unfollow' : wasRequested ? 'cancel_request' : 'follow';
+    const optimistic = action === 'follow'
+      ? { isFollowing: false, isRequested: true }
+      : { isFollowing: false, isRequested: false };
 
-    updateUserInState(targetUserId, { isFollowing: nextState });
+    updateUserInState(targetUserId, optimistic);
 
     try {
       const res = await followUser({
         targetUuid: targetUserId,
         targetUid: target?.uid,
         targetName: targetUserName,
-        follow: nextState,
+        action,
       });
       if (!res.ok) {
-        updateUserInState(targetUserId, { isFollowing: isCurrentlyFollowing });
+        updateUserInState(targetUserId, { isFollowing: wasFollowing, isRequested: wasRequested });
         showToast(`Action failed (HTTP ${res.status})`);
         return;
       }
-      showToast(nextState ? `Now following ${targetUserName}!` : `Unfollowed ${targetUserName}`);
-      recordActivityLog(currentUser.name, nextState ? 'started following' : 'unfollowed', targetUserName);
+      const json = await res.json().catch(() => ({}));
+      const serverStatus = json?.follow_status;
+      if (serverStatus === 'following') {
+        updateUserInState(targetUserId, { isFollowing: true, isRequested: false });
+      } else if (serverStatus === 'requested') {
+        updateUserInState(targetUserId, { isFollowing: false, isRequested: true });
+      } else if (serverStatus === 'none') {
+        updateUserInState(targetUserId, { isFollowing: false, isRequested: false });
+      }
+      if (action === 'follow' && serverStatus !== 'following') {
+        showToast(`Follow request sent to ${targetUserName}`);
+      } else if (action === 'cancel_request') {
+        showToast(`Cancelled follow request to ${targetUserName}`);
+      } else if (action === 'unfollow') {
+        showToast(`Unfollowed ${targetUserName}`);
+        recordActivityLog(currentUser.name, 'unfollowed', targetUserName);
+      }
     } catch (err) {
-      updateUserInState(targetUserId, { isFollowing: isCurrentlyFollowing });
+      updateUserInState(targetUserId, { isFollowing: wasFollowing, isRequested: wasRequested });
       showToast(`Action failed: ${err.message}`);
     }
   };
@@ -702,7 +748,6 @@ export default function UsersDirectoryPage() {
                           setNewUsername(emp.username);
                           setNewDisplayName(emp.name);
                           setNewEmail(emp.email);
-                          if (!newPassword) setNewPassword('123456789');
                           if (!newRole) setNewRole('employee');
                           setHrmsSearch('');
                         }}
@@ -739,7 +784,7 @@ export default function UsersDirectoryPage() {
                   onChange={(e) => setNewPassword(e.target.value)}
                   style={{ ...S.input, paddingRight: '42px' }}
                 />
-                <button
+                  <button
                   type="button"
                   aria-label={showNewPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowNewPassword((v) => !v)}
@@ -748,6 +793,10 @@ export default function UsersDirectoryPage() {
                   {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+              <PasswordStrengthMeter password={newPassword} />
+              <p style={{ margin: '6px 0 0', fontSize: '11px', color: C.muted }}>
+                {PASSWORD_POLICY_SUMMARY}
+              </p>
             </div>
             <div>
               <label style={S.label}>Assign Role</label>
@@ -892,9 +941,9 @@ export default function UsersDirectoryPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleFollow(selectedUser.id, selectedUser.name)}
-                        style={selectedUser.isFollowing ? S.btnFollowing : S.btnFollow}
+                        style={(selectedUser.isFollowing || selectedUser.isRequested) ? S.btnFollowing : S.btnFollow}
                       >
-                        {selectedUser.isFollowing ? <><UserCheck size={14} /> Following</> : '+ Follow'}
+                        {selectedUser.isFollowing ? <><UserCheck size={14} /> Following</> : selectedUser.isRequested ? 'Requested' : '+ Follow'}
                       </button>
                     )}
                     {isAdmin && (
@@ -955,8 +1004,9 @@ export default function UsersDirectoryPage() {
                         {showEditPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                       </button>
                     </div>
+                    <PasswordStrengthMeter password={editPassword} />
                     <p style={{ margin: '8px 0 0', fontSize: '12px', color: C.muted }}>
-                      Admin reset only — min 8 characters. User can sign in with this password immediately.
+                      Admin reset only — {PASSWORD_POLICY_SUMMARY} User can sign in with this password immediately.
                     </p>
                   </div>
                   <div style={{ display: 'flex', gap: '10px', marginTop: 'auto', paddingTop: '12px' }}>
@@ -1136,8 +1186,8 @@ export default function UsersDirectoryPage() {
                               </button>
                             </>
                           ) : (
-                            <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
-                              {usr.isFollowing ? 'Following' : '+ Follow'}
+                            <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={(usr.isFollowing || usr.isRequested) ? S.btnFollowing : S.btnFollow}>
+                              {usr.isFollowing ? 'Following' : usr.isRequested ? 'Requested' : '+ Follow'}
                             </button>
                           )}
                           {isAdmin && (
@@ -1203,8 +1253,8 @@ export default function UsersDirectoryPage() {
                         </button>
                       </>
                     ) : (
-                      <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={usr.isFollowing ? S.btnFollowing : S.btnFollow}>
-                        {usr.isFollowing ? <><UserCheck size={14} /> Following</> : '+ Follow'}
+                      <button onClick={() => handleToggleFollow(usr.id, usr.name)} style={(usr.isFollowing || usr.isRequested) ? S.btnFollowing : S.btnFollow}>
+                        {usr.isFollowing ? <><UserCheck size={14} /> Following</> : usr.isRequested ? 'Requested' : '+ Follow'}
                       </button>
                     )}
                     {isAdmin && (

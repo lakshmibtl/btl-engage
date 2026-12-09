@@ -7,7 +7,7 @@ import {
     Home, User, Users, UsersRound, FileText, Zap, CalendarDays, BarChart3,
     Target, Award, Settings, MessageSquare, Lightbulb, Shield,
     Search, Bell, Menu, X, LogOut, CalendarClock, Heart, AtSign,
-    MessageCircle, AlertTriangle, Cog, CheckCircle2, ArrowRight,
+    MessageCircle, AlertTriangle, Cog, CheckCircle2, ArrowRight, UserPlus, Check,
 } from 'lucide-react';
 import useResponsive from '../lib/useResponsive';
 import { C, G, S, P } from '../lib/theme';
@@ -15,6 +15,7 @@ import { getApiUrl } from '../lib/config';
 import BrandLockup from './BrandLockup';
 import { isAdminPortalRole, logoutDrupalSession } from '../lib/authRole';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache, avatarProxyUrl, rewriteMediaUrl } from '../lib/session';
+import { respondToFollowRequest, getFollowRequestInfo } from '../lib/drupalFollow';
 
 const RECENT_SEARCH_KEY = 'openserver_recent_searches';
 const MAX_RECENT_SEARCHES = 6;
@@ -378,6 +379,7 @@ export default function AppShell({ children }) {
     const [notifs, setNotifs] = useState([]);
     const [showNotifs, setShowNotifs] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
+    const [busyFollowNotifId, setBusyFollowNotifId] = useState(null);
     const messageUnreadCount = notifs.filter((n) => n.attributes?.unread && isMessageNotification(n)).length;
     const markingSeenRef = useRef(false);
 
@@ -676,6 +678,7 @@ export default function AppShell({ children }) {
 
     const getNotifIcon = (typeOrText) => {
         const hay = (typeOrText || '').toLowerCase();
+        if (hay.includes('follow')) return { Icon: UserPlus, bg: '#eef2ff', color: '#4f46e5' };
         if (hay.includes('event') || hay.includes('enroll')) return { Icon: CalendarClock, bg: '#eff6ff', color: '#6366f1' };
         if (hay.includes('poll')) return { Icon: BarChart3, bg: '#ecfeff', color: '#0891b2' };
         if (hay.includes('group') || hay.includes('join') || hay.includes('community')) return { Icon: UsersRound, bg: '#f0fdf4', color: '#22c55e' };
@@ -688,12 +691,53 @@ export default function AppShell({ children }) {
         return { Icon: Bell, bg: '#f0ebff', color: '#5b5394' };
     };
 
+    const handleFollowRequestAction = async (e, n, accept) => {
+        e.stopPropagation();
+        if (busyFollowNotifId === n.id) return;
+        const { meta } = getFollowRequestInfo(n);
+        if (!meta) return;
+        setBusyFollowNotifId(n.id);
+        const actorName = meta.follower_name || 'User';
+        const res = await respondToFollowRequest({
+            requestId: meta.request_id,
+            followerUid: meta.follower_uid,
+            followerUuid: meta.follower_uuid,
+            followerName: actorName,
+            accept,
+        });
+        setBusyFollowNotifId(null);
+        if (res.ok) {
+            setNotifs((prev) => prev.map((item) => {
+                if (item.id !== n.id) return item;
+                return {
+                    ...item,
+                    attributes: {
+                        ...item.attributes,
+                        unread: false,
+                        resolved: accept ? 'accepted' : 'declined',
+                        text: accept
+                            ? `You accepted ${actorName}'s follow request`
+                            : `You declined ${actorName}'s follow request`,
+                    },
+                };
+            }));
+        }
+    };
+
     const handleNotifClick = async (n) => {
         setShowNotifs(false);
         await markNotificationsSeen();
         const text = (n.attributes?.text || n.attributes?.field_activity_message || '').toLowerCase();
-        const type = (n.attributes?.type || n.type || '').toLowerCase();
-        if (text.includes('event') || text.includes('enroll') || type.includes('event')) {
+        const type = (n.attributes?.notification_type || n.attributes?.type || n.type || '').toLowerCase();
+        const { meta } = getFollowRequestInfo(n);
+        if (type.includes('follow') || text.includes('follow request') || text.includes('following you')) {
+            const targetName = meta?.follower_account_name || meta?.follower_name || meta?.target_name;
+            if (targetName) {
+                router.push(`/profile?username=${encodeURIComponent(targetName)}`);
+            } else {
+                router.push('/users');
+            }
+        } else if (text.includes('event') || text.includes('enroll') || type.includes('event')) {
             router.push('/events');
         } else if (text.includes('poll') || type.includes('poll')) {
             router.push('/polls');
@@ -1297,6 +1341,8 @@ export default function AppShell({ children }) {
                                                     || 'New activity in your network';
                                                 const isRead = !n.attributes?.unread;
                                                 const iconMeta = getNotifIcon(msg);
+                                                const { isPending, resolved } = getFollowRequestInfo(n);
+                                                const isBusy = busyFollowNotifId === n.id;
 
                                                 return (
                                                     <div
@@ -1310,7 +1356,7 @@ export default function AppShell({ children }) {
                                                             alignItems: 'flex-start',
                                                             cursor: 'pointer',
                                                             backgroundColor: theme.cardBg,
-                                                            opacity: isRead ? 0.65 : 1,
+                                                            opacity: isRead ? 0.72 : 1,
                                                             transition: 'opacity 0.2s, background-color 0.2s',
                                                         }}
                                                         onMouseEnter={(e) => e.currentTarget.style.backgroundColor = theme.hover}
@@ -1333,6 +1379,62 @@ export default function AppShell({ children }) {
                                                         <div style={{ flex: 1, minWidth: 0 }}>
                                                             <div style={{ fontSize: '13px', color: theme.text, lineHeight: '1.4', fontWeight: isRead ? 500 : 700 }}>{msg}</div>
                                                             <div style={{ fontSize: '11px', color: theme.subtext, marginTop: '4px' }}>{n.attributes?.created ? new Date(n.attributes.created).toLocaleString() : 'Just now'}</div>
+                                                            {isPending ? (
+                                                                <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }} onClick={(e) => e.stopPropagation()}>
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={isBusy}
+                                                                        onClick={(e) => handleFollowRequestAction(e, n, true)}
+                                                                        style={{
+                                                                            padding: '5px 12px',
+                                                                            borderRadius: '8px',
+                                                                            border: 'none',
+                                                                            backgroundColor: C.primary,
+                                                                            color: '#fff',
+                                                                            fontSize: '12px',
+                                                                            fontWeight: 700,
+                                                                            cursor: isBusy ? 'not-allowed' : 'pointer',
+                                                                            display: 'inline-flex',
+                                                                            alignItems: 'center',
+                                                                            gap: '4px',
+                                                                            opacity: isBusy ? 0.7 : 1,
+                                                                        }}
+                                                                    >
+                                                                        <Check size={13} /> Accept
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled={isBusy}
+                                                                        onClick={(e) => handleFollowRequestAction(e, n, false)}
+                                                                        style={{
+                                                                            padding: '5px 12px',
+                                                                            borderRadius: '8px',
+                                                                            border: `1px solid ${theme.border}`,
+                                                                            backgroundColor: 'transparent',
+                                                                            color: theme.text,
+                                                                            fontSize: '12px',
+                                                                            fontWeight: 700,
+                                                                            cursor: isBusy ? 'not-allowed' : 'pointer',
+                                                                            opacity: isBusy ? 0.7 : 1,
+                                                                        }}
+                                                                    >
+                                                                        Decline
+                                                                    </button>
+                                                                </div>
+                                                            ) : resolved ? (
+                                                                <div style={{
+                                                                    display: 'inline-block',
+                                                                    marginTop: '6px',
+                                                                    fontSize: '11px',
+                                                                    fontWeight: 700,
+                                                                    padding: '2px 8px',
+                                                                    borderRadius: '999px',
+                                                                    backgroundColor: resolved === 'accepted' ? '#ecfdf5' : '#f1f5f9',
+                                                                    color: resolved === 'accepted' ? '#047857' : '#64748b',
+                                                                }}>
+                                                                    {resolved === 'accepted' ? 'Accepted' : 'Declined'}
+                                                                </div>
+                                                            ) : null}
                                                         </div>
                                                         {!isRead && (
                                                             <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#6366f1', marginTop: '12px', flexShrink: 0 }}></div>

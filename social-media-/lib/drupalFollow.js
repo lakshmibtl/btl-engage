@@ -60,32 +60,91 @@ export async function unflagFollowContent({ entityId }) {
   });
 }
 
-/** Persist user follows via site proxy (Flag has no follow_user resource). */
-export async function followUser({ targetUid, targetUuid, targetName, follow }) {
+function postFollowProxy(payload) {
   return fetch(`${getApiUrl()}/follow_proxy.php`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      action: follow ? 'follow' : 'unfollow',
-      target_uid: targetUid || null,
-      target_uuid: targetUuid || null,
-      target_name: targetName || null,
-    }),
+    body: JSON.stringify(payload),
   });
+}
+
+/** Check whether a follow or request row matches a user on `follower` or `target`. */
+export function matchesFollowRow(row, prefix, { uid, uuid, name, accountName } = {}) {
+  if (!row) return false;
+  const rUuid = String(row[`${prefix}_uuid`] || '').trim().toLowerCase();
+  const rUid = String(row[`${prefix}_uid`] || '').trim();
+  const rName = String(row[`${prefix}_name`] || '').trim().toLowerCase();
+  const rAcct = String(row[`${prefix}_account_name`] || '').trim().toLowerCase();
+  const uUuid = String(uuid || '').trim().toLowerCase();
+  const uUid = String(uid || '').trim();
+  if (uUuid && rUuid && uUuid === rUuid) return true;
+  if (uUid && uUid !== '0' && rUid && uUid === rUid) return true;
+  const names = [name, accountName]
+    .map((v) => String(v || '').trim().toLowerCase())
+    .filter(Boolean);
+  return names.some((n) => n === rName || (rAcct && n === rAcct));
+}
+
+/** Persist user follows/requests via site proxy (Follow creates a pending request until accepted). */
+export async function followUser({ targetUid, targetUuid, targetName, follow, action }) {
+  const resolvedAction = action || (follow ? 'follow' : 'unfollow');
+  return postFollowProxy({
+    action: resolvedAction,
+    target_uid: targetUid || null,
+    target_uuid: targetUuid || null,
+    target_name: targetName || null,
+  });
+}
+
+/** Accept or decline an incoming follow request and broadcast UI refresh events. */
+export async function respondToFollowRequest({ requestId, followerUid, followerUuid, followerName, accept }) {
+  const res = await postFollowProxy({
+    action: accept ? 'accept_request' : 'decline_request',
+    request_id: requestId || null,
+    follower_uid: followerUid || null,
+    follower_uuid: followerUuid || null,
+    follower_name: followerName || null,
+  });
+  let payload = {};
+  try {
+    payload = await res.json();
+  } catch {
+    payload = {};
+  }
+  if (res.ok && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('btl:notifs-refresh'));
+    window.dispatchEvent(new CustomEvent('btl:follow-updated'));
+  }
+  return { ok: res.ok, status: res.status, data: payload };
+}
+
+/** Extract follow-request metadata and pending/resolved status from a notification item. */
+export function getFollowRequestInfo(notif) {
+  if (!notif) return { isFollowRequest: false, isPending: false, resolved: null, meta: null };
+  const attrs = notif.attributes || notif;
+  const rawType = String(attrs?.notification_type || notif.type || '').toLowerCase();
+  const meta = attrs?.meta || notif.meta || null;
+  const resolvedRaw = attrs?.resolved ?? notif.resolved ?? (meta?.status && meta.status !== 'pending' ? meta.status : null);
+  const resolved = resolvedRaw ? String(resolvedRaw).toLowerCase() : null;
+  const isFollowRequest =
+    rawType === 'follow_request'
+    || rawType === 'notification--follow_request'
+    || (!!meta?.request_id && rawType !== 'follow_accepted');
+  const isPending = isFollowRequest && (!resolved || resolved === 'pending');
+  return { isFollowRequest, isPending, resolved, meta };
 }
 
 /** Remove an existing follower from the current logged-in user's account. */
 export async function removeFollower({ followerUid, followerUuid, followerName }) {
-  return fetch(`${getApiUrl()}/follow_proxy.php`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      action: 'remove_follower',
-      follower_uid: followerUid || null,
-      follower_uuid: followerUuid || null,
-      follower_name: followerName || null,
-    }),
+  const res = await postFollowProxy({
+    action: 'remove_follower',
+    follower_uid: followerUid || null,
+    follower_uuid: followerUuid || null,
+    follower_name: followerName || null,
   });
+  if (res.ok && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('btl:follow-updated'));
+  }
+  return res;
 }

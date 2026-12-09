@@ -9,6 +9,8 @@ import { getApiUrl } from '../../lib/config';
 import BrandLockup from '../../components/BrandLockup';
 import { toast } from '../../lib/toast';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache } from '../../lib/session';
+import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
+import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
 export default function SignupPage() {
   const router = useRouter();
@@ -41,8 +43,9 @@ export default function SignupPage() {
       setMessage({ type: 'error', text: 'Please enter a valid email address.' });
       return;
     }
-    if (password.length < 6) {
-      setMessage({ type: 'error', text: 'Password must be at least 6 characters long.' });
+    const pwCheck = validatePasswordStrength(password);
+    if (!pwCheck.valid) {
+      setMessage({ type: 'error', text: pwCheck.error });
       return;
     }
     if (password !== confirmPassword) {
@@ -186,6 +189,8 @@ export default function SignupPage() {
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+              <PasswordStrengthMeter password={password} />
+              <span style={styles.hint}>{PASSWORD_POLICY_SUMMARY}</span>
             </div>
 
             <div style={styles.inputGroup}>

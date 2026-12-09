@@ -206,6 +206,56 @@ function openNativePicker(e) {
   }
 }
 
+function getLocalTodayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getLocalNowTimeHm() {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Return validation error message for past-dated or inverted event schedule, or null when valid. */
+function validateEventSchedule({ startDate, endDate, startTime, endTime }) {
+  const today = getLocalTodayIsoDate();
+  if (!startDate) return 'Start date is required.';
+  if (startDate < today) {
+    return 'Past-dated events cannot be scheduled. Please select today or a future date.';
+  }
+  const effectiveEndDate = endDate || startDate;
+  if (effectiveEndDate < today) {
+    return 'End date cannot be in the past.';
+  }
+  if (effectiveEndDate < startDate) {
+    return 'End date cannot be earlier than start date.';
+  }
+  if (startDate === today && startTime && startTime < getLocalNowTimeHm()) {
+    return 'Start time cannot be in the past for today.';
+  }
+  if (effectiveEndDate === startDate && startTime && endTime && endTime <= startTime) {
+    return 'End time must be after start time.';
+  }
+  return null;
+}
+
+/** Whether an event's end date/time is already in the past. */
+function isPastEvent(evt) {
+  if (!evt) return false;
+  const endYmd = String(evt.endDate || evt.fullDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(endYmd)) return false;
+  const todayYmd = getLocalTodayIsoDate();
+  if (endYmd < todayYmd) return true;
+  if (endYmd > todayYmd) return false;
+  const endHm = /^\d{2}:\d{2}$/.test(String(evt.endTime || ''))
+    ? String(evt.endTime)
+    : (/^\d{2}:\d{2}$/.test(String(evt.time || '')) ? String(evt.time) : '');
+  return Boolean(endHm && endHm < getLocalNowTimeHm());
+}
+
 
 // ======================================================
 // EVENTS PAGE
@@ -329,6 +379,8 @@ export default function EventsPage() {
     viewingAttendeesEvent,
     setViewingAttendeesEvent
   ] = useState(null);
+
+  const [eventTab, setEventTab] = useState('upcoming');
 
 
   // ====================================================
@@ -996,6 +1048,10 @@ const [
     async (eventId) => {
       const targetEvt = events.find((e) => e.id === eventId);
       if (!targetEvt) return;
+      if (isPastEvent(targetEvt)) {
+        showToast('Attendance cannot be changed for past events.');
+        return;
+      }
 
       const wasGoing = isUserAttendingEvent(targetEvt) || Boolean(targetEvt.going);
       const isGoingNow = !wasGoing;
@@ -1167,6 +1223,17 @@ const [
 
         return;
 
+      }
+
+      const scheduleErr = validateEventSchedule({
+        startDate: newDate,
+        endDate: newEndDate,
+        startTime: newTime,
+        endTime: newEndTime,
+      });
+      if (scheduleErr) {
+        toast.error(scheduleErr);
+        return;
       }
 
 
@@ -1458,19 +1525,29 @@ const [
       }
 
 
+      const startDate =
+        editDate ||
+        editingEvent.fullDate;
+
+      const endDate =
+        editEndDate ||
+        startDate;
+
+      const scheduleErr = validateEventSchedule({
+        startDate,
+        endDate,
+        startTime: editTime,
+        endTime: editEndTime,
+      });
+      if (scheduleErr) {
+        toast.error(scheduleErr);
+        return;
+      }
+
       setEditSaving(true);
 
 
       try {
-
-        const startDate =
-          editDate ||
-          editingEvent.fullDate;
-
-
-        const endDate =
-          editEndDate ||
-          startDate;
 
 
         const eventId =
@@ -1919,6 +1996,18 @@ const [
       }
     );
 
+  const upcomingEvents = filteredEvents
+    .filter((evt) => !isPastEvent(evt))
+    .sort((a, b) => String(a.fullDate || '').localeCompare(String(b.fullDate || '')));
+
+  const pastEvents = filteredEvents
+    .filter((evt) => isPastEvent(evt))
+    .sort((a, b) => String(b.fullDate || '').localeCompare(String(a.fullDate || '')));
+
+  const visibleEvents = selectedCalendarDate !== null
+    ? filteredEvents
+    : (eventTab === 'past' ? pastEvents : upcomingEvents);
+
 
   // ====================================================
   // RENDER
@@ -2272,6 +2361,7 @@ const [
                 <input
 
                   type="date"
+                  min={getLocalTodayIsoDate()}
                   onClick={openNativePicker}
 
                   value={
@@ -2355,6 +2445,7 @@ const [
                 <input
 
                   type="date"
+                  min={newDate || getLocalTodayIsoDate()}
                   onClick={openNativePicker}
 
                   value={
@@ -3155,40 +3246,74 @@ const [
 
             <div
               style={{
-                display:
-                  'flex',
-
-                justifyContent:
-                  'space-between',
-
-                alignItems:
-                  'center'
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '10px',
               }}
             >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <h2
+                  style={{
+                    fontSize: '15px',
+                    fontWeight: '800',
+                    color: C.heading,
+                    margin: 0
+                  }}
+                >
+                  {selectedCalendarDate
+                    ? `Events for ${calendarMonthName} ${selectedCalendarDate}, ${calendarYear}`
+                    : (eventTab === 'past' ? 'Past Events' : 'All Upcoming Events')}
+                </h2>
 
-              <h2
-                style={{
-                  fontSize:
-                    '15px',
-
-                  fontWeight:
-                    '800',
-
-                  color:
-                    C.heading,
-
-                  margin:
-                    0
-                }}
-              >
-
-                {selectedCalendarDate
-
-                  ? `Events for ${calendarMonthName} ${selectedCalendarDate}, ${calendarYear}`
-
-                  : 'All Upcoming Events'}
-
-              </h2>
+                {selectedCalendarDate === null && (
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      backgroundColor: '#f1f5f9',
+                      borderRadius: '999px',
+                      padding: '3px',
+                      gap: '2px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setEventTab('upcoming')}
+                      style={{
+                        border: 'none',
+                        borderRadius: '999px',
+                        padding: '5px 12px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        backgroundColor: eventTab === 'upcoming' ? '#ffffff' : 'transparent',
+                        color: eventTab === 'upcoming' ? C.primary : C.muted,
+                        boxShadow: eventTab === 'upcoming' ? '0 1px 4px rgba(15,23,42,0.08)' : 'none',
+                      }}
+                    >
+                      Upcoming ({upcomingEvents.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEventTab('past')}
+                      style={{
+                        border: 'none',
+                        borderRadius: '999px',
+                        padding: '5px 12px',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        backgroundColor: eventTab === 'past' ? '#ffffff' : 'transparent',
+                        color: eventTab === 'past' ? C.heading : C.muted,
+                        boxShadow: eventTab === 'past' ? '0 1px 4px rgba(15,23,42,0.08)' : 'none',
+                      }}
+                    >
+                      Past Events ({pastEvents.length})
+                    </button>
+                  </div>
+                )}
+              </div>
 
 
               {selectedCalendarDate !==
@@ -3272,7 +3397,7 @@ const [
 
               </div>
 
-            ) : filteredEvents.length === 0 ? (
+            ) : visibleEvents.length === 0 ? (
 
               <div
                 style={{
@@ -3326,7 +3451,9 @@ const [
                   }}
                 >
 
-                  No Events Scheduled
+                  {selectedCalendarDate === null && eventTab === 'past'
+                    ? 'No Past Events'
+                    : 'No Events Scheduled'}
 
                 </h3>
 
@@ -3341,9 +3468,9 @@ const [
                   }}
                 >
 
-                  Select another date on
-                  the calendar or schedule
-                  a new event.
+                  {selectedCalendarDate === null && eventTab === 'past'
+                    ? 'Completed events will appear here after their date passes.'
+                    : 'Select another date on the calendar or schedule a new event.'}
 
                 </p>
 
@@ -3351,7 +3478,7 @@ const [
 
             ) : (
 
-              filteredEvents.map(
+              visibleEvents.map(
                 (evt) => (
 
                   <div
@@ -3941,8 +4068,28 @@ const [
 
                           </button>
 
-                          {/* RSVP */}
-
+                          {/* RSVP (locked for past events) */}
+                          {isPastEvent(evt) ? (
+                            <span
+                              title="Attendance is locked for past events"
+                              onClick={(e) => e.stopPropagation()}
+                              style={{
+                                backgroundColor: '#f1f5f9',
+                                color: C.muted,
+                                border: '1px solid #cbd5e1',
+                                borderRadius: '16px',
+                                padding: '5px 14px',
+                                fontSize: '11px',
+                                fontWeight: '700',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                cursor: 'not-allowed',
+                              }}
+                            >
+                              {evt.going ? <><Check size={11} /> Attended</> : 'Ended'}
+                            </span>
+                          ) : (
                           <button
 
                             type="button"
@@ -4013,6 +4160,7 @@ const [
                               )}
 
                           </button>
+                          )}
 
 
                           {/* EDIT + DELETE */}
@@ -4878,6 +5026,26 @@ const [
                   }}
                 >
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {isPastEvent(selectedEvent) ? (
+                      <span
+                        title="Attendance is locked for past events"
+                        style={{
+                          backgroundColor: '#f1f5f9',
+                          color: C.muted,
+                          border: '1px solid #cbd5e1',
+                          borderRadius: 16,
+                          padding: '8px 16px',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          cursor: 'not-allowed',
+                        }}
+                      >
+                        {selectedEvent.going ? <><Check size={13} /> Attended</> : 'Event Ended'}
+                      </span>
+                    ) : (
                     <button
                       type="button"
                       onClick={() => handleToggleGoing(selectedEvent.id)}
@@ -4903,6 +5071,7 @@ const [
                         'Not Attending'
                       )}
                     </button>
+                    )}
 
                     {canManage && (
                       <>
@@ -5348,6 +5517,7 @@ const [
                   <input
 
                     type="date"
+                    min={getLocalTodayIsoDate()}
                     onClick={openNativePicker}
 
                     value={
@@ -5409,6 +5579,7 @@ const [
                   <input
 
                     type="date"
+                    min={editDate || getLocalTodayIsoDate()}
                     onClick={openNativePicker}
 
                     value={

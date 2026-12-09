@@ -6,7 +6,7 @@ import AppShell from '../../components/Appshell';
 import { C, G, S } from '../../lib/theme';
 import { Search, User, UsersRound } from 'lucide-react';
 import { getApiUrl } from '../../lib/config';
-import { followUser } from '../../lib/drupalFollow';
+import { followUser, matchesFollowRow } from '../../lib/drupalFollow';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
 
 function mapSearchUser(u) {
@@ -97,19 +97,26 @@ function SearchContent() {
           .filter((u) => u.name && u.name.toLowerCase() !== 'anonymous');
 
         let follows = [];
+        let requestsSent = [];
+        let me = { uid: currentUser.uid, uuid: currentUser.uuid, name: currentUser.name };
         try {
-          const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include' });
+          const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include', cache: 'no-store' });
           if (fRes.ok) {
             const fJson = await fRes.json();
             follows = fJson.data || [];
+            requestsSent = Array.isArray(fJson.requests_sent) ? fJson.requests_sent : [];
+            if (fJson.current_user) {
+              me = fJson.current_user;
+            }
           }
         } catch (e) { /* ignore */ }
-        const followed = new Set(follows.map((r) => String(r.target_uuid || r.target_uid || r.target_name || '').toLowerCase()));
+        const mine = follows.filter((r) => matchesFollowRow(r, 'follower', me));
 
-        const users = apiUsers.map((u) => ({
-          ...u,
-          isFollowing: followed.has((u.id || '').toLowerCase()) || followed.has(String(u.uid)) || followed.has(u.name.toLowerCase()),
-        }));
+        const users = apiUsers.map((u) => {
+          const isFollowing = mine.some((r) => matchesFollowRow(r, 'target', { uid: u.uid, uuid: u.id, name: u.displayName, accountName: u.name }));
+          const isRequested = !isFollowing && requestsSent.some((r) => matchesFollowRow(r, 'target', { uid: u.uid, uuid: u.id, name: u.displayName, accountName: u.name }));
+          return { ...u, isFollowing, isRequested };
+        });
 
         const groupsJson = groupsRes.ok ? await groupsRes.json() : { data: [] };
         const groups = (groupsJson.data || [])
@@ -134,25 +141,77 @@ function SearchContent() {
     return () => { cancelled = true; };
   }, [query]);
 
+  useEffect(() => {
+    const syncSearchFollows = async () => {
+      try {
+        const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include', cache: 'no-store' });
+        if (!fRes.ok) return;
+        const fJson = await fRes.json();
+        const follows = fJson.data || [];
+        const requestsSent = Array.isArray(fJson.requests_sent) ? fJson.requests_sent : [];
+        const me = fJson.current_user || { uid: currentUser.uid, uuid: currentUser.uuid, name: currentUser.name };
+        const mine = follows.filter((r) => matchesFollowRow(r, 'follower', me));
+        setMatchedUsers((prev) => prev.map((u) => {
+          const isFollowing = mine.some((r) => matchesFollowRow(r, 'target', { uid: u.uid, uuid: u.id, name: u.displayName, accountName: u.name }));
+          const isRequested = !isFollowing && requestsSent.some((r) => matchesFollowRow(r, 'target', { uid: u.uid, uuid: u.id, name: u.displayName, accountName: u.name }));
+          return { ...u, isFollowing, isRequested };
+        }));
+      } catch (_) { /* ignore */ }
+    };
+    window.addEventListener('btl:follow-updated', syncSearchFollows);
+    return () => window.removeEventListener('btl:follow-updated', syncSearchFollows);
+  }, [currentUser.uid, currentUser.uuid, currentUser.name]);
+
   const handleToggleFollow = async (targetUser, e) => {
     e.stopPropagation();
-    const next = !targetUser.isFollowing;
+    const wasFollowing = !!targetUser.isFollowing;
+    const wasRequested = !!targetUser.isRequested;
+    const action = wasFollowing ? 'unfollow' : wasRequested ? 'cancel_request' : 'follow';
+    const optimistic = action === 'follow'
+      ? { isFollowing: false, isRequested: true }
+      : { isFollowing: false, isRequested: false };
     const targetUuid = targetUser.id;
+    const label = targetUser.displayName || targetUser.name;
 
     setMatchedUsers((prev) =>
-      prev.map((u) => (u.name === targetUser.name ? { ...u, isFollowing: next } : u))
+      prev.map((u) => (u.name === targetUser.name ? { ...u, ...optimistic } : u))
     );
-    showToast(next ? `Now following ${targetUser.displayName || targetUser.name}!` : `Unfollowed ${targetUser.displayName || targetUser.name}`);
 
     if (targetUuid) {
       try {
-        await followUser({
+        const res = await followUser({
           targetUuid,
           targetUid: targetUser.uid,
           targetName: targetUser.name,
-          follow: next,
+          action,
         });
+        if (!res.ok) {
+          setMatchedUsers((prev) =>
+            prev.map((u) => (u.name === targetUser.name ? { ...u, isFollowing: wasFollowing, isRequested: wasRequested } : u))
+          );
+          showToast('Could not update follow request');
+          return;
+        }
+        const json = await res.json().catch(() => ({}));
+        const status = json?.follow_status;
+        if (status === 'following') {
+          setMatchedUsers((prev) => prev.map((u) => (u.name === targetUser.name ? { ...u, isFollowing: true, isRequested: false } : u)));
+        } else if (status === 'requested') {
+          setMatchedUsers((prev) => prev.map((u) => (u.name === targetUser.name ? { ...u, isFollowing: false, isRequested: true } : u)));
+        } else if (status === 'none') {
+          setMatchedUsers((prev) => prev.map((u) => (u.name === targetUser.name ? { ...u, isFollowing: false, isRequested: false } : u)));
+        }
+        showToast(
+          action === 'follow' && status !== 'following'
+            ? `Follow request sent to ${label}`
+            : action === 'cancel_request'
+              ? `Cancelled follow request to ${label}`
+              : `Unfollowed ${label}`
+        );
       } catch (err) {
+        setMatchedUsers((prev) =>
+          prev.map((u) => (u.name === targetUser.name ? { ...u, isFollowing: wasFollowing, isRequested: wasRequested } : u))
+        );
         console.error('Drupal follow sync failed:', err);
       }
     }
@@ -270,15 +329,15 @@ function SearchContent() {
                         style={{
                           padding: '6px 16px',
                           borderRadius: '8px',
-                          border: usr.isFollowing ? `1.5px solid ${C.border}` : 'none',
-                          background: usr.isFollowing ? 'transparent' : G.brand,
-                          color: usr.isFollowing ? C.heading : '#fff',
+                          border: (usr.isFollowing || usr.isRequested) ? `1.5px solid ${C.border}` : 'none',
+                          background: (usr.isFollowing || usr.isRequested) ? 'transparent' : G.brand,
+                          color: (usr.isFollowing || usr.isRequested) ? C.heading : '#fff',
                           fontSize: '13px',
                           fontWeight: 700,
                           cursor: 'pointer',
                         }}
                       >
-                        {usr.isFollowing ? 'Following' : 'Follow'}
+                        {usr.isFollowing ? 'Following' : usr.isRequested ? 'Requested' : 'Follow'}
                       </button>
                     )}
                   </div>

@@ -139,6 +139,42 @@ function events_proxy_apply_node(\Drupal\node\NodeInterface $node, array $attrs)
   }
 }
 
+/**
+ * Reject past-dated or inverted event dates on create/update.
+ */
+function events_proxy_validate_schedule(array $attrs) {
+  $tz = new \DateTimeZone('Asia/Kolkata');
+  $todayYmd = (new \DateTimeImmutable('today', $tz))->format('Y-m-d');
+  $startRaw = trim((string) ($attrs['start'] ?? ''));
+  $endRaw = trim((string) ($attrs['end'] ?? ''));
+
+  $startYmd = preg_match('/^(\d{4}-\d{2}-\d{2})/', $startRaw, $m1) ? $m1[1] : '';
+  $endYmd = preg_match('/^(\d{4}-\d{2}-\d{2})/', $endRaw, $m2) ? $m2[1] : '';
+
+  if ($startYmd !== '' && $startYmd < $todayYmd) {
+    return 'Past-dated events cannot be scheduled. Start date must be today or in the future.';
+  }
+  if ($endYmd !== '' && $endYmd < $todayYmd) {
+    return 'End date cannot be in the past.';
+  }
+  if ($startYmd !== '' && $endYmd !== '' && $endYmd < $startYmd) {
+    return 'End date cannot be earlier than start date.';
+  }
+
+  $startTime = trim((string) ($attrs['time'] ?? ''));
+  $endTime = trim((string) ($attrs['endTime'] ?? ''));
+  if ($startYmd === $todayYmd && preg_match('/^\d{2}:\d{2}$/', $startTime)) {
+    $nowHm = (new \DateTimeImmutable('now', $tz))->format('H:i');
+    if ($startTime < $nowHm) {
+      return 'Start time cannot be in the past for today.';
+    }
+  }
+  if (($endYmd === '' || $endYmd === $startYmd) && preg_match('/^\d{2}:\d{2}$/', $startTime) && preg_match('/^\d{2}:\d{2}$/', $endTime) && $endTime <= $startTime) {
+    return 'End time must be after start time.';
+  }
+  return NULL;
+}
+
 try {
   $account = \Drupal::currentUser();
 
@@ -185,6 +221,17 @@ try {
       }
       if (!$node || $node->bundle() !== 'event') {
         openserver_json(['error' => 'Event not found'], 404);
+      }
+      $tz = new \DateTimeZone('Asia/Kolkata');
+      $todayIst = (new \DateTimeImmutable('today', $tz))->format('Y-m-d');
+      $endVal = '';
+      if ($node->hasField('field_event_date_end') && !$node->get('field_event_date_end')->isEmpty()) {
+        $endVal = (string) $node->get('field_event_date_end')->value;
+      } elseif ($node->hasField('field_event_date') && !$node->get('field_event_date')->isEmpty()) {
+        $endVal = (string) $node->get('field_event_date')->value;
+      }
+      if (preg_match('/^(\d{4}-\d{2}-\d{2})/', $endVal, $em) && $em[1] < $todayIst) {
+        openserver_json(['error' => 'Attendance cannot be changed for past events.', 'message' => 'Attendance cannot be changed for past events.'], 400);
       }
       $uuid = $node->uuid();
       $row = events_proxy_overlay_get($overlay, $uuid);
@@ -234,11 +281,16 @@ try {
     if ($attrs['title'] === '') {
       openserver_json(['error' => 'Title is required'], 400);
     }
+    $todayIst = (new \DateTimeImmutable('today', new \DateTimeZone('Asia/Kolkata')))->format('Y-m-d');
     if (empty($attrs['start'])) {
-      $attrs['start'] = date('Y-m-d') . 'T00:00:00+00:00';
+      $attrs['start'] = $todayIst . 'T00:00:00+00:00';
     }
     if (empty($attrs['end'])) {
-      $attrs['end'] = date('Y-m-d') . 'T23:59:59+00:00';
+      $attrs['end'] = $todayIst . 'T23:59:59+00:00';
+    }
+    $scheduleError = events_proxy_validate_schedule($attrs);
+    if ($scheduleError !== NULL) {
+      openserver_json(['error' => $scheduleError, 'message' => $scheduleError], 400);
     }
     $node = \Drupal\node\Entity\Node::create([
       'type' => 'event',
@@ -282,6 +334,10 @@ try {
       openserver_json(['error' => 'Event not found'], 404);
     }
     $attrs = events_proxy_extract_attrs($payload);
+    $scheduleError = events_proxy_validate_schedule($attrs);
+    if ($scheduleError !== NULL) {
+      openserver_json(['error' => $scheduleError, 'message' => $scheduleError], 400);
+    }
     events_proxy_apply_node($node, $attrs);
     $node->save();
     $uuid = $node->uuid();

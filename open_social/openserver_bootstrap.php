@@ -493,7 +493,7 @@ function openserver_user_pref_allows_notification($type, array $prefs) {
 /**
  * In-app notification for a recipient (private messages, recognitions, etc.).
  */
-function openserver_notify_user($recipient_uid, $recipient_name, $text, $type = 'private_message') {
+function openserver_notify_user($recipient_uid, $recipient_name, $text, $type = 'private_message', array $meta = []) {
   $prefs = openserver_user_prefs_get((int) $recipient_uid, (string) $recipient_name);
   if (!openserver_user_pref_allows_notification($type, $prefs)) {
     return NULL;
@@ -513,10 +513,69 @@ function openserver_notify_user($recipient_uid, $recipient_name, $text, $type = 
       'created' => date(DATE_ATOM),
       'unread' => TRUE,
     ];
+    if (!empty($meta)) {
+      $item['meta'] = $meta;
+    }
     array_unshift($items, $item);
     $items = array_slice($items, 0, 500);
     openserver_kv_set('notifications', 'openserver_inbox_v1', $items);
     return $item;
+  }
+  finally {
+    if ($locked) {
+      openserver_inbox_lock_release();
+    }
+  }
+}
+
+/**
+ * Update or remove pending follow_request notifications in openserver_inbox_v1.
+ */
+function openserver_update_follow_request_notification($follower_uid, $follower_uuid, $target_uid, $target_uuid, $resolution, $new_text = NULL) {
+  $locked = openserver_inbox_lock_acquire();
+  try {
+    $items = openserver_kv_get('notifications', 'openserver_inbox_v1', []);
+    if (!is_array($items)) {
+      return FALSE;
+    }
+    $updated = [];
+    $changed = FALSE;
+    $fUid = (int) $follower_uid;
+    $tUid = (int) $target_uid;
+    $fUuid = strtolower(trim((string) $follower_uuid));
+    $tUuid = strtolower(trim((string) $target_uuid));
+    foreach ($items as $item) {
+      if (!is_array($item)) {
+        continue;
+      }
+      $isFollowReq = ($item['type'] ?? '') === 'follow_request' && empty($item['resolved']);
+      if ($isFollowReq) {
+        $meta = is_array($item['meta'] ?? NULL) ? $item['meta'] : [];
+        $itemRecipUid = (int) ($item['recipient_uid'] ?? 0);
+        $metaTargetUuid = strtolower(trim((string) ($meta['target_uuid'] ?? '')));
+        $metaFollowerUid = (int) ($meta['follower_uid'] ?? 0);
+        $metaFollowerUuid = strtolower(trim((string) ($meta['follower_uuid'] ?? '')));
+        $matchesTarget = ($tUid > 0 && $itemRecipUid === $tUid) || ($tUuid !== '' && $metaTargetUuid === $tUuid);
+        $matchesFollower = ($fUid > 0 && $metaFollowerUid === $fUid) || ($fUuid !== '' && $metaFollowerUuid === $fUuid);
+        if ($matchesTarget && $matchesFollower) {
+          $changed = TRUE;
+          if ($resolution === 'cancelled') {
+            continue;
+          }
+          $item['resolved'] = (string) $resolution;
+          $item['unread'] = FALSE;
+          $item['meta']['status'] = (string) $resolution;
+          if ($new_text !== NULL && $new_text !== '') {
+            $item['text'] = (string) $new_text;
+          }
+        }
+      }
+      $updated[] = $item;
+    }
+    if ($changed) {
+      openserver_kv_set('notifications', 'openserver_inbox_v1', $updated);
+    }
+    return $changed;
   }
   finally {
     if ($locked) {
@@ -619,5 +678,26 @@ function openserver_ensure_post_video_field() {
     );
     return FALSE;
   }
+}
+
+/**
+ * Validate password complexity: 8+ chars, uppercase, lowercase, number, symbol.
+ */
+function openserver_validate_password_strength($password) {
+  $pass = (string) $password;
+  $len = function_exists('mb_strlen') ? mb_strlen($pass) : strlen($pass);
+  $hasUpper = preg_match('/[A-Z]/', $pass) === 1;
+  $hasLower = preg_match('/[a-z]/', $pass) === 1;
+  $hasNumber = preg_match('/[0-9]/', $pass) === 1;
+  $hasSymbol = preg_match('/[^A-Za-z0-9]/', $pass) === 1;
+
+  if ($len >= 8 && $hasUpper && $hasLower && $hasNumber && $hasSymbol) {
+    return [TRUE, NULL];
+  }
+
+  return [
+    FALSE,
+    'Password must be at least 8 characters and include uppercase, lowercase, number, and symbol.',
+  ];
 }
 

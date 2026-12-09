@@ -14,7 +14,7 @@ import { useSearchParams } from 'next/navigation';
 import { C, G, S, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
-import { followUser, removeFollower } from '../../lib/drupalFollow';
+import { followUser, removeFollower, matchesFollowRow, respondToFollowRequest } from '../../lib/drupalFollow';
 import { notifyFollowers } from '../../lib/notifications';
 import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
@@ -195,6 +195,9 @@ function ProfileContent() {
   const [removingFollowKey, setRemovingFollowKey] = useState(null);
   const [formErrors, setFormErrors] = useState({});
   const [isFollowing, setIsFollowing] = useState(false);
+  const [isRequested, setIsRequested] = useState(false);
+  const [requestsSent, setRequestsSent] = useState([]);
+  const [requestsReceived, setRequestsReceived] = useState([]);
   const [followId, setFollowId] = useState(null);
 
   const API_ENDPOINT = `${API}/profile/profile`;
@@ -371,6 +374,9 @@ function ProfileContent() {
       setFollowersList([]);
       setFollowingList([]);
       setIsFollowing(false);
+      setIsRequested(false);
+      setRequestsSent([]);
+      setRequestsReceived([]);
         return;
       }
       const res = await fetch(`${getApiUrl()}/follow_proxy.php`, {
@@ -454,14 +460,24 @@ function ProfileContent() {
         uuid: row.target_uuid || row.targetUuid || '',
         uid: row.target_uid || row.targetUid || '',
       })).filter((u) => u.name));
-      setIsFollowing(rows.some((row) => sameFollowerMe(row) && sameTarget(row)));
+      const sent = Array.isArray(json.requests_sent) ? json.requests_sent : [];
+      const received = Array.isArray(json.requests_received) ? json.requests_received : [];
+      const amFollowing = rows.some((row) => sameFollowerMe(row) && sameTarget(row));
+      const amRequested = !amFollowing && sent.some((req) => sameTarget(req));
+      setRequestsSent(sent);
+      setRequestsReceived(received);
+      setIsFollowing(amFollowing);
+      setIsRequested(amRequested);
     } catch (error) {
       console.error('FOLLOW DATA ERROR:', error);
       setFollowersCount(0);
       setFollowingCount(0);
       setFollowersList([]);
       setFollowingList([]);
+      setRequestsSent([]);
+      setRequestsReceived([]);
       setIsFollowing(false);
+      setIsRequested(false);
     }
   };
 
@@ -520,27 +536,59 @@ function ProfileContent() {
     }
   };
 
-  const handleFollowBackFromModal = async (target) => {
+  useEffect(() => {
+    if (!profile?.userUuid) return undefined;
+    const onFollowUpdated = () => fetchFollowData(profile.userUuid, activeUsername || name);
+    window.addEventListener('btl:follow-updated', onFollowUpdated);
+    return () => window.removeEventListener('btl:follow-updated', onFollowUpdated);
+  }, [profile?.userUuid, activeUsername, name]);
+
+  const handleProfileFollowRequestDecision = async (req, accept) => {
+    const key = req?.id || req?.follower_uid || req?.follower_name;
+    if (!key || removingFollowKey) return;
+    setRemovingFollowKey(key);
+    try {
+      const res = await respondToFollowRequest({
+        requestId: req.id,
+        followerUid: req.follower_uid,
+        followerUuid: req.follower_uuid,
+        followerName: req.follower_name,
+        accept,
+      });
+      if (!res.ok) {
+        showToast('Could not update follow request');
+        return;
+      }
+      await fetchFollowData(profile?.userUuid || null, activeUsername || name);
+      showToast(accept ? `Accepted ${req.follower_name}'s follow request` : `Declined ${req.follower_name}'s follow request`);
+    } catch (_) {
+      showToast('Could not update follow request');
+    } finally {
+      setRemovingFollowKey(null);
+    }
+  };
+
+  const handleFollowBackFromModal = async (target, alreadyRequested = false) => {
     const key = target?.uuid || target?.uid || target?.name;
     if (!key || removingFollowKey) return;
     setRemovingFollowKey(key);
+    const action = alreadyRequested ? 'cancel_request' : 'follow';
     try {
       const res = await followUser({
         targetUid: target.uid || null,
         targetUuid: target.uuid || null,
         targetName: target.name || null,
-        follow: true,
+        action,
       });
       if (!res.ok) {
-        showToast(`Could not follow (HTTP ${res.status})`);
+        showToast(`Could not update request (HTTP ${res.status})`);
         return;
       }
       await fetchFollowData(profile?.userUuid || null, activeUsername || name);
-      showToast(`You are now following ${target.name}!`);
-      recordActivityLog(`user You started following ${target.name}`);
+      showToast(alreadyRequested ? `Cancelled follow request to ${target.name}` : `Follow request sent to ${target.name}`);
     } catch (error) {
       console.error('FOLLOW BACK ERROR:', error);
-      showToast('Could not follow user');
+      showToast('Could not update follow request');
     } finally {
       setRemovingFollowKey(null);
     }
@@ -554,25 +602,34 @@ function ProfileContent() {
       return;
     }
 
-    const nextState = !isFollowing;
+    const action = isFollowing ? 'unfollow' : isRequested ? 'cancel_request' : 'follow';
     try {
-      // 1. Update Drupal first
-      await followUser({
+      const res = await followUser({
         targetUuid: targetUuid,
         targetUid: profile?.userUid || null,
         targetName: activeUsername,
-        follow: nextState
+        action,
       });
+      const json = await res.json().catch(() => ({}));
+      const status = json?.follow_status;
 
-      // 2. Update button
-      setIsFollowing(nextState);
+      if (status === 'following') {
+        setIsFollowing(true);
+        setIsRequested(false);
+      } else if (status === 'requested') {
+        setIsFollowing(false);
+        setIsRequested(true);
+      } else if (status === 'none') {
+        setIsFollowing(false);
+        setIsRequested(false);
+      }
 
-      // 3. Reload real follower/following counts from Drupal
       await fetchFollowData(targetUuid, activeUsername || name);
 
-      if (nextState) {
-        showToast(`You are now following ${name}!`);
-        recordActivityLog(`user You started following ${name}`);
+      if (action === 'follow' && status !== 'following') {
+        showToast(`Follow request sent to ${name}`);
+      } else if (action === 'cancel_request') {
+        showToast(`Cancelled follow request to ${name}`);
       } else {
         showToast(`Unfollowed ${name}`);
         recordActivityLog(`user You unfollowed ${name}`);
@@ -1448,9 +1505,9 @@ function ProfileContent() {
                   <h1 style={{ fontSize: '20px', fontWeight: 400, margin: 0, color: '#262626' }}>{handle}</h1>
                   <div style={{ display: 'flex', gap: '10px' }}>
                     {!isMe && (
-                      <button onClick={handleToggleFollowProfile} style={{ ...(isFollowing ? btn : btnBlue), padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '14px', fontWeight: 600, borderRadius: '4px' }}>
+                      <button onClick={handleToggleFollowProfile} style={{ ...((isFollowing || isRequested) ? btn : btnBlue), padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', fontSize: '14px', fontWeight: 600, borderRadius: '4px' }}>
                         {isFollowing ? <UserCheck size={16} /> : <UserPlus size={16} />}
-                        {isFollowing ? 'Following' : 'Follow'}
+                        {isFollowing ? 'Following' : isRequested ? 'Requested' : 'Follow'}
                       </button>
                     )}
                     {isMe && (
@@ -1491,6 +1548,49 @@ function ProfileContent() {
                 <button type="button" onClick={() => { setFollowModalSearch(''); setFollowModal('following'); }} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', flexDirection: 'column', color: C.muted }}>
                   <strong style={{ color: C.heading }}>{followingCount}</strong> following
                 </button>
+              </div>
+            )}
+
+            {/* Follow Requests Banner on own profile */}
+            {isMe && requestsReceived.length > 0 && (
+              <div style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: '12px', padding: '14px 16px', marginBottom: '18px', boxShadow: S.card }}>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: C.heading, marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span>Follow Requests</span>
+                  <span style={{ background: C.primarySoft, color: C.primary, fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px' }}>
+                    {requestsReceived.length}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {requestsReceived.map((req) => {
+                    const busy = removingFollowKey === (req.id || req.follower_uid || req.follower_name);
+                    return (
+                      <div key={req.id || req.follower_name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                        <a href={`/profile?username=${encodeURIComponent(req.follower_account_name || req.follower_name)}`} style={{ fontWeight: 600, fontSize: '14px', color: C.heading, textDecoration: 'none' }}>
+                          {req.follower_name}
+                          <span style={{ fontWeight: 400, color: C.muted, fontSize: '13px', marginLeft: '6px' }}>requested to follow you</span>
+                        </a>
+                        <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleProfileFollowRequestDecision(req, true)}
+                            style={{ padding: '6px 14px', borderRadius: '8px', border: 'none', backgroundColor: C.primary, color: '#fff', fontSize: '12px', fontWeight: 700, cursor: busy ? 'not-allowed' : 'pointer' }}
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleProfileFollowRequestDecision(req, false)}
+                            style={{ padding: '6px 14px', borderRadius: '8px', border: `1px solid ${C.border}`, backgroundColor: '#fff', color: C.heading, fontSize: '12px', fontWeight: 700, cursor: busy ? 'not-allowed' : 'pointer' }}
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
@@ -1890,12 +1990,9 @@ function ProfileContent() {
           ? rawList.filter((u) => (u.name || '').toLowerCase().includes(q))
           : rawList;
         const isAlreadyFollowing = (u) =>
-          followingList.some(
-            (f) =>
-              (u.uuid && f.uuid && String(u.uuid).toLowerCase() === String(f.uuid).toLowerCase()) ||
-              (u.uid && f.uid && String(u.uid) === String(f.uid)) ||
-              (u.name && f.name && u.name.toLowerCase() === f.name.toLowerCase())
-          );
+          followingList.some((f) => matchesFollowRow({ target_uuid: f.uuid, target_uid: f.uid, target_name: f.name }, 'target', { uid: u.uid, uuid: u.uuid, name: u.name }));
+        const isAlreadyRequested = (u) =>
+          requestsSent.some((r) => matchesFollowRow(r, 'target', { uid: u.uid, uuid: u.uuid, name: u.name }));
 
         return (
           <div
@@ -1955,6 +2052,7 @@ function ProfileContent() {
                     const rowKey = u.uuid || u.uid || u.name;
                     const busy = removingFollowKey === rowKey;
                     const showFollowBack = isMe && followModal === 'followers' && !isAlreadyFollowing(u);
+                    const rowRequested = showFollowBack && isAlreadyRequested(u);
                     const avatarSrc = u.uid ? avatarProxyUrl({ uid: u.uid }) : null;
                     return (
                       <div
@@ -1987,10 +2085,10 @@ function ProfileContent() {
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => handleFollowBackFromModal(u)}
-                                  style={{ border: 'none', background: 'transparent', color: '#0095f6', fontSize: 12, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', padding: 0 }}
+                                  onClick={() => handleFollowBackFromModal(u, rowRequested)}
+                                  style={{ border: 'none', background: 'transparent', color: rowRequested ? '#8e8e8e' : '#0095f6', fontSize: 12, fontWeight: 600, cursor: busy ? 'not-allowed' : 'pointer', padding: 0 }}
                                 >
-                                  · Follow
+                                  {rowRequested ? '· Requested' : '· Follow'}
                                 </button>
                               )}
                             </div>
