@@ -446,13 +446,31 @@ if ($method === 'POST') {
             if (isset($input['type']) && is_string($input['type'])) {
                 $filter_type = strtolower(trim($input['type']));
             }
+            $notification_id = trim((string) ($input['notification_id'] ?? $input['id'] ?? ''));
 
             /*
              * Drupal Activity Creator notifications.
-             * Only mark all when not filtering by type — message DMs
-             * live primarily in the KV inbox.
+             * Only mark all when neither filtering by type nor targeting one item.
              */
-            if ($filter_type === '') {
+            if ($notification_id !== '') {
+                if (ctype_digit($notification_id)) {
+                    try {
+                        $storage = \Drupal::entityTypeManager()->getStorage('activity');
+                        $activity = $storage->load((int) $notification_id);
+                        if ($activity && $activity->hasField('field_activity_status')) {
+                            $activity->set('field_activity_status', ACTIVITY_STATUS_SEEN);
+                            $activity->save();
+                        }
+                    }
+                    catch (\Throwable $e) {
+                        \Drupal::logger('openserver_notification_proxy')->warning(
+                            'Single activity mark seen failed: @message',
+                            ['@message' => $e->getMessage()]
+                        );
+                    }
+                }
+            }
+            elseif ($filter_type === '') {
                 try {
 
                     if (
@@ -534,7 +552,10 @@ if ($method === 'POST') {
                         );
 
                         $should_mark = FALSE;
-                        if ($filter_type === '') {
+                        if ($notification_id !== '') {
+                            $should_mark = ((string) ($row['id'] ?? '') === $notification_id);
+                        }
+                        elseif ($filter_type === '') {
                             $should_mark = TRUE;
                         }
                         elseif (
@@ -584,7 +605,8 @@ if ($method === 'POST') {
             openserver_json(
                 [
                     'ok' => TRUE,
-                    'unread_count' => $filter_type === '' ? 0 : $remaining_unread,
+                    'marked_id' => $notification_id !== '' ? $notification_id : NULL,
+                    'unread_count' => ($filter_type === '' && $notification_id === '') ? 0 : $remaining_unread,
                     'filtered_type' => $filter_type !== '' ? $filter_type : NULL,
                 ]
             );

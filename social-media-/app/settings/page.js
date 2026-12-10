@@ -53,6 +53,7 @@ const S = {
 
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState('notifications');
+  const [notifFilter, setNotifFilter] = useState('all');
   const [toastMsg, setToastMsg] = useState('');
   const [toastType, setToastType] = useState('success');
   const { isMobile } = useResponsive();
@@ -91,6 +92,19 @@ export default function SettingsPage() {
 
   // ── Current User (for password changes) ──
   const [currentUser, setCurrentUser] = useState(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncTabFromUrl = () => {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam && TABS.some((t) => t.id === tabParam)) {
+        setActiveTab(tabParam);
+      }
+    };
+    syncTabFromUrl();
+    window.addEventListener('popstate', syncTabFromUrl);
+    return () => window.removeEventListener('popstate', syncTabFromUrl);
+  }, []);
 
   useEffect(() => {
     fetchCurrentSessionUser()
@@ -140,8 +154,8 @@ export default function SettingsPage() {
   useEffect(() => {
     if (activeTab !== 'all_notifications') return;
     let cancelled = false;
-    (async () => {
-      setNotifLoading(true);
+    const loadAllNotifications = async ({ silent = false } = {}) => {
+      if (!silent) setNotifLoading(true);
       try {
         const res = await fetch(`${getApiUrl()}/notification_proxy.php`, {
           credentials: 'include',
@@ -168,10 +182,20 @@ export default function SettingsPage() {
       } catch (_) {
         if (!cancelled) setAllNotifications([]);
       } finally {
-        if (!cancelled) setNotifLoading(false);
+        if (!cancelled && !silent) setNotifLoading(false);
       }
-    })();
-    return () => { cancelled = true; };
+    };
+    loadAllNotifications();
+    const onRefresh = () => loadAllNotifications({ silent: true });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('btl:notifs-refresh', onRefresh);
+    }
+    return () => {
+      cancelled = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('btl:notifs-refresh', onRefresh);
+      }
+    };
   }, [activeTab]);
 
   const handleFollowDecision = async (n, accept) => {
@@ -235,6 +259,22 @@ export default function SettingsPage() {
           ? `Updated follow status for ${actorName}`
           : `Now following ${actorName}`
     );
+  };
+
+  const handleMarkSingleRead = async (notifId) => {
+    if (!notifId) return;
+    setAllNotifications((prev) => prev.map((n) => (n.id === notifId ? { ...n, unread: false } : n)));
+    try {
+      await fetch(`${getApiUrl()}/notification_proxy.php`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ action: 'mark_seen', notification_id: notifId }),
+      });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('btl:notifs-refresh'));
+      }
+    } catch (_) { /* ignore */ }
   };
 
   const handleNotifAction = async (action) => {
@@ -801,13 +841,56 @@ export default function SettingsPage() {
                   <div style={{ color: C.muted, fontSize: '13px', padding: '32px 20px', textAlign: 'center', backgroundColor: C.bg, borderRadius: '12px', border: `1px solid ${C.borderLight}` }}>
                     No notifications yet.
                   </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {allNotifications.map((n) => {
+                ) : (() => {
+                  const unreadItems = allNotifications.filter((n) => n.unread);
+                  const readItems = allNotifications.filter((n) => !n.unread);
+                  const visibleNotifs = notifFilter === 'unread'
+                    ? unreadItems
+                    : notifFilter === 'read'
+                      ? readItems
+                      : allNotifications;
+                  return (
+                  <div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
+                      {[
+                        { id: 'all', label: `All (${allNotifications.length})` },
+                        { id: 'unread', label: `Unread (${unreadItems.length})` },
+                        { id: 'read', label: `Read (${readItems.length})` },
+                      ].map((tab) => {
+                        const active = notifFilter === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setNotifFilter(tab.id)}
+                            style={{
+                              padding: '6px 14px',
+                              borderRadius: '999px',
+                              border: active ? 'none' : `1px solid ${C.border}`,
+                              backgroundColor: active ? C.primary : '#fff',
+                              color: active ? '#fff' : C.muted,
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {visibleNotifs.length === 0 ? (
+                      <div style={{ color: C.muted, fontSize: '13px', padding: '28px 20px', textAlign: 'center', backgroundColor: C.bg, borderRadius: '12px', border: `1px solid ${C.borderLight}` }}>
+                        {notifFilter === 'unread' ? 'No unread notifications.' : 'No read notifications yet.'}
+                      </div>
+                    ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {visibleNotifs.map((n) => {
                       const { isPending, resolved, reverseStatus } = getFollowRequestInfo(n);
                       return (
                       <div
                         key={n.id}
+                        onClick={() => { if (n.unread) handleMarkSingleRead(n.id); }}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -816,6 +899,7 @@ export default function SettingsPage() {
                           backgroundColor: n.unread ? C.primarySoft : '#fff',
                           borderRadius: '12px',
                           border: `1px solid ${n.unread ? C.primary + '33' : C.borderLight}`,
+                          cursor: n.unread ? 'pointer' : 'default',
                         }}
                       >
                         <div style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: C.bg, color: C.primary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -825,12 +909,20 @@ export default function SettingsPage() {
                           <div style={{ fontSize: '13px', fontWeight: n.unread ? 700 : 500, color: C.heading, wordBreak: 'break-word' }}>
                             {n.text}
                           </div>
-                          <div style={{ fontSize: '11px', color: C.muted, marginTop: '2px' }}>
-                            {n.created ? new Date(n.created).toLocaleString() : 'Recently'}
+                          <div style={{ fontSize: '11px', color: C.muted, marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <span>{n.created ? new Date(n.created).toLocaleString() : 'Recently'}</span>
+                            <span style={{
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              color: n.unread ? C.primary : C.muted,
+                              textTransform: 'uppercase',
+                            }}>
+                              {n.unread ? 'Unread' : 'Read'}
+                            </span>
                           </div>
                         </div>
                         {isPending ? (
-                          <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                          <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() => handleFollowDecision(n, true)}
@@ -847,7 +939,7 @@ export default function SettingsPage() {
                             </button>
                           </div>
                         ) : resolved ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
                             <span style={{
                               fontSize: '11px',
                               fontWeight: 700,
@@ -879,13 +971,23 @@ export default function SettingsPage() {
                           </div>
                         ) : null}
                         {n.unread && (
-                          <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: C.primary, flexShrink: 0 }} />
+                          <button
+                            type="button"
+                            title="Mark as read"
+                            onClick={(e) => { e.stopPropagation(); handleMarkSingleRead(n.id); }}
+                            style={{ border: 'none', background: 'none', color: C.primary, fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: '4px 6px', flexShrink: 0 }}
+                          >
+                            Mark read
+                          </button>
                         )}
                       </div>
                       );
                     })}
+                    </div>
+                    )}
                   </div>
-                )}
+                  );
+                })()}
               </div>
             )}
           </div>

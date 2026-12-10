@@ -378,6 +378,7 @@ export default function AppShell({ children }) {
 
     const [notifs, setNotifs] = useState([]);
     const [showNotifs, setShowNotifs] = useState(false);
+    const [notifFilter, setNotifFilter] = useState('all');
     const [unreadCount, setUnreadCount] = useState(0);
     const [busyFollowNotifId, setBusyFollowNotifId] = useState(null);
     const messageUnreadCount = notifs.filter((n) => n.attributes?.unread && isMessageNotification(n)).length;
@@ -626,12 +627,45 @@ export default function AppShell({ children }) {
                 return false;
             }
             markingSeenRef.current = false;
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('btl:notifs-refresh'));
+            }
             return true;
         } catch (e) {
             markingSeenRef.current = false;
             await fetchNotifs({ force: true });
             return false;
         }
+    };
+
+    const markSingleNotificationRead = async (notifId) => {
+        if (!notifId) return;
+        const target = notifs.find((item) => item.id === notifId);
+        if (target && !target.attributes?.unread) return;
+        setNotifs((prev) => prev.map((item) => (
+            item.id === notifId
+                ? { ...item, attributes: { ...item.attributes, unread: false, status: 2 } }
+                : item
+        )));
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+        try {
+            const response = await fetch(`${getApiUrl()}/notification_proxy.php`, {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                },
+                body: JSON.stringify({ action: 'mark_seen', notification_id: notifId }),
+            });
+            const json = await response.json().catch(() => null);
+            if (response.ok && typeof json?.unread_count === 'number') {
+                setUnreadCount(json.unread_count);
+            }
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('btl:notifs-refresh'));
+            }
+        } catch (_) { /* ignore */ }
     };
     const clearAllNotifications = async () => {
     if (notifs.length === 0) return;
@@ -757,7 +791,7 @@ export default function AppShell({ children }) {
 
     const handleNotifClick = async (n) => {
         setShowNotifs(false);
-        await markNotificationsSeen();
+        await markSingleNotificationRead(n.id);
         const text = (n.attributes?.text || n.attributes?.field_activity_message || '').toLowerCase();
         const type = (n.attributes?.notification_type || n.attributes?.type || n.type || '').toLowerCase();
         const { meta } = getFollowRequestInfo(n);
@@ -843,8 +877,8 @@ export default function AppShell({ children }) {
     const toggleNotifs = async () => {
         const next = !showNotifs;
         setShowNotifs(next);
-        if (next && unreadCount > 0) {
-            await markNotificationsSeen();
+        if (next) {
+            fetchNotifs({ force: true });
         }
     };
 
@@ -1302,71 +1336,121 @@ export default function AppShell({ children }) {
                                         top: isMobile ? '62px' : '48px',
                                         left: isMobile ? '12px' : undefined,
                                         right: isMobile ? '12px' : 0,
-                                        width: isMobile ? 'auto' : '320px',
+                                        width: isMobile ? 'auto' : '340px',
                                         maxWidth: isMobile ? 'calc(100vw - 24px)' : undefined,
                                         backgroundColor: theme.cardBg,
                                         border: `1px solid ${theme.border}`,
                                         borderRadius: '12px',
                                         boxShadow: '0 10px 25px -5px rgba(0,0,0,0.12)',
                                         zIndex: 999,
-                                        maxHeight: isMobile ? '60vh' : '400px',
-                                        overflowY: 'auto',
+                                        maxHeight: isMobile ? '65vh' : '440px',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        overflow: 'hidden',
                                         boxSizing: 'border-box',
                                     }}>
                                         <div
                                             style={{
-                                                padding: '12px 16px',
+                                                padding: '12px 16px 10px',
                                                 borderBottom: `1px solid ${theme.border}`,
-                                                display: 'flex',
-                                                justifyContent: 'space-between',
-                                                alignItems: 'center',
-                                                gap: '10px',
+                                                flexShrink: 0,
                                             }}
                                         >
-                                            <span style={{ fontWeight: 800, fontSize: '14px' }}>
-                                                Notifications
-                                            </span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                                                <span style={{ fontWeight: 800, fontSize: '14px' }}>
+                                                    Notifications
+                                                </span>
 
-                                            {notifs.length > 0 && (
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                                    {unreadCount > 0 && (
+                                                {notifs.length > 0 && (
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                                        {unreadCount > 0 && (
+                                                            <button
+                                                                onClick={markNotificationsSeen}
+                                                                style={{
+                                                                    background: 'none',
+                                                                    border: 'none',
+                                                                    color: C.primary,
+                                                                    fontSize: '11px',
+                                                                    fontWeight: 700,
+                                                                    cursor: 'pointer',
+                                                                    padding: 0,
+                                                                }}
+                                                            >
+                                                                Mark all as read
+                                                            </button>
+                                                        )}
+
                                                         <button
-                                                            onClick={markNotificationsSeen}
+                                                            onClick={handleClearAllNotifications}
                                                             style={{
                                                                 background: 'none',
                                                                 border: 'none',
-                                                                color: C.primary,
+                                                                color: '#ef4444',
                                                                 fontSize: '11px',
                                                                 fontWeight: 700,
                                                                 cursor: 'pointer',
                                                                 padding: 0,
                                                             }}
                                                         >
-                                                            Mark all as read
+                                                            Clear all
                                                         </button>
-                                                    )}
-
-                                                    <button
-                                                        onClick={handleClearAllNotifications}
-                                                        style={{
-                                                            background: 'none',
-                                                            border: 'none',
-                                                            color: '#ef4444',
-                                                            fontSize: '11px',
-                                                            fontWeight: 700,
-                                                            cursor: 'pointer',
-                                                            padding: 0,
-                                                        }}
-                                                    >
-                                                        Clear all
-                                                    </button>
-                                                </div>
-                                            )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                            {(() => {
+                                                const unreadTotal = notifs.filter((x) => !!x.attributes?.unread).length;
+                                                const readTotal = notifs.length - unreadTotal;
+                                                return (
+                                                    <div style={{ display: 'flex', gap: '6px' }}>
+                                                        {[
+                                                            { id: 'all', label: `All (${notifs.length})` },
+                                                            { id: 'unread', label: `Unread (${unreadTotal})` },
+                                                            { id: 'read', label: `Read (${readTotal})` },
+                                                        ].map((tab) => {
+                                                            const active = notifFilter === tab.id;
+                                                            return (
+                                                                <button
+                                                                    key={tab.id}
+                                                                    type="button"
+                                                                    onClick={() => setNotifFilter(tab.id)}
+                                                                    style={{
+                                                                        padding: '4px 10px',
+                                                                        borderRadius: '999px',
+                                                                        border: active ? 'none' : `1px solid ${theme.border}`,
+                                                                        backgroundColor: active ? C.primary : 'transparent',
+                                                                        color: active ? '#fff' : theme.subtext,
+                                                                        fontSize: '11px',
+                                                                        fontWeight: 700,
+                                                                        cursor: 'pointer',
+                                                                    }}
+                                                                >
+                                                                    {tab.label}
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                );
+                                            })()}
                                         </div>
-                                        {notifs.length === 0 ? (
-                                            <div style={{ padding: '20px', textAlign: 'center', color: theme.subtext, fontSize: '13px' }}>No notifications yet</div>
-                                        ) : (
-                                            notifs.map(n => {
+                                        <div style={{ flex: 1, overflowY: 'auto' }}>
+                                        {(() => {
+                                            const filteredNotifs = notifs.filter((n) => {
+                                                if (notifFilter === 'unread') return !!n.attributes?.unread;
+                                                if (notifFilter === 'read') return !n.attributes?.unread;
+                                                return true;
+                                            });
+                                            if (filteredNotifs.length === 0) {
+                                                return (
+                                                    <div style={{ padding: '22px 16px', textAlign: 'center', color: theme.subtext, fontSize: '13px' }}>
+                                                        {notifFilter === 'unread'
+                                                            ? 'No unread notifications'
+                                                            : notifFilter === 'read'
+                                                                ? 'No read notifications yet'
+                                                                : 'No notifications yet'}
+                                                    </div>
+                                                );
+                                            }
+                                            return filteredNotifs.map(n => {
                                                 const msg = n.attributes?.text
                                                     || n.attributes?.field_activity_message
                                                     || 'New activity in your network';
@@ -1386,12 +1470,12 @@ export default function AppShell({ children }) {
                                                             gap: '12px',
                                                             alignItems: 'flex-start',
                                                             cursor: 'pointer',
-                                                            backgroundColor: theme.cardBg,
-                                                            opacity: isRead ? 0.72 : 1,
+                                                            backgroundColor: isRead ? theme.cardBg : C.primarySoft,
+                                                            opacity: isRead ? 0.8 : 1,
                                                             transition: 'opacity 0.2s, background-color 0.2s',
                                                         }}
                                                         onMouseEnter={(e) => e.currentTarget.style.backgroundColor = theme.hover}
-                                                        onMouseLeave={(e) => e.currentTarget.style.backgroundColor = theme.cardBg}
+                                                        onMouseLeave={(e) => e.currentTarget.style.backgroundColor = isRead ? theme.cardBg : C.primarySoft}
                                                     >
                                                         <div style={{
                                                             width: '32px',
@@ -1493,8 +1577,41 @@ export default function AppShell({ children }) {
                                                         )}
                                                     </div>
                                                 )
-                                            })
-                                        )}
+                                            });
+                                        })()}
+                                        </div>
+                                        <div style={{
+                                            padding: '10px 14px',
+                                            borderTop: `1px solid ${theme.border}`,
+                                            backgroundColor: theme.cardBg,
+                                            textAlign: 'center',
+                                            flexShrink: 0,
+                                        }}>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setShowNotifs(false);
+                                                    router.push('/settings?tab=all_notifications');
+                                                }}
+                                                style={{
+                                                    width: '100%',
+                                                    padding: '6px 10px',
+                                                    borderRadius: '8px',
+                                                    border: 'none',
+                                                    backgroundColor: C.primarySoft,
+                                                    color: C.primary,
+                                                    fontSize: '12px',
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                    gap: '6px',
+                                                }}
+                                            >
+                                                View all notifications <ArrowRight size={13} />
+                                            </button>
+                                        </div>
                                     </div>
                                 )}
                             </div>
