@@ -1009,7 +1009,7 @@ export default function AppShell({ children }) {
                                     color: '#fff', fontSize: '13px', fontWeight: 600, cursor: 'pointer',
                                 }}
                             >
-                                Invite Colleagues
+                                Follow Colleagues
                             </button>
                         </div>
                         <div style={{ marginTop: '12px', display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap', fontSize: '11px' }}>
