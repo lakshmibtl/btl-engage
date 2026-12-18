@@ -3,13 +3,14 @@
 import React, { useEffect, useState } from 'react';
 import AppShell from '../../../components/Appshell';
 import { useRouter } from 'next/navigation';
-import { ThumbsUp, Image as ImageIcon, Send, Users, Trash2, Globe, Lock, LockOpen, Eye, Settings, ArrowLeft, Check, X, CornerDownRight, LogOut, Pencil } from 'lucide-react';
+import { ThumbsUp, Image as ImageIcon, Send, Users, Trash2, Globe, Lock, LockOpen, Eye, Settings, ArrowLeft, Check, X, CornerDownRight, LogOut, Pencil, UserPlus, UserCheck } from 'lucide-react';
 import useResponsive from '../../../lib/useResponsive';
 import { C, S, P } from '../../../lib/theme';
 import { getApiUrl } from '../../../lib/config';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../../lib/session';
 import { isAdminPortalRole } from '../../../lib/authRole';
 import { sendNotification, resolveGroupOwnerRecipient, isSameNotificationUser } from '../../../lib/notifications';
+import { followUser, matchesFollowRow } from '../../../lib/drupalFollow';
 import { notifyMentionedUsers, renderMentionText } from '../../../lib/mentions';
 import MentionInput from '../../../components/MentionInput';
 import {
@@ -189,6 +190,10 @@ export default function CommunityPage({ params }) {
   const [leavingGroup, setLeavingGroup] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deletingContent, setDeletingContent] = useState(false);
+  const [followRows, setFollowRows] = useState([]);
+  const [requestsSent, setRequestsSent] = useState([]);
+  const [followMe, setFollowMe] = useState(null);
+  const [busyFollowMemberKey, setBusyFollowMemberKey] = useState(null);
 
   useEffect(() => {
     async function loadCommunity() {
@@ -229,6 +234,38 @@ export default function CommunityPage({ params }) {
     if (!groupInfo || !sessionUser) return;
     fetchMembersData(groupInfo.groupType || 'flexible_group', id, sessionUser);
   }, [groupInfo, sessionUser, id]);
+
+  async function loadCommunityFollowState() {
+    try {
+      const res = await fetch(`${getApiUrl()}/follow_proxy.php`, {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) return;
+      const json = await res.json().catch(() => null);
+      if (!json) return;
+      setFollowRows(Array.isArray(json.data) ? json.data : []);
+      setRequestsSent(Array.isArray(json.requests_sent) ? json.requests_sent : []);
+      if (json.current_user) setFollowMe(json.current_user);
+    } catch (_) {
+      // Non-fatal; keep existing follow state.
+    }
+  }
+
+  useEffect(() => {
+    if (!showMembersModal) return;
+    loadCommunityFollowState();
+    const onFollowUpdated = () => loadCommunityFollowState();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('btl:follow-updated', onFollowUpdated);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('btl:follow-updated', onFollowUpdated);
+      }
+    };
+  }, [showMembersModal]);
 
   useEffect(() => {
     if (!showMembersModal || !canManageMembers) return;
@@ -1339,6 +1376,93 @@ export default function CommunityPage({ params }) {
     return mNames.some((n) => oNames.includes(n));
   }
 
+  function isSelfMember(member) {
+    if (!member) return false;
+    const me = followMe || sessionUser;
+    if (!me) return false;
+    if (member.uid != null && me.uid != null && String(member.uid) === String(me.uid)) return true;
+    const mUuid = String(member.userUuid || '').trim().toLowerCase();
+    const meU = String(me.uuid || '').trim().toLowerCase();
+    if (mUuid && meU && mUuid === meU) return true;
+    const mNames = [member.username, member.name].filter(Boolean).map((v) => String(v).trim().toLowerCase());
+    const meNames = [me.username, me.name, me.account_name].filter(Boolean).map((v) => String(v).trim().toLowerCase());
+    return mNames.some((n) => meNames.includes(n));
+  }
+
+  function getMemberFollowStatus(member) {
+    const me = followMe || sessionUser || {};
+    const target = {
+      uid: member?.uid,
+      uuid: member?.userUuid,
+      name: member?.name,
+      accountName: member?.username,
+    };
+    const isFollowing = followRows.some(
+      (r) =>
+        matchesFollowRow(r, 'follower', {
+          uid: me.uid,
+          uuid: me.uuid,
+          name: me.name,
+          accountName: me.username || me.account_name,
+        }) && matchesFollowRow(r, 'target', target)
+    );
+    if (isFollowing) return 'following';
+    const isRequested = requestsSent.some((r) => matchesFollowRow(r, 'target', target));
+    if (isRequested) return 'requested';
+    return 'none';
+  }
+
+  async function handleToggleFollowMember(member) {
+    if (!member) return;
+    if (!sessionUser?.authenticated) {
+      showToast('Please log in first.');
+      return;
+    }
+    const memberKey = String(member.userUuid || member.uid || member.username || member.name || member.id);
+    if (!memberKey || busyFollowMemberKey === memberKey) return;
+
+    const currentStatus = getMemberFollowStatus(member);
+    const action =
+      currentStatus === 'following'
+        ? 'unfollow'
+        : currentStatus === 'requested'
+          ? 'cancel_request'
+          : 'follow';
+
+    setBusyFollowMemberKey(memberKey);
+    try {
+      const res = await followUser({
+        targetUid: member.uid ?? null,
+        targetUuid: member.userUuid || null,
+        targetName: member.username || member.name || null,
+        action,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(json?.error || json?.message || `Could not update follow (${res.status}).`);
+        return;
+      }
+      await loadCommunityFollowState();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('btl:follow-updated'));
+      }
+      const nextStatus = json?.follow_status;
+      if (nextStatus === 'following') {
+        showToast(`Following ${member.name}`);
+      } else if (nextStatus === 'requested') {
+        showToast(`Follow request sent to ${member.name}`);
+      } else if (currentStatus === 'requested') {
+        showToast(`Cancelled follow request to ${member.name}`);
+      } else {
+        showToast(`Unfollowed ${member.name}`);
+      }
+    } catch (err) {
+      showToast(err?.message || 'Could not update follow status.');
+    } finally {
+      setBusyFollowMemberKey(null);
+    }
+  }
+
   function handleRemoveCommunityMember(member) {
     if (!canManageMembers || !member) return;
     if (isGroupOwnerMember(member)) {
@@ -2131,7 +2255,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
         {/* Manage Members Modal */}
         {showMembersModal && (
           <div style={G.modalOverlay} onClick={() => setShowMembersModal(false)}>
-            <div style={{ ...G.modalCard, maxHeight: '88vh', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
+            <div style={{ ...G.modalCard, maxWidth: '540px', maxHeight: '88vh', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
               <div style={G.modalHeader}>
                 <h2 style={{ margin: 0, fontSize: '20px', color: C.heading }}>{canManageMembers ? 'Manage Members' : 'View Members'}</h2>
                 <button style={G.closeBtn} onClick={() => setShowMembersModal(false)}><X size={16} /></button>
@@ -2286,18 +2410,65 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   {activeMembers.map(m => {
                     const isOwnerRow = isGroupOwnerMember(m);
+                    const isSelf = isSelfMember(m);
+                    const followStatus = isSelf ? 'self' : getMemberFollowStatus(m);
+                    const memberKey = String(m.userUuid || m.uid || m.username || m.name || m.id);
+                    const followBusy = busyFollowMemberKey === memberKey;
+                    const profileHandle = m.username || m.name || '';
                     return (
-                      <div key={m.id || m.userUuid || m.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px', background: '#fff', borderRadius: '12px', border: `1px solid ${C.border}`, gap: '10px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                      <div key={m.id || m.userUuid || m.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px', background: '#fff', borderRadius: '12px', border: `1px solid ${C.border}`, gap: '10px', flexWrap: 'wrap' }}>
+                        <a
+                          href={profileHandle ? `/profile?username=${encodeURIComponent(profileHandle)}` : '#'}
+                          style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flex: 1, textDecoration: 'none' }}
+                        >
                           <div style={{ ...G.userMiniAvatarSmall, backgroundColor: C.primary, color: '#fff' }}>
                             {m.name.charAt(0).toUpperCase()}
                           </div>
                           <span style={{ fontWeight: '600', color: C.heading, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
-                        </div>
+                        </a>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                           <span style={{ fontSize: '12px', color: isOwnerRow ? '#5b21b6' : C.muted, fontWeight: '600', background: '#f0ebff', padding: '4px 8px', borderRadius: '6px' }}>
                             {isOwnerRow ? 'Owner' : m.role}
                           </span>
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              disabled={followBusy}
+                              onClick={() => handleToggleFollowMember(m)}
+                              style={{
+                                border: followStatus === 'none' ? 'none' : `1px solid ${C.border}`,
+                                background:
+                                  followStatus === 'following'
+                                    ? '#eef2ff'
+                                    : followStatus === 'requested'
+                                      ? '#f8fafc'
+                                      : C.primary,
+                                color:
+                                  followStatus === 'following'
+                                    ? C.primary
+                                    : followStatus === 'requested'
+                                      ? C.muted
+                                      : '#fff',
+                                borderRadius: '8px',
+                                padding: '5px 10px',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                cursor: followBusy ? 'wait' : 'pointer',
+                                opacity: followBusy ? 0.65 : 1,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                              }}
+                            >
+                              {followStatus === 'following' ? (
+                                <><UserCheck size={12} /> Following</>
+                              ) : followStatus === 'requested' ? (
+                                <>Requested</>
+                              ) : (
+                                <><UserPlus size={12} /> Follow</>
+                              )}
+                            </button>
+                          )}
                           {canManageMembers && !isOwnerRow && (
                             <button
                               type="button"
