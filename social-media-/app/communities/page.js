@@ -2303,20 +2303,7 @@ const canDelete =
                           )}
                         </div>
 
-                        {isMember ? (
-                          <span
-                            style={{
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              color: '#065f46',
-                              backgroundColor: '#d1fae5',
-                              padding: '4px 10px',
-                              borderRadius: '999px',
-                            }}
-                          >
-                            Member
-                          </span>
-                        ) : isPending ? (
+                        {isPending && (
                           <span
                             style={{
                               fontSize: '11px',
@@ -2329,7 +2316,7 @@ const canDelete =
                           >
                             Pending
                           </span>
-                        ) : null}
+                        )}
                       </div>
 
 
