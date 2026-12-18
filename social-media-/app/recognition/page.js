@@ -20,7 +20,7 @@ export default function RecognitionPage() {
   const [badges, setBadges] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-const [likedRecognitions, setLikedRecognitions] = useState([]);
+  const [likingIds, setLikingIds] = useState({});
 
 const [showCreateModal, setShowCreateModal] = useState(false);
   // Form State
@@ -268,65 +268,106 @@ liked_by: [],
     setShowCreateModal(false);
   };
 
-  const handleLikeRecognition = async (recId) => {
-
-  // User already appreciated this recognition
-  if (likedRecognitions.includes(recId)) {
-    toast.info('You already appreciated this recognition');
-    return;
-  }
-
-  const current = recognitions.find((item) => item.id === recId);
-
-  if (!current) {
-    toast.error('Recognition not found');
-    return;
-  }
-
-  const updatedRec = {
-    ...current,
-    likes: (Number(current.likes) || 0) + 1,
+  const getUserLikeTokens = (user) => {
+    const tokens = [];
+    if (user?.uid != null && user.uid !== '') {
+      tokens.push(`uid:${user.uid}`);
+      tokens.push(String(user.uid));
+    }
+    if (user?.username) tokens.push(String(user.username).trim().toLowerCase());
+    if (user?.name) tokens.push(String(user.name).trim().toLowerCase());
+    return tokens.filter(Boolean);
   };
 
-  try {
-    const res = await fetch(
-      `${RECOGNITION_API}?id=${encodeURIComponent(recId)}`,
-      {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify(updatedRec),
-      }
-    );
+  const hasUserAppreciated = (rec) => {
+    if (!rec) return false;
+    const myTokens = getUserLikeTokens(currentUser);
+    const likedBy = Array.isArray(rec.liked_by) ? rec.liked_by.map((v) => String(v).trim().toLowerCase()) : [];
+    if (myTokens.length > 0 && likedBy.some((entry) => myTokens.includes(entry))) {
+      return true;
+    }
+    return Boolean(rec.appreciated_by_me);
+  };
 
-    if (!res.ok) {
-      const errorText = await res.text();
-      console.error('PATCH ERROR:', res.status, errorText);
+  const handleLikeRecognition = async (recId) => {
+    if (likingIds[recId]) return;
 
-      throw new Error(
-        `Appreciate failed: ${res.status} ${errorText}`
-      );
+    const current = recognitions.find((item) => item.id === recId);
+    if (!current) {
+      toast.error('Recognition not found');
+      return;
     }
 
-    // Update like count
-    setRecognitions((prev) =>
-      prev.map((item) =>
-        item.id === recId ? updatedRec : item
-      )
-    );
+    const myTokens = getUserLikeTokens(currentUser);
+    if (myTokens.length === 0) {
+      toast.error('Please sign in to appreciate recognitions');
+      return;
+    }
 
-    // Remember that this user already liked it
-    setLikedRecognitions((prev) => [...prev, recId]);
+    const currentlyLiked = hasUserAppreciated(current);
+    const existingLikedBy = Array.isArray(current.liked_by)
+      ? current.liked_by.map((v) => String(v).trim().toLowerCase()).filter(Boolean)
+      : [];
+    const cleanedLikedBy = existingLikedBy.filter((entry) => !myTokens.includes(entry));
+    const canonicalToken = currentUser.uid != null ? `uid:${currentUser.uid}` : myTokens[0];
+    const nextLikedBy = currentlyLiked ? cleanedLikedBy : [...cleanedLikedBy, canonicalToken];
+    const currentLikes = Math.max(0, Number(current.likes) || 0);
+    const nextLikes = currentlyLiked
+      ? Math.max(nextLikedBy.length, currentLikes - 1)
+      : Math.max(nextLikedBy.length, currentLikes + 1);
 
-    toast.success('Appreciated!');
-  } catch (err) {
-    console.error('Like recognition error:', err);
-    toast.error(err.message || 'Could not save appreciation');
-  }
-};
+    const optimisticRec = {
+      ...current,
+      likes: nextLikes,
+      liked_by: nextLikedBy,
+      appreciated_by_me: !currentlyLiked,
+    };
+
+    setLikingIds((prev) => ({ ...prev, [recId]: true }));
+    setRecognitions((prev) => prev.map((item) => (item.id === recId ? optimisticRec : item)));
+
+    try {
+      const res = await fetch(
+        `${RECOGNITION_API}?id=${encodeURIComponent(recId)}`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            id: recId,
+            action: 'toggle_appreciate',
+            liked_by: nextLikedBy,
+            likes: nextLikes,
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        const errorText = await res.text();
+        console.error('PATCH ERROR:', res.status, errorText);
+        throw new Error(`Appreciate failed: ${res.status} ${errorText}`);
+      }
+
+      const json = await res.json().catch(() => null);
+      if (json?.data) {
+        setRecognitions((prev) => prev.map((item) => (item.id === recId ? json.data : item)));
+      }
+      toast.success(currentlyLiked ? 'Removed appreciation' : 'Appreciated!');
+    } catch (err) {
+      setRecognitions((prev) => prev.map((item) => (item.id === recId ? current : item)));
+      console.error('Like recognition error:', err);
+      toast.error(err.message || 'Could not save appreciation');
+    } finally {
+      setLikingIds((prev) => {
+        const next = { ...prev };
+        delete next[recId];
+        return next;
+      });
+    }
+  };
   const canManageRecognition = (rec) => {
     if (!rec) return false;
     if (isAdminPortalRole(currentUser.role, currentUser.name)) return true;
@@ -708,14 +749,34 @@ liked_by: [],
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', color: C.muted, flexWrap: 'wrap', gap: '8px' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}><CalendarDays size={14} />{rec.date}</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleLikeRecognition(rec.id)}
-                        disabled={likedRecognitions.includes(rec.id)}
-                        style={{ backgroundColor: C.accentSoft, border: 'none', borderRadius: '14px', padding: '6px 14px', fontSize: '12px', fontWeight: 700, color: C.accent, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                      >
-                        <Heart size={14} /> Appreciate ({rec.likes})
-                      </button>
+                      {(() => {
+                        const isAppreciated = hasUserAppreciated(rec);
+                        const isBusy = !!likingIds[rec.id];
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleLikeRecognition(rec.id)}
+                            disabled={isBusy}
+                            style={{
+                              backgroundColor: isAppreciated ? C.accent : C.accentSoft,
+                              border: 'none',
+                              borderRadius: '14px',
+                              padding: '6px 14px',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              color: isAppreciated ? '#fff' : C.accent,
+                              cursor: isBusy ? 'wait' : 'pointer',
+                              opacity: isBusy ? 0.7 : 1,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            <Heart size={14} fill={isAppreciated ? 'currentColor' : 'none'} />
+                            {isAppreciated ? 'Appreciated' : 'Appreciate'} ({Number(rec.likes) || 0})
+                          </button>
+                        );
+                      })()}
                       {canManageRecognition(rec) && (
                         <>
                           <button

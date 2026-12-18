@@ -21,9 +21,10 @@ import {
   isVideoFile,
   uploadPostBinary,
 } from '../../lib/postMedia';
-import { isPostOwner, patchPostText, deletePostEntity } from '../../lib/postCrud';
+import { isPostOwner, isCommentOwner, patchPostText, deletePostEntity, deleteCommentEntity, removeCommentTreeFromList } from '../../lib/postCrud';
 import MediaUploadModal from '../../components/MediaUploadModal';
 import PostLikesModal from '../../components/PostLikesModal';
+import ConfirmDialog from '../../components/ConfirmDialog';
 
 const FEELING_OPTIONS = [
   { group: 'feelings', emoji: '😊', short: 'Happy', label: 'feeling happy' },
@@ -204,6 +205,7 @@ function buildCommentsGrouped(commentsJson, usersMap) {
       initials: authorName.substring(0, 2).toUpperCase(),
       text,
       parentId: c.relationships?.pid?.data?.id || null,
+      authorUuid: commentUid || null,
       authorDrupalUid: authorDrupalUid || null,
     });
   });
@@ -460,6 +462,8 @@ function MainMasterSocialFrontendContent() {
   const [birthdays, setBirthdays] = useState([]);
   const [birthdaysLoading, setBirthdaysLoading] = useState(true);
   const [likesModal, setLikesModal] = useState(null);
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
 
   useEffect(() => {
     if (!authChecked) return undefined;
@@ -1326,6 +1330,8 @@ const apiPeople = usrJson.data
       initials: currentUser.initials,
       text: text.trim(),
       parentId: parentId,
+      authorUuid: currentUser.uuid || null,
+      authorDrupalUid: currentUser.uid || null,
     };
     const updated = posts.map((p) => p.id === postId ? {
       ...p, commentsCount: p.commentsCount + 1,
@@ -1469,20 +1475,35 @@ const apiPeople = usrJson.data
         <div style={{ backgroundColor: depth > 0 ? C.primarySoft : '#f8fbff', padding: '8px 12px', borderRadius: '10px', flex: 1, borderLeft: depth > 0 ? `3px solid ${C.primarySoft}` : 'none' }}>
           <span style={{ fontWeight: 800, fontSize: '12px', display: 'block' }}>{comment.author}</span>
           <div style={{ fontSize: '13px', color: '#334155', marginTop: '2px', lineHeight: 1.45, wordBreak: 'break-word' }}>{renderContentWithTags(comment.text)}</div>
-          <button
-            type="button"
-            onClick={() => {
-              setOpenCommentPostId(postId);
-              setReplyTo({ postId, commentId: comment.id, author: comment.author });
-            }}
-            style={{
-              marginTop: '6px', background: 'none', border: 'none', padding: 0,
-              color: C.primary, fontSize: '12px', fontWeight: 700, cursor: 'pointer',
-              display: 'inline-flex', alignItems: 'center', gap: '4px'
-            }}
-          >
-            <CornerDownRight size={12} /> Reply
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '6px' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setOpenCommentPostId(postId);
+                setReplyTo({ postId, commentId: comment.id, author: comment.author });
+              }}
+              style={{
+                background: 'none', border: 'none', padding: 0,
+                color: C.primary, fontSize: '12px', fontWeight: 700, cursor: 'pointer',
+                display: 'inline-flex', alignItems: 'center', gap: '4px'
+              }}
+            >
+              <CornerDownRight size={12} /> Reply
+            </button>
+            {isCommentOwner(comment, currentUser, { allowAdmin: true }) && (
+              <button
+                type="button"
+                onClick={() => requestDeleteComment(postId, comment)}
+                style={{
+                  background: 'none', border: 'none', padding: 0,
+                  color: '#dc2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
+                  display: 'inline-flex', alignItems: 'center', gap: '4px'
+                }}
+              >
+                <Trash2 size={12} /> Delete
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {(comment.replies || []).length > 0 && (
@@ -1527,55 +1548,116 @@ const apiPeople = usrJson.data
   }
 }
 
-  const deletePost = async (id) => {
+  const deletePost = (id) => {
     const post = posts.find((p) => p.id === id);
     if (!post) return;
-    if (!isPostOwner(post, currentUser)) {
+    if (!isPostOwner(post, currentUser, { allowAdmin: true })) {
       showToast('You can only delete your own posts.');
       return;
     }
-    if (!confirm('Delete this post?')) return;
+    setPendingDelete({ kind: 'post', post });
+  };
 
+  const requestDeleteComment = (postId, comment) => {
+    if (!comment?.id) return;
+    if (!isCommentOwner(comment, currentUser, { allowAdmin: true })) {
+      showToast('You can only delete your own comments.');
+      return;
+    }
+    setPendingDelete({ kind: 'comment', postId, comment });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete || deletingBusy) return;
+    setDeletingBusy(true);
+
+    if (pendingDelete.kind === 'post') {
+      const post = pendingDelete.post;
+      const id = post.id;
+      const previous = posts;
+      const postTitle = post.content.length > 30 ? post.content.substring(0, 30) + '...' : post.content;
+      savePostsState(posts.filter((p) => p.id !== id));
+
+      try {
+        if (post.apiType || post.id) {
+          const res = await deletePostEntity({
+            apiBase: getApiUrl(),
+            id,
+            type: post.apiType || 'post--post',
+          });
+          if (!res.ok && res.status !== 204) {
+            savePostsState(previous);
+            showToast('Could not delete post. Please try again.');
+            return;
+          }
+          fetch(`${getApiUrl()}/feeling_proxy.php?id=${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+            credentials: 'include',
+          }).catch(() => {});
+        }
+        setPendingDelete(null);
+        showToast('Post deleted');
+        recordActivityLog(currentUser.name, 'deleted a post:', postTitle, 'delete');
+      } catch (e) {
+        console.error('Delete failed', e);
+        savePostsState(previous);
+        showToast('Could not delete post. Please try again.');
+      } finally {
+        setDeletingBusy(false);
+      }
+      return;
+    }
+
+    const { postId, comment } = pendingDelete;
     const previous = posts;
-    const postTitle = post.content.length > 30 ? post.content.substring(0, 30) + '...' : post.content;
-    savePostsState(posts.filter((p) => p.id !== id));
+    savePostsState(posts.map((p) => {
+      if (p.id !== postId) return p;
+      const nextComments = removeCommentTreeFromList(p.comments || [], comment.id);
+      return {
+        ...p,
+        comments: nextComments,
+        commentsCount: nextComments.length,
+      };
+    }));
 
     try {
-      if (post.apiType || post.id) {
-        const res = await deletePostEntity({
+      if (comment.id && !String(comment.id).startsWith('c-')) {
+        const res = await deleteCommentEntity({
           apiBase: getApiUrl(),
-          id,
-          type: post.apiType || 'post--post',
+          id: comment.id,
+          bundle: 'post_comment',
         });
         if (!res.ok && res.status !== 204) {
           savePostsState(previous);
-          showToast('Could not delete post. Please try again.');
+          showToast('Could not delete comment. Please try again.');
           return;
         }
-        fetch(`${getApiUrl()}/feeling_proxy.php?id=${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          credentials: 'include',
-        }).catch(() => {});
       }
-      showToast('Post deleted');
-      recordActivityLog(currentUser.name, 'deleted a post:', postTitle, 'delete');
+      setPendingDelete(null);
+      showToast('Comment deleted');
     } catch (e) {
-      console.error('Delete failed', e);
+      console.error('Comment delete failed', e);
       savePostsState(previous);
-      showToast('Could not delete post. Please try again.');
+      showToast('Could not delete comment. Please try again.');
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
   const handleEditPostSubmit = async (id) => {
     const post = posts.find((p) => p.id === id);
-    if (!post || !editPostText.trim()) return;
+    if (!post) return;
+    const nextText = editPostText.trim();
+    if (!nextText) {
+      showToast('Post text cannot be empty.');
+      return;
+    }
     if (!isPostOwner(post, currentUser)) {
       showToast('You can only edit your own posts.');
       return;
     }
 
     const previous = posts;
-    const nextText = editPostText;
     savePostsState(posts.map((p) => (p.id === id ? { ...p, content: nextText } : p)));
     setEditPostId(null);
 
@@ -2070,41 +2152,47 @@ const apiPeople = usrJson.data
                     </span>
                   </div>
                 </div>
-                {isPostOwner(post, currentUser) && editPostId !== post.id && (
+                {isPostOwner(post, currentUser, { allowAdmin: true }) && editPostId !== post.id && (
                   <div style={{ display: 'flex', gap: '6px', marginLeft: 'auto', flexShrink: 0 }}>
+                    {isPostOwner(post, currentUser) && (
+                      <button
+                        type="button"
+                        title="Edit post"
+                        aria-label="Edit post"
+                        onClick={() => {
+                          setEditPostId(post.id);
+                          setEditPostText(post.content || '');
+                        }}
+                        style={{
+                          border: `1px solid ${C.borderLight}`,
+                          background: '#fff',
+                          color: C.muted,
+                          borderRadius: 8,
+                          padding: '6px 8px',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      title="Edit"
-                      onClick={() => {
-                        setEditPostId(post.id);
-                        setEditPostText(post.content || '');
-                      }}
-                      style={{
-                        border: `1px solid ${C.borderLight}`,
-                        background: '#fff',
-                        color: C.muted,
-                        borderRadius: 8,
-                        padding: '6px 8px',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Delete"
+                      title="Delete post"
+                      aria-label="Delete post"
                       onClick={() => deletePost(post.id)}
                       style={{
-                        border: `1px solid ${C.borderLight}`,
-                        background: '#fff',
+                        border: '1px solid #fecaca',
+                        background: '#fff5f5',
                         color: '#b91c1c',
                         borderRadius: 8,
                         padding: '6px 8px',
                         cursor: 'pointer',
-                        display: 'flex',
+                        display: 'inline-flex',
                         alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                     >
                       <Trash2 size={14} />
@@ -2526,6 +2614,19 @@ const apiPeople = usrJson.data
         onClose={() => setLikesModal(null)}
         likers={likesModal?.likers || []}
         totalCount={likesModal?.totalCount || 0}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title={pendingDelete?.kind === 'comment' ? 'Delete Comment?' : 'Delete Post?'}
+        message={
+          pendingDelete?.kind === 'comment'
+            ? 'Are you sure you want to delete this comment?'
+            : 'Are you sure you want to delete this post? This action cannot be undone.'
+        }
+        confirmLabel="Delete"
+        busy={deletingBusy}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => { if (!deletingBusy) setPendingDelete(null); }}
       />
     </AppShell>
   );

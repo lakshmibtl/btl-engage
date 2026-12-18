@@ -28,7 +28,9 @@ import {
   uploadPostBinary,
 } from '../../lib/postMedia';
 import { isPostOwner, patchPostText, deletePostEntity } from '../../lib/postCrud';
+import { isAdminPortalRole } from '../../lib/authRole';
 import MediaUploadModal from '../../components/MediaUploadModal';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import { PRESET_AVATARS, presetAvatarToPngDataUrl, getPresetAvatarPreviewUrl } from '../../lib/presetAvatars';
 
 const API = `${getApiUrl()}/jsonapi`;
@@ -202,6 +204,11 @@ function ProfileContent() {
   const [requestsReceived, setRequestsReceived] = useState([]);
   const [acceptedFollowBacks, setAcceptedFollowBacks] = useState([]);
   const [followId, setFollowId] = useState(null);
+  const [pendingDeletePost, setPendingDeletePost] = useState(null);
+  const [deletingPost, setDeletingPost] = useState(false);
+  const [editingPost, setEditingPost] = useState(null);
+  const [editPostText, setEditPostText] = useState('');
+  const [savingPostEdit, setSavingPostEdit] = useState(false);
 
   const API_ENDPOINT = `${API}/profile/profile`;
 
@@ -1205,7 +1212,7 @@ function ProfileContent() {
 
   const handleViewPost = (p) => setViewingPost(p);
 
-  const handleEditPost = async (p) => {
+  const handleEditPost = (p) => {
     const ownerCheck = {
       authorUuid: p.userId || p.authorUuid,
       authorDrupalUid: p.authorDrupalUid || p.uid,
@@ -1215,10 +1222,26 @@ function ProfileContent() {
       toast.error('You can only edit your own posts.');
       return;
     }
-    const next = prompt('Edit post text:', p.text || '');
-    if (next === null) return;
+    setEditingPost(p);
+    setEditPostText(p.text || '');
+  };
+
+  const handleSavePostEdit = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    const p = editingPost;
+    if (!p || savingPostEdit) return;
+    const next = editPostText.trim();
+    if (!next) {
+      toast.error('Post text cannot be empty.');
+      return;
+    }
+    setSavingPostEdit(true);
     const previous = posts;
+    const prevViewing = viewingPost;
     setPosts((prev) => prev.map((x) => (x.id === p.id ? { ...x, text: next } : x)));
+    if (viewingPost?.id === p.id) {
+      setViewingPost((prev) => (prev ? { ...prev, text: next } : prev));
+    }
     try {
       const type = p.type || ((p.images?.length || p.videos?.length) ? 'post--photo' : 'post--post');
       const res = await patchPostText({
@@ -1229,26 +1252,38 @@ function ProfileContent() {
       });
       if (!res.ok) {
         setPosts(previous);
+        if (prevViewing) setViewingPost(prevViewing);
         throw new Error('Could not update post');
       }
+      setEditingPost(null);
       toast.success('Post updated');
     } catch (err) {
       setPosts(previous);
+      if (prevViewing) setViewingPost(prevViewing);
       toast.error(err.message || 'Could not update post');
+    } finally {
+      setSavingPostEdit(false);
     }
   };
 
-  const handleDeletePost = async (p) => {
+  const handleDeletePost = (p) => {
     const ownerCheck = {
       authorUuid: p.userId || p.authorUuid,
       authorDrupalUid: p.authorDrupalUid || p.uid,
       author: p.author,
     };
-    if (!isPostOwner(ownerCheck, sessionUser || { name, uuid: profile?.userUuid, uid: profile?.uid })) {
+    const viewer = sessionUser || { name, uuid: profile?.userUuid, uid: profile?.uid };
+    if (!isPostOwner(ownerCheck, viewer, { allowAdmin: true })) {
       toast.error('You can only delete your own posts.');
       return;
     }
-    if (!confirm('Delete this post?')) return;
+    setPendingDeletePost(p);
+  };
+
+  const confirmDeletePost = async () => {
+    const p = pendingDeletePost;
+    if (!p || deletingPost) return;
+    setDeletingPost(true);
     const previous = posts;
     setPosts((prev) => prev.filter((x) => x.id !== p.id));
     try {
@@ -1262,10 +1297,14 @@ function ProfileContent() {
         setPosts(previous);
         throw new Error('Could not delete post');
       }
+      setPendingDeletePost(null);
+      if (viewingPost?.id === p.id) setViewingPost(null);
       toast.success('Post deleted');
     } catch (err) {
       setPosts(previous);
       toast.error(err.message || 'Could not delete post');
+    } finally {
+      setDeletingPost(false);
     }
   };
 
@@ -2011,7 +2050,7 @@ function ProfileContent() {
                                   <Pencil size={12} />
                                 </button>
                               )}
-                              {isMe && (
+                              {(isMe || isAdminPortalRole(sessionUser?.role, sessionUser?.name)) && (
                                 <button
                                   type="button"
                                   title="Delete"
@@ -2108,8 +2147,113 @@ function ProfileContent() {
                 })}
               </p>
             ) : null}
-            <button type="button" onClick={() => setViewingPost(null)} style={{ ...btnBlue, marginTop: 16 }}>Close</button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {isMe && (
+                  <button
+                    type="button"
+                    onClick={() => handleEditPost(viewingPost)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '8px 14px',
+                      borderRadius: 10,
+                      border: `1px solid ${C.border}`,
+                      background: '#fff',
+                      color: C.heading,
+                      fontWeight: 600,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Pencil size={13} /> Edit
+                  </button>
+                )}
+                {(isMe || isAdminPortalRole(sessionUser?.role, sessionUser?.name)) && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePost(viewingPost)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '8px 14px',
+                      borderRadius: 10,
+                      border: '1px solid #fecaca',
+                      background: '#fff5f5',
+                      color: '#b91c1c',
+                      fontWeight: 600,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Trash2 size={13} /> Delete
+                  </button>
+                )}
+              </div>
+              <button type="button" onClick={() => setViewingPost(null)} style={btnBlue}>Close</button>
+            </div>
           </div>
+        </div>
+      )}
+
+      {editingPost && (
+        <div
+          onClick={() => { if (!savingPostEdit) setEditingPost(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', zIndex: 12000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSavePostEdit}
+            style={{ background: '#fff', borderRadius: 16, maxWidth: 480, width: '100%', padding: 20, boxShadow: '0 20px 45px rgba(15,23,42,0.25)' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: C.heading }}>Edit Post</h3>
+              <button
+                type="button"
+                disabled={savingPostEdit}
+                onClick={() => setEditingPost(null)}
+                aria-label="Close"
+                style={{ background: 'none', border: 'none', color: C.muted, cursor: 'pointer', display: 'flex', padding: 2 }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <MentionInput
+              multiline
+              rows={4}
+              value={editPostText}
+              onChange={(e) => setEditPostText(e.target.value)}
+              placeholder="Update your post text..."
+              style={{
+                width: '100%',
+                borderRadius: 10,
+                border: `1px solid ${C.border}`,
+                padding: '10px 12px',
+                fontSize: 14,
+                fontFamily: 'inherit',
+                boxSizing: 'border-box',
+              }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 14 }}>
+              <button
+                type="button"
+                disabled={savingPostEdit}
+                onClick={() => setEditingPost(null)}
+                style={{ padding: '8px 16px', borderRadius: 8, border: `1px solid ${C.border}`, background: '#fff', color: C.heading, fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingPostEdit || !editPostText.trim()}
+                style={{ ...btnBlue, padding: '8px 18px', fontSize: 13, opacity: (savingPostEdit || !editPostText.trim()) ? 0.6 : 1 }}
+              >
+                {savingPostEdit ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
       {followModal && (() => {
@@ -2294,6 +2438,15 @@ function ProfileContent() {
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingDeletePost)}
+        title="Delete Post?"
+        message="Are you sure you want to delete this post? This action cannot be undone."
+        confirmLabel="Delete"
+        busy={deletingPost}
+        onConfirm={confirmDeletePost}
+        onCancel={() => { if (!deletingPost) setPendingDeletePost(null); }}
+      />
     </AppShell>
   );
 }

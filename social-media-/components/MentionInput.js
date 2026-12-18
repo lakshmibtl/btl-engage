@@ -25,6 +25,7 @@ export default function MentionInput({
   onChange,
   onKeyDown,
   dropdownPlacement = 'bottom',
+  allowedUsers = null,
   wrapperStyle,
   style,
   ...rest
@@ -34,8 +35,10 @@ export default function MentionInput({
   const [activeMention, setActiveMention] = useState(null);
   const [highlightIdx, setHighlightIdx] = useState(0);
 
+  const hasScopedUsers = Array.isArray(allowedUsers);
+
   useEffect(() => {
-    if (!activeMention || users.length > 0) return;
+    if (hasScopedUsers || !activeMention || users.length > 0) return;
     let cancelled = false;
     fetchMentionUsers().then((list) => {
       if (!cancelled && Array.isArray(list)) setUsers(list);
@@ -43,10 +46,26 @@ export default function MentionInput({
     return () => {
       cancelled = true;
     };
-  }, [activeMention, users.length]);
+  }, [hasScopedUsers, activeMention, users.length]);
+
+  const candidateUsers = hasScopedUsers
+    ? allowedUsers
+        .map((u) => {
+          const username = String(u?.username || u?.name || '').trim();
+          const displayName = String(u?.displayName || u?.name || username || '').trim();
+          return {
+            uid: u?.uid ?? null,
+            uuid: String(u?.uuid || u?.userUuid || ''),
+            username,
+            displayName,
+            avatar: u?.avatar || null,
+          };
+        })
+        .filter((u) => u.username)
+    : users;
 
   const suggestions = activeMention
-    ? users
+    ? candidateUsers
         .filter((u) => {
           const q = activeMention.query.toLowerCase();
           if (!q) return true;

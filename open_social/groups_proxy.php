@@ -8,6 +8,8 @@ $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 
 $allowed_origins = [
     'http://172.30.0.190:8889',
+    'http://localhost:8889',
+    'http://127.0.0.1:8889',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
 ];
@@ -108,6 +110,53 @@ $action =
     $_GET['action']
     ?? '';
 
+
+function _groups_resolve_user($uidParam = null, $uuidParam = '', $usernameParam = '') {
+    $storage = \Drupal::entityTypeManager()->getStorage('user');
+    $uidStr = trim((string) $uidParam);
+    $uuidStr = trim((string) $uuidParam);
+    $nameStr = trim((string) $usernameParam);
+
+    if ($uidStr !== '' && is_numeric($uidStr) && (int) $uidStr > 0) {
+        $loaded = $storage->load((int) $uidStr);
+        if ($loaded) {
+            return $loaded;
+        }
+    }
+
+    if ($uuidStr !== '') {
+        $byUuid = $storage->loadByProperties(['uuid' => $uuidStr]);
+        if (!empty($byUuid)) {
+            return reset($byUuid);
+        }
+    }
+
+    if ($nameStr !== '') {
+        $byName = $storage->loadByProperties(['name' => $nameStr]);
+        if (!empty($byName)) {
+            return reset($byName);
+        }
+        $needle = strtolower($nameStr);
+        foreach ($storage->loadMultiple() as $candidate) {
+            if ((int) $candidate->id() <= 0) {
+                continue;
+            }
+            if (
+                strtolower(trim((string) $candidate->getAccountName())) === $needle
+                || strtolower(trim((string) $candidate->getDisplayName())) === $needle
+            ) {
+                return $candidate;
+            }
+        }
+    }
+
+    $current = \Drupal::currentUser();
+    if ($current && $current->isAuthenticated() && (int) $current->id() > 0) {
+        return $storage->load((int) $current->id());
+    }
+
+    return null;
+}
 
 // ======================================================
 // HELPER: IS SECRET GROUP
@@ -501,28 +550,10 @@ try {
 if ($currentUsername !== '') {
 
     try {
-
-        $user_storage =
-            \Drupal::entityTypeManager()
-                ->getStorage('user');
-
-        $uids =
-            $user_storage
-                ->getQuery()
-                ->condition(
-                    'name',
-                    $currentUsername
-                )
-                ->accessCheck(false)
-                ->execute();
-
-        if (!empty($uids)) {
-
-            $currentUid =
-                (int) reset($uids);
-
+        $resolvedCurrent = _groups_resolve_user(null, '', $currentUsername);
+        if ($resolvedCurrent) {
+            $currentUid = (int) $resolvedCurrent->id();
         }
-
     } catch (\Throwable $userError) {
 
         \Drupal::logger('groups')->warning(
@@ -792,6 +823,10 @@ if ($method === 'POST') {
         $input =
             [];
 
+    }
+
+    if ($action === '' && !empty($input['action'])) {
+        $action = trim((string) $input['action']);
     }
 
 
@@ -2536,107 +2571,31 @@ if (
 
 
         // --------------------------------------------
-        // USERNAME
+        // RESOLVE USER (uid / uuid / username / session)
         // --------------------------------------------
 
-        $usernameParam =
+        $usernameParam = trim((string) (
             $_GET['username']
-            ??
-            $input['username']
-            ??
-            '';
+            ?? $input['username']
+            ?? ''
+        ));
+        $uidParam = $_GET['uid'] ?? $input['uid'] ?? null;
+        $uuidParam = trim((string) ($_GET['user_uuid'] ?? $input['user_uuid'] ?? $input['uuid'] ?? ''));
 
-        $usernameParam =
-            trim(
-                (string) $usernameParam
-            );
+        $user = _groups_resolve_user($uidParam, $uuidParam, $usernameParam);
 
-
-        if (
-            $usernameParam === ''
-        ) {
-
-            http_response_code(400);
-
-            echo json_encode([
-                'errors' => [[
-                    'title' =>
-                        'Missing username',
-
-                    'detail' =>
-                        'Username is required.'
-                ]]
-            ]);
-
-            exit;
-        }
-
-
-        // --------------------------------------------
-        // FIND USER
-        // --------------------------------------------
-
-        $user_storage =
-            \Drupal::entityTypeManager()
-                ->getStorage('user');
-
-        $uids =
-            $user_storage
-                ->getQuery()
-                ->condition(
-                    'name',
-                    $usernameParam
-                )
-                ->accessCheck(false)
-                ->execute();
-
-
-        if (
-            empty($uids)
-        ) {
-
+        if (!$user) {
             http_response_code(404);
-
             echo json_encode([
                 'errors' => [[
-                    'title' =>
-                        'User not found',
-
-                    'detail' =>
-                        'Employee could not be found.'
+                    'title' => 'User not found',
+                    'detail' => 'Employee could not be found.'
                 ]]
             ]);
-
             exit;
         }
 
-
-        $uid =
-            (int) reset($uids);
-
-
-        $user =
-            $user_storage->load($uid);
-
-
-        if (
-            !$user
-        ) {
-
-            http_response_code(404);
-
-            echo json_encode([
-                'errors' => [[
-                    'title' =>
-                        'User not found',
-
-                    'detail' =>
-                        'User could not be loaded.'
-                ]]
-            ]);
-
-            exit;
-        }
+        $uid = (int) $user->id();
 
 
         // --------------------------------------------
@@ -2710,68 +2669,65 @@ if (
 
 
         // --------------------------------------------
-        // CHECK MEMBERSHIP
+        // CHECK & REMOVE MEMBERSHIP
         // --------------------------------------------
 
-        $isMember =
-            false;
+        $membership = $group->getMember($user);
+        $isMember = (bool) $membership;
 
-
-        foreach (
-            $group->getMembers()
-            as $member
-        ) {
-
-            $memberUser =
-                $member->getUser();
-
-
-            if (
-                $memberUser &&
-                (int) $memberUser->id()
-                    === $uid
-            ) {
-
-                $isMember =
-                    true;
-
-                break;
+        if (!$isMember) {
+            foreach ($group->getMembers() as $member) {
+                $memberUser = $member->getUser();
+                if ($memberUser && (int) $memberUser->id() === $uid) {
+                    $isMember = true;
+                    break;
+                }
             }
-
         }
 
-
-        if (
-            !$isMember
-        ) {
-
+        if (!$isMember) {
             http_response_code(400);
-
             echo json_encode([
                 'errors' => [[
-                    'title' =>
-                        'Not a member',
-
-                    'detail' =>
-                        'This user is not a member of the community.'
+                    'title' => 'Not a member',
+                    'detail' => 'This user is not a member of the community.'
                 ]]
             ]);
-
             exit;
         }
 
+        $owner = $group->getOwner();
 
-        // --------------------------------------------
-        // REMOVE MEMBER
-        // --------------------------------------------
+        $group->removeMember($user);
 
-        $owner =
-            $group->getOwner();
+        // Also delete any remaining membership / pending join request relationships for this user in the group.
+        try {
+            $relStorage = \Drupal::entityTypeManager()->hasDefinition('group_relationship')
+                ? \Drupal::entityTypeManager()->getStorage('group_relationship')
+                : (\Drupal::entityTypeManager()->hasDefinition('group_content')
+                    ? \Drupal::entityTypeManager()->getStorage('group_content')
+                    : null);
+            if ($relStorage) {
+                $rels = $relStorage->loadByProperties([
+                    'gid' => $group->id(),
+                    'entity_id' => $uid,
+                ]);
+                if (!empty($rels)) {
+                    foreach ($rels as $rel) {
+                        $pluginId = method_exists($rel, 'getPluginId') ? (string) $rel->getPluginId() : '';
+                        if ($pluginId === '' || strpos($pluginId, 'group_membership') === 0) {
+                            $rel->delete();
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $relErr) {
+            // Best-effort cleanup.
+        }
 
-        $group->removeMember(
-            $user
-        );
-
+        $group_storage->resetCache([$group->id()]);
+        $reloadedGroup = $group_storage->load($group->id());
+        $remainingMembers = $reloadedGroup ? count($reloadedGroup->getMembers()) : count($group->getMembers());
 
         // --------------------------------------------
         // RESPONSE
@@ -2789,10 +2745,13 @@ if (
                 $groupUuid,
 
             'username' =>
-                $usernameParam,
+                $usernameParam !== '' ? $usernameParam : (string) $user->getAccountName(),
 
             'group_title' =>
                 (string) $group->label(),
+
+            'memberCount' =>
+                $remainingMembers,
 
             'owner_uid' =>
                 $owner
@@ -2845,6 +2804,196 @@ if (
             ]]
         ]);
 
+        exit;
+    }
+}
+
+// ==================================================
+// REMOVE MEMBER
+// Community owner, group manager, or admin can remove
+// an active member (other than the community owner).
+// ==================================================
+
+if ($action === 'remove_member') {
+
+    try {
+
+        $groupUuid = trim((string) (
+            $_GET['id']
+            ?? $input['id']
+            ?? ''
+        ));
+
+        if ($groupUuid === '') {
+            http_response_code(400);
+            echo json_encode([
+                'errors' => [[
+                    'title' => 'Missing group ID',
+                    'detail' => 'Group UUID is required.',
+                ]],
+            ]);
+            exit;
+        }
+
+        $group_storage = \Drupal::entityTypeManager()->getStorage('group');
+        $user_storage = \Drupal::entityTypeManager()->getStorage('user');
+
+        $groupIds = $group_storage->getQuery()
+            ->condition('uuid', $groupUuid)
+            ->accessCheck(FALSE)
+            ->execute();
+
+        if (empty($groupIds)) {
+            http_response_code(404);
+            echo json_encode([
+                'errors' => [[
+                    'title' => 'Community not found',
+                    'detail' => 'Community could not be found.',
+                ]],
+            ]);
+            exit;
+        }
+
+        $group = $group_storage->load(reset($groupIds));
+        if (!$group) {
+            http_response_code(404);
+            echo json_encode([
+                'errors' => [[
+                    'title' => 'Community not found',
+                    'detail' => 'Community could not be loaded.',
+                ]],
+            ]);
+            exit;
+        }
+
+        $actorUsername = trim((string) ($_GET['actor'] ?? $input['actor'] ?? ''));
+        $actorUid = (int) \Drupal::currentUser()->id();
+        $actorAccountName = (string) \Drupal::currentUser()->getAccountName();
+
+        if ($actorUsername !== '') {
+            $actorUser = _groups_resolve_user(null, '', $actorUsername);
+            if ($actorUser) {
+                $actorUid = (int) $actorUser->id();
+                $actorAccountName = (string) $actorUser->getAccountName();
+            }
+        }
+
+        $isAdmin = in_array(strtolower($actorUsername), ['admin', 'administrator'], TRUE)
+            || in_array(strtolower(trim($actorAccountName)), ['admin', 'administrator'], TRUE);
+
+        if (!$isAdmin && $actorUid !== (int) $group->getOwnerId()) {
+            $actorEntity = $actorUid > 0 ? $user_storage->load($actorUid) : null;
+            $actorMember = $actorEntity ? $group->getMember($actorEntity) : FALSE;
+            $isManager = FALSE;
+            if ($actorMember) {
+                foreach ($actorMember->getRoles() as $role) {
+                    $rid = $role->id();
+                    if (str_ends_with($rid, '-group_manager') || str_ends_with($rid, '-admin')) {
+                        $isManager = TRUE;
+                        break;
+                    }
+                }
+            }
+            if (!$isManager) {
+                http_response_code(403);
+                echo json_encode([
+                    'errors' => [[
+                        'title' => 'Forbidden',
+                        'detail' => 'Only the community owner or admin can remove members.',
+                    ]],
+                ]);
+                exit;
+            }
+        }
+
+        $usernameParam = trim((string) ($_GET['username'] ?? $input['username'] ?? ''));
+        $uidParam = $_GET['uid'] ?? $input['uid'] ?? null;
+        $uuidParam = trim((string) ($_GET['user_uuid'] ?? $input['user_uuid'] ?? $input['uuid'] ?? ''));
+
+        if ($usernameParam === '' && empty($uidParam) && $uuidParam === '') {
+            http_response_code(400);
+            echo json_encode([
+                'errors' => [[
+                    'title' => 'Missing member',
+                    'detail' => 'Target member identifier is required.',
+                ]],
+            ]);
+            exit;
+        }
+
+        $targetUser = _groups_resolve_user($uidParam, $uuidParam, $usernameParam);
+        if (!$targetUser) {
+            http_response_code(404);
+            echo json_encode([
+                'errors' => [[
+                    'title' => 'User not found',
+                    'detail' => 'Member could not be found.',
+                ]],
+            ]);
+            exit;
+        }
+
+        $targetUid = (int) $targetUser->id();
+        if ($targetUid === (int) $group->getOwnerId()) {
+            http_response_code(400);
+            echo json_encode([
+                'errors' => [[
+                    'title' => 'Cannot remove owner',
+                    'detail' => 'The community owner cannot be removed.',
+                ]],
+            ]);
+            exit;
+        }
+
+        $group->removeMember($targetUser);
+
+        try {
+            $relStorage = \Drupal::entityTypeManager()->hasDefinition('group_relationship')
+                ? \Drupal::entityTypeManager()->getStorage('group_relationship')
+                : (\Drupal::entityTypeManager()->hasDefinition('group_content')
+                    ? \Drupal::entityTypeManager()->getStorage('group_content')
+                    : null);
+            if ($relStorage) {
+                $rels = $relStorage->loadByProperties([
+                    'gid' => $group->id(),
+                    'entity_id' => $targetUid,
+                ]);
+                if (!empty($rels)) {
+                    foreach ($rels as $rel) {
+                        $pluginId = method_exists($rel, 'getPluginId') ? (string) $rel->getPluginId() : '';
+                        if ($pluginId === '' || strpos($pluginId, 'group_membership') === 0) {
+                            $rel->delete();
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $relErr) {
+            // Best-effort cleanup.
+        }
+
+        $group_storage->resetCache([$group->id()]);
+        $reloadedGroup = $group_storage->load($group->id());
+        $remainingMembers = $reloadedGroup ? count($reloadedGroup->getMembers()) : count($group->getMembers());
+
+        echo json_encode([
+            'success' => TRUE,
+            'removed' => TRUE,
+            'id' => $groupUuid,
+            'user_uuid' => $targetUser->uuid(),
+            'username' => (string) $targetUser->getAccountName(),
+            'memberCount' => $remainingMembers,
+            'message' => 'Member removed from community.',
+        ]);
+        exit;
+
+    } catch (\Throwable $e) {
+        http_response_code(500);
+        echo json_encode([
+            'errors' => [[
+                'title' => 'Remove Member Error',
+                'detail' => $e->getMessage(),
+            ]],
+        ]);
         exit;
     }
 }

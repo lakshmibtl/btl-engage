@@ -7,7 +7,7 @@ import { ThumbsUp, Image as ImageIcon, Send, Users, Trash2, Globe, Lock, LockOpe
 import useResponsive from '../../../lib/useResponsive';
 import { C, S, P } from '../../../lib/theme';
 import { getApiUrl } from '../../../lib/config';
-import { fetchCurrentSessionUser } from '../../../lib/session';
+import { fetchCurrentSessionUser, avatarProxyUrl } from '../../../lib/session';
 import { isAdminPortalRole } from '../../../lib/authRole';
 import { sendNotification, resolveGroupOwnerRecipient, isSameNotificationUser } from '../../../lib/notifications';
 import { notifyMentionedUsers, renderMentionText } from '../../../lib/mentions';
@@ -19,9 +19,10 @@ import {
   isVideoFile,
   uploadPostBinary,
 } from '../../../lib/postMedia';
-import { isPostOwner, patchPostText, deletePostEntity } from '../../../lib/postCrud';
+import { isPostOwner, isCommentOwner, patchPostText, deletePostEntity, deleteCommentEntity, removeCommentTreeFromList } from '../../../lib/postCrud';
 import MediaUploadModal from '../../../components/MediaUploadModal';
 import PostLikesModal from '../../../components/PostLikesModal';
+import ConfirmDialog from '../../../components/ConfirmDialog';
 
 // getApiUrl() resolved per request
 
@@ -184,6 +185,10 @@ export default function CommunityPage({ params }) {
   const [availableUsers, setAvailableUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [addingMember, setAddingMember] = useState(false);
+  const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [leavingGroup, setLeavingGroup] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [deletingContent, setDeletingContent] = useState(false);
 
   useEffect(() => {
     async function loadCommunity() {
@@ -224,6 +229,13 @@ export default function CommunityPage({ params }) {
     if (!groupInfo || !sessionUser) return;
     fetchMembersData(groupInfo.groupType || 'flexible_group', id, sessionUser);
   }, [groupInfo, sessionUser, id]);
+
+  useEffect(() => {
+    if (!showMembersModal || !canManageMembers) return;
+    if (availableUsers.length === 0 && !usersLoading) {
+      fetchAvailableUsers();
+    }
+  }, [showMembersModal, isAdmin, groupInfo, sessionUser]);
 
   // Block normal users from opening a Closed Group
   useEffect(() => {
@@ -304,18 +316,25 @@ export default function CommunityPage({ params }) {
         const localUsers = {};
         (json.included || []).forEach(inc => {
           if (inc.type === 'user--user') {
-            localUsers[inc.id] = inc.attributes?.display_name || inc.attributes?.name || '';
+            localUsers[inc.id] = {
+              name: inc.attributes?.display_name || inc.attributes?.name || '',
+              username: inc.attributes?.name || '',
+              uid: inc.attributes?.drupal_internal__uid ?? inc.attributes?.drupal_internal_uid ?? null,
+            };
           }
         });
         (json.data || []).forEach(m => {
           const rel = m.relationships?.entity_id?.data;
           const userUuid = rel?.id || '';
           const membershipId = m.id || '';
-          const name = localUsers[userUuid] || m.attributes?.field_member_name || m.attributes?.name;
+          const incUser = localUsers[userUuid] || {};
+          const name = incUser.name || m.attributes?.field_member_name || m.attributes?.name;
           if (!name && !membershipId) return;
           members.push({
             id: membershipId,
             userUuid,
+            uid: incUser.uid ?? rel?.meta?.drupal_internal__target_id ?? null,
+            username: incUser.username || '',
             name: (name || 'Unnamed Member').trim(),
             role: 'Member',
           });
@@ -704,21 +723,23 @@ export default function CommunityPage({ params }) {
   }
 
   // Leave/Exit the group for the currently logged-in user only
-  async function leaveCommunity() {
+  function leaveCommunity() {
     if (!sessionUser) {
       showToast('Please log in first.');
       return;
     }
-
-    const meName = (sessionUser.name || '').trim();
-    if (!meName) {
+    const meName = (sessionUser.name || sessionUser.username || '').trim();
+    if (!meName && !sessionUser.uid && !sessionUser.uuid) {
       showToast('Could not identify current user.');
       return;
     }
+    setShowLeaveConfirm(true);
+  }
 
-    const confirmed = window.confirm('Leave this community? You can rejoin after 24 hours.');
-    if (!confirmed) return;
-
+  async function confirmLeaveCommunity() {
+    if (!sessionUser || leavingGroup) return;
+    const meName = (sessionUser.username || sessionUser.name || '').trim();
+    setLeavingGroup(true);
     try {
       const csrfToken = await getCsrfToken();
       const url =
@@ -738,6 +759,8 @@ export default function CommunityPage({ params }) {
           action: 'leave_group',
           id,
           username: meName,
+          uid: sessionUser.uid ?? null,
+          user_uuid: sessionUser.uuid || '',
         }),
       });
 
@@ -745,7 +768,7 @@ export default function CommunityPage({ params }) {
       let result = null;
       try { result = JSON.parse(text); } catch (e) { /* */ }
 
-      if (res.ok) {
+      if (res.ok && (result?.left === true || result?.success === true)) {
         const groupTitle = result?.group_title || groupInfo?.attributes?.label || 'the community';
         const actorLabel = sessionUser?.name || sessionUser?.username || meName || 'A member';
         const ownerRecipient = await resolveGroupOwnerRecipient(groupInfo, result);
@@ -765,11 +788,12 @@ export default function CommunityPage({ params }) {
             String(m.name || '').trim().toLowerCase() !== meName.toLowerCase()
           )
         );
-        setMemberCount(prev => Math.max(0, prev - 1));
+        setMemberCount(prev => (typeof result?.memberCount === 'number' ? result.memberCount : Math.max(0, prev - 1)));
         persistRejoin(id);
         if (isSecretCommunity(groupInfo)) {
           setPosts([]);
         }
+        setShowLeaveConfirm(false);
         showToast('You left the community.');
       } else {
         const detail =
@@ -781,6 +805,8 @@ export default function CommunityPage({ params }) {
     } catch (err) {
       console.error('Leave community error:', err);
       showToast('Could not leave the community.');
+    } finally {
+      setLeavingGroup(false);
     }
   }
 
@@ -992,9 +1018,12 @@ export default function CommunityPage({ params }) {
         const comments = (json.data || []).map(comment => {
           const uid = comment.relationships?.uid?.data?.id;
           const authorName = uid ? localUsers[uid] : 'Community Member';
+          const authorDrupalUid = comment.relationships?.uid?.data?.meta?.drupal_internal__target_id ?? null;
           return {
             ...comment,
             authorName,
+            authorUuid: uid || null,
+            authorDrupalUid,
             parentId: comment.relationships?.pid?.data?.id || null,
           };
         });
@@ -1042,6 +1071,7 @@ export default function CommunityPage({ params }) {
           actorName: sessionUser?.name || sessionUser?.username,
           actorUid: sessionUser?.uid,
           contextLabel: `a comment in ${groupInfo?.attributes?.label || 'community'}`,
+          allowedUsers: communityMentionUsers,
         });
         fetchCommentsForPost(postId);
       } else {
@@ -1062,17 +1092,32 @@ export default function CommunityPage({ params }) {
           <div style={{ background: depth > 0 ? '#f3f0ff' : '#faf8ff', padding: '10px 14px', borderRadius: '16px', fontSize: '14px', color: '#334155', flex: 1, borderLeft: depth > 0 ? `3px solid ${C.primarySoft}` : 'none' }}>
             <span style={{ fontWeight: 'bold', display: 'block', marginBottom: '2px', color: C.heading }}>{author}</span>
             {renderContentWithTags(cText)}
-            <button
-              type="button"
-              onClick={() => setReplyTo({ postId, commentId: comment.id, author })}
-              style={{
-                marginTop: '6px', background: 'none', border: 'none', padding: 0,
-                color: C.primary, fontSize: '12px', fontWeight: 700, cursor: 'pointer',
-                display: 'inline-flex', alignItems: 'center', gap: '4px'
-              }}
-            >
-              <CornerDownRight size={12} /> Reply
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '6px' }}>
+              <button
+                type="button"
+                onClick={() => setReplyTo({ postId, commentId: comment.id, author })}
+                style={{
+                  background: 'none', border: 'none', padding: 0,
+                  color: C.primary, fontSize: '12px', fontWeight: 700, cursor: 'pointer',
+                  display: 'inline-flex', alignItems: 'center', gap: '4px'
+                }}
+              >
+                <CornerDownRight size={12} /> Reply
+              </button>
+              {isCommentOwner(comment, sessionUser, { allowAdmin: true }) && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCommunityComment(postId, comment)}
+                  style={{
+                    background: 'none', border: 'none', padding: 0,
+                    color: '#dc2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
+                    display: 'inline-flex', alignItems: 'center', gap: '4px'
+                  }}
+                >
+                  <Trash2 size={12} /> Delete
+                </button>
+              )}
+            </div>
           </div>
         </div>
         {(comment.replies || []).length > 0 && (
@@ -1201,6 +1246,7 @@ export default function CommunityPage({ params }) {
           actorName: sessionUser?.name || sessionUser?.username,
           actorUid: sessionUser?.uid,
           contextLabel: groupInfo?.attributes?.label || 'a community post',
+          allowedUsers: communityMentionUsers,
         });
         setPostText('');
         setSelectedFiles([]);
@@ -1266,29 +1312,164 @@ export default function CommunityPage({ params }) {
     }
   }
 
-  async function handleDeleteCommunityPost(post) {
-    if (!isPostOwner(post, sessionUser)) {
+  function handleDeleteCommunityPost(post) {
+    if (!isPostOwner(post, sessionUser, { allowAdmin: true })) {
       showToast('You can only delete your own posts.');
       return;
     }
-    if (!confirm('Delete this post?')) return;
-    const previous = posts;
-    setPosts((prev) => prev.filter((p) => p.id !== post.id));
+    setPendingDelete({ kind: 'post', post });
+  }
+
+  function handleDeleteCommunityComment(postId, comment) {
+    if (!isCommentOwner(comment, sessionUser, { allowAdmin: true })) {
+      showToast('You can only delete your own comments.');
+      return;
+    }
+    setPendingDelete({ kind: 'comment', postId, comment });
+  }
+
+  function isGroupOwnerMember(member) {
+    if (!member || !groupInfo) return false;
+    if (member.uid != null && groupInfo.ownerUid != null && String(member.uid) === String(groupInfo.ownerUid)) return true;
+    const mUuid = String(member.userUuid || '').trim().toLowerCase();
+    const oUuid = String(groupInfo.ownerUuid || '').trim().toLowerCase();
+    if (mUuid && oUuid && mUuid === oUuid) return true;
+    const mNames = [member.username, member.name].filter(Boolean).map((v) => String(v).trim().toLowerCase());
+    const oNames = [groupInfo.ownerAccountName, groupInfo.ownerName].filter(Boolean).map((v) => String(v).trim().toLowerCase());
+    return mNames.some((n) => oNames.includes(n));
+  }
+
+  function handleRemoveCommunityMember(member) {
+    if (!canManageMembers || !member) return;
+    if (isGroupOwnerMember(member)) {
+      showToast('Community owner cannot be removed.');
+      return;
+    }
+    setPendingDelete({ kind: 'member', member });
+  }
+
+  async function confirmPendingCommunityDelete() {
+    if (!pendingDelete || deletingContent) return;
+    setDeletingContent(true);
+
+    if (pendingDelete.kind === 'member') {
+      const member = pendingDelete.member;
+      const targetUsername = member.username || member.name || '';
+      try {
+        let res = await fetch(`${getApiUrl()}/groups_proxy.php?action=remove_member`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            id,
+            user_uuid: member.userUuid || '',
+            uid: member.uid ?? null,
+            username: targetUsername,
+            actor: sessionUser?.username || sessionUser?.name || '',
+          }),
+        });
+        let result = await res.json().catch(() => ({}));
+        const errDetail = String(result?.errors?.[0]?.detail || '');
+        if (!res.ok && /unknown\s+post\s+action/i.test(errDetail)) {
+          res = await fetch(
+            `${getApiUrl()}/groups_proxy.php?action=leave_group&id=${encodeURIComponent(id)}&username=${encodeURIComponent(targetUsername)}`,
+            {
+              method: 'POST',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({
+                action: 'leave_group',
+                id,
+                user_uuid: member.userUuid || '',
+                uid: member.uid ?? null,
+                username: targetUsername,
+              }),
+            }
+          );
+          result = await res.json().catch(() => ({}));
+        }
+        if (!res.ok) {
+          showToast(result?.errors?.[0]?.detail || result?.errors?.[0]?.title || 'Could not remove member.');
+          return;
+        }
+        setActiveMembers((prev) =>
+          prev.filter(
+            (m) =>
+              m.id !== member.id &&
+              (!member.userUuid || String(m.userUuid || '').toLowerCase() !== String(member.userUuid).toLowerCase())
+          )
+        );
+        if (typeof result.memberCount === 'number') {
+          setMemberCount(result.memberCount);
+        } else {
+          setMemberCount((prev) => Math.max(0, prev - 1));
+        }
+        setPendingDelete(null);
+        showToast(`Removed ${member.name} from the community.`);
+        const recipient = member.uid || member.username || member.name || '';
+        if (recipient && String(member.uid || '') !== String(sessionUser?.uid || '')) {
+          const groupTitle = groupInfo?.attributes?.label || 'the community';
+          sendNotification('group_member_removed', `You were removed from the community "${groupTitle}"`, recipient);
+        }
+        await fetchMembersData(groupInfo?.groupType || 'flexible_group', id, sessionUser);
+      } catch (err) {
+        showToast(err.message || 'Could not remove member.');
+      } finally {
+        setDeletingContent(false);
+      }
+      return;
+    }
+
+    if (pendingDelete.kind === 'post') {
+      const post = pendingDelete.post;
+      const previous = posts;
+      setPosts((prev) => prev.filter((p) => p.id !== post.id));
+      try {
+        const res = await deletePostEntity({
+          apiBase: getApiUrl(),
+          id: post.id,
+          type: post.type || 'post--post',
+        });
+        if (!res.ok && res.status !== 204) {
+          setPosts(previous);
+          showToast('Could not delete post.');
+          return;
+        }
+        setPendingDelete(null);
+        showToast('Post deleted');
+      } catch (err) {
+        setPosts(previous);
+        showToast(err.message || 'Could not delete post.');
+      } finally {
+        setDeletingContent(false);
+      }
+      return;
+    }
+
+    const { postId, comment } = pendingDelete;
+    const previousComments = commentsMap[postId] || [];
+    setCommentsMap((prev) => ({
+      ...prev,
+      [postId]: removeCommentTreeFromList(prev[postId] || [], comment.id),
+    }));
     try {
-      const res = await deletePostEntity({
+      const res = await deleteCommentEntity({
         apiBase: getApiUrl(),
-        id: post.id,
-        type: post.type || 'post--post',
+        id: comment.id,
+        bundle: 'post_comment',
       });
       if (!res.ok && res.status !== 204) {
-        setPosts(previous);
-        showToast('Could not delete post.');
+        setCommentsMap((prev) => ({ ...prev, [postId]: previousComments }));
+        showToast('Could not delete comment.');
         return;
       }
-      showToast('Post deleted');
+      setPendingDelete(null);
+      showToast('Comment deleted');
     } catch (err) {
-      setPosts(previous);
-      showToast(err.message || 'Could not delete post.');
+      setCommentsMap((prev) => ({ ...prev, [postId]: previousComments }));
+      showToast(err.message || 'Could not delete comment.');
+    } finally {
+      setDeletingContent(false);
     }
   }
 
@@ -1380,6 +1561,16 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
   const secretCommunity = isSecretCommunity(groupInfo);
   const canViewPosts = !secretCommunity || isCurrentUserMember || isAdmin;
   const canPost = isCurrentUserMember || isOwner || isAdmin;
+
+  const communityMentionUsers = activeMembers
+    .map((m) => ({
+      uid: m.uid ?? null,
+      uuid: m.userUuid || m.id || '',
+      username: String(m.username || m.name || '').trim(),
+      displayName: String(m.name || m.username || '').trim(),
+      avatar: m.uid ? avatarProxyUrl({ uid: m.uid }) : null,
+    }))
+    .filter((u) => u.username);
 
   return (
     <AppShell>
@@ -1519,6 +1710,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                     multiline
                     className="light-input"
                     style={G.textarea}
+                    allowedUsers={communityMentionUsers}
                     placeholder="Share an update, ask a question, or post a discussion... (@ to mention)"
                     value={postText}
                     onChange={(e) => setPostText(e.target.value)}
@@ -1634,39 +1826,47 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                             <div style={G.postTime}>Just now · Anyone</div>
                           </div>
                         </div>
-                        {isPostOwner(post, sessionUser) && editPostId !== post.id && (
+                        {isPostOwner(post, sessionUser, { allowAdmin: true }) && editPostId !== post.id && (
                           <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                            {isPostOwner(post, sessionUser) && (
+                              <button
+                                type="button"
+                                title="Edit post"
+                                aria-label="Edit post"
+                                onClick={() => {
+                                  setEditPostId(post.id);
+                                  setEditPostText(content);
+                                }}
+                                style={{
+                                  border: `1px solid ${C.border || '#e2e8f0'}`,
+                                  background: '#fff',
+                                  color: C.muted || '#64748b',
+                                  borderRadius: 8,
+                                  padding: '6px 8px',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <Pencil size={14} />
+                              </button>
+                            )}
                             <button
                               type="button"
-                              title="Edit"
-                              onClick={() => {
-                                setEditPostId(post.id);
-                                setEditPostText(content);
-                              }}
-                              style={{
-                                border: `1px solid ${C.border || '#e2e8f0'}`,
-                                background: '#fff',
-                                color: C.muted || '#64748b',
-                                borderRadius: 8,
-                                padding: '6px 8px',
-                                cursor: 'pointer',
-                                display: 'flex',
-                              }}
-                            >
-                              <Pencil size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              title="Delete"
+                              title="Delete post"
+                              aria-label="Delete post"
                               onClick={() => handleDeleteCommunityPost(post)}
                               style={{
-                                border: `1px solid ${C.border || '#e2e8f0'}`,
-                                background: '#fff',
+                                border: '1px solid #fecaca',
+                                background: '#fff5f5',
                                 color: '#b91c1c',
                                 borderRadius: 8,
                                 padding: '6px 8px',
                                 cursor: 'pointer',
-                                display: 'flex',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
                               }}
                             >
                               <Trash2 size={14} />
@@ -1680,6 +1880,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                         <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                           <MentionInput
                             multiline
+                            allowedUsers={communityMentionUsers}
                             value={editPostText}
                             onChange={(e) => setEditPostText(e.target.value)}
                             style={{
@@ -1857,6 +2058,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                             type="text"
                             className="light-input"
                             dropdownPlacement="top"
+                            allowedUsers={communityMentionUsers}
                             placeholder={replyTo?.postId === post.id ? `Reply to ${replyTo.author}...` : 'Write a comment... (@ to mention)'}
                             style={G.commentInput}
                             value={commentTexts[post.id] || ''}
@@ -1897,7 +2099,15 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                 </div>
               </div>
 
-              <button className="btn-action-light" style={G.viewAllBtn} onClick={() => { fetchMembersData(groupInfo?.groupType || 'flexible_group', id, sessionUser); setShowMembersModal(true); }}>
+              <button
+                className="btn-action-light"
+                style={G.viewAllBtn}
+                onClick={() => {
+                  fetchMembersData(groupInfo?.groupType || 'flexible_group', id, sessionUser);
+                  if (canManageMembers) fetchAvailableUsers();
+                  setShowMembersModal(true);
+                }}
+              >
                 <Users size={16} /> View all members
               </button>
 
@@ -1921,13 +2131,13 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
         {/* Manage Members Modal */}
         {showMembersModal && (
           <div style={G.modalOverlay} onClick={() => setShowMembersModal(false)}>
-            <div style={G.modalCard} onClick={e => e.stopPropagation()}>
+            <div style={{ ...G.modalCard, maxHeight: '88vh', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
               <div style={G.modalHeader}>
                 <h2 style={{ margin: 0, fontSize: '20px', color: C.heading }}>{canManageMembers ? 'Manage Members' : 'View Members'}</h2>
                 <button style={G.closeBtn} onClick={() => setShowMembersModal(false)}><X size={16} /></button>
               </div>
 
-              <div style={{ padding: '24px' }}>
+              <div style={{ padding: '24px', overflowY: 'auto' }}>
                 {canManageMembers && (
                   <>
                 <h3 style={{ fontSize: '16px', color: '#334155', borderBottom: `1px solid ${C.border}`, paddingBottom: '8px', marginBottom: '16px' }}>
@@ -2074,20 +2284,86 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                   Active Members ({activeMembers.length})
                 </h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  {activeMembers.map(m => (
-                    <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px', background: '#fff', borderRadius: '12px', border: `1px solid ${C.border}` }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <div style={{ ...G.userMiniAvatarSmall, backgroundColor: C.primary, color: '#fff' }}>
-                          {m.name.charAt(0).toUpperCase()}
+                  {activeMembers.map(m => {
+                    const isOwnerRow = isGroupOwnerMember(m);
+                    return (
+                      <div key={m.id || m.userUuid || m.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px', background: '#fff', borderRadius: '12px', border: `1px solid ${C.border}`, gap: '10px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                          <div style={{ ...G.userMiniAvatarSmall, backgroundColor: C.primary, color: '#fff' }}>
+                            {m.name.charAt(0).toUpperCase()}
+                          </div>
+                          <span style={{ fontWeight: '600', color: C.heading, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
                         </div>
-                        <span style={{ fontWeight: '600', color: C.heading }}>{m.name}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                          <span style={{ fontSize: '12px', color: isOwnerRow ? '#5b21b6' : C.muted, fontWeight: '600', background: '#f0ebff', padding: '4px 8px', borderRadius: '6px' }}>
+                            {isOwnerRow ? 'Owner' : m.role}
+                          </span>
+                          {canManageMembers && !isOwnerRow && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveCommunityMember(m)}
+                              style={{
+                                border: '1px solid #fecaca',
+                                background: '#fff5f5',
+                                color: '#b91c1c',
+                                borderRadius: '8px',
+                                padding: '5px 10px',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                              }}
+                            >
+                              <Trash2 size={12} /> Remove
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <span style={{ fontSize: '12px', color: C.muted, fontWeight: '500', background: '#f0ebff', padding: '4px 8px', borderRadius: '6px' }}>
-                        {m.role}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Styled Exit Group Confirmation Modal */}
+        {showLeaveConfirm && (
+          <div style={G.modalOverlay} onClick={() => { if (!leavingGroup) setShowLeaveConfirm(false); }}>
+            <div style={{ ...G.modalCard, padding: '24px' }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: C.heading }}>Exit Community?</h3>
+                <button
+                  type="button"
+                  disabled={leavingGroup}
+                  onClick={() => setShowLeaveConfirm(false)}
+                  style={G.closeBtn}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <p style={{ margin: '0 0 20px', fontSize: '14px', color: C.muted, lineHeight: 1.5 }}>
+                Leave <strong>&ldquo;{groupName}&rdquo;</strong>? You can rejoin after 24 hours.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  disabled={leavingGroup}
+                  onClick={() => setShowLeaveConfirm(false)}
+                  style={{ padding: '8px 16px', borderRadius: '8px', border: `1px solid ${C.border}`, background: '#fff', color: C.heading, fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={leavingGroup}
+                  onClick={confirmLeaveCommunity}
+                  style={{ padding: '8px 18px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#fff', fontSize: '13px', fontWeight: 700, cursor: leavingGroup ? 'wait' : 'pointer', opacity: leavingGroup ? 0.7 : 1 }}
+                >
+                  {leavingGroup ? 'Exiting...' : 'Exit Group'}
+                </button>
               </div>
             </div>
           </div>
@@ -2098,6 +2374,27 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
         onClose={() => setLikesModal(null)}
         likers={likesModal?.likers || []}
         totalCount={likesModal?.totalCount || 0}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title={
+          pendingDelete?.kind === 'member'
+            ? 'Remove Member?'
+            : pendingDelete?.kind === 'comment'
+              ? 'Delete Comment?'
+              : 'Delete Post?'
+        }
+        message={
+          pendingDelete?.kind === 'member'
+            ? `Remove ${pendingDelete?.member?.name || 'this member'} from "${groupName}"? They will no longer be a member.`
+            : pendingDelete?.kind === 'comment'
+              ? 'Are you sure you want to delete this comment?'
+              : 'Are you sure you want to delete this post? This action cannot be undone.'
+        }
+        confirmLabel={pendingDelete?.kind === 'member' ? 'Remove' : 'Delete'}
+        busy={deletingContent}
+        onConfirm={confirmPendingCommunityDelete}
+        onCancel={() => { if (!deletingContent) setPendingDelete(null); }}
       />
     </AppShell>
   );

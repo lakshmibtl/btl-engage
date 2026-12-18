@@ -27,6 +27,7 @@ import { fetchCurrentSessionUser } from '../../lib/session';
 import { notifyFollowers } from '../../lib/notifications';
 import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
+import ConfirmDialog from '../../components/ConfirmDialog';
 
 /** Build Drupal datetime value from date (YYYY-MM-DD) + time (HH:mm). */
 function eventDateTimeValue(dateStr, timeStr, fallbackTime = '09:00') {
@@ -156,31 +157,37 @@ const monthNames = [
   'DEC'
 ];
 
+/** Normalize time strings like "09:30:00" or "9:30" into "HH:MM". */
+function normalizeTimeHm(t) {
+  const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return '';
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
 /** Compute human-readable duration from start/end date + time values, or null if incomplete/invalid. */
 function calculateEventDuration(startDate, endDate, startTime, endTime) {
-  if (!startTime || !endTime) return null;
-  const parseTime = (t) => {
-    const parts = String(t).split(':');
-    if (parts.length < 2) return null;
-    const h = Number(parts[0]);
-    const m = Number(parts[1]);
-    if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  const sHm = normalizeTimeHm(startTime);
+  const eHm = normalizeTimeHm(endTime);
+  if (!sHm || !eHm) return null;
+
+  const parseMins = (hm) => {
+    const [h, m] = hm.split(':').map(Number);
     return h * 60 + m;
   };
 
   let diffMins = null;
-  if (startDate && endDate) {
-    const startMs = new Date(`${startDate}T${startTime}:00`).getTime();
-    const endMs = new Date(`${endDate}T${endTime}:00`).getTime();
+  const effEndDate = endDate || startDate;
+  if (startDate && effEndDate) {
+    const startMs = new Date(`${startDate}T${sHm}:00`).getTime();
+    const endMs = new Date(`${effEndDate}T${eHm}:00`).getTime();
     if (!Number.isNaN(startMs) && !Number.isNaN(endMs)) {
       diffMins = Math.round((endMs - startMs) / 60000);
     }
   } else {
-    const sMins = parseTime(startTime);
-    const eMins = parseTime(endTime);
-    if (sMins !== null && eMins !== null) {
-      diffMins = eMins - sMins;
-    }
+    diffMins = parseMins(eHm) - parseMins(sHm);
   }
 
   if (diffMins === null || diffMins <= 0) return '';
@@ -195,6 +202,24 @@ function calculateEventDuration(startDate, endDate, startTime, endTime) {
   if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hr' : 'hrs'}`);
   if (mins > 0) parts.push(`${mins} ${mins === 1 ? 'min' : 'mins'}`);
   return parts.join(' ');
+}
+
+/** Suggest a default end time (+1 hr within the same day) when start time is picked first. */
+function suggestDefaultEndTime(startTime) {
+  const sHm = normalizeTimeHm(startTime);
+  if (!sHm) return '';
+  const [h, m] = sHm.split(':').map(Number);
+  const nextMins = Math.min(h * 60 + m + 60, 23 * 60 + 59);
+  if (nextMins <= h * 60 + m) return '';
+  return `${String(Math.floor(nextMins / 60)).padStart(2, '0')}:${String(nextMins % 60).padStart(2, '0')}`;
+}
+
+/** Return an inline hint when both times are filled but end is not after start. */
+function getInvalidDurationHint(startDate, endDate, startTime, endTime) {
+  if (!normalizeTimeHm(startTime) || !normalizeTimeHm(endTime)) return '';
+  return calculateEventDuration(startDate, endDate, startTime, endTime) === ''
+    ? 'End time is before start time (check AM/PM or End date).'
+    : '';
 }
 
 /** Open native browser date/time picker when clicking anywhere on the input. */
@@ -365,9 +390,33 @@ export default function EventsPage() {
 
 
   const [
+    editTag,
+    setEditTag
+  ] = useState('');
+
+
+  const [deleteConfirmEvent, setDeleteConfirmEvent] = useState(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+
+  const [
     editSaving,
     setEditSaving
   ] = useState(false);
+
+  const DEFAULT_EVENT_DEPARTMENTS = [
+    'All Departments',
+    'HR',
+    'Software / IT',
+    'Engineering',
+    'Operations',
+    'Finance & Accounts',
+    'Sales',
+    'Marketing',
+    'Management',
+  ];
+
+  const [departmentOptions, setDepartmentOptions] = useState(DEFAULT_EVENT_DEPARTMENTS);
 
 
   const [
@@ -449,6 +498,22 @@ const [
     newImage,
     setNewImage
   ] = useState('');
+
+  /** Auto-compute Create and Edit durations whenever date or time values change. */
+  useEffect(() => {
+    const computed = calculateEventDuration(newDate, newEndDate, newTime, newEndTime);
+    if (computed !== null) {
+      setNewDuration(computed);
+    }
+  }, [newDate, newEndDate, newTime, newEndTime]);
+
+  useEffect(() => {
+    if (!editingEvent) return;
+    const computed = calculateEventDuration(editDate, editEndDate, editTime, editEndTime);
+    if (computed !== null) {
+      setEditDuration(computed);
+    }
+  }, [editingEvent, editDate, editEndDate, editTime, editEndTime]);
 
   /** Clear all create-event form fields back to defaults. */
   const resetCreateForm = () => {
@@ -576,6 +641,33 @@ const [
 
       });
 
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/hrms-employees', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !Array.isArray(json?.data)) return;
+        const seen = new Map();
+        DEFAULT_EVENT_DEPARTMENTS.forEach((dept) => {
+          seen.set(dept.toLowerCase(), dept);
+        });
+        json.data.forEach((emp) => {
+          const dept = String(emp?.department || '').trim();
+          if (dept && !seen.has(dept.toLowerCase())) {
+            seen.set(dept.toLowerCase(), dept);
+          }
+        });
+        const rest = Array.from(seen.values())
+          .filter((d) => d.toLowerCase() !== 'all departments')
+          .sort((a, b) => a.localeCompare(b));
+        setDepartmentOptions(['All Departments', ...rest]);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -882,6 +974,7 @@ const [
                 duration:
                   attrs.field_duration ||
                   item.duration ||
+                  calculateEventDuration(fullDate, endDate, time || startTimeHm, endTimeHm) ||
                   '',
 
                 time:
@@ -1304,6 +1397,7 @@ const [
                 newTime || '09:00',
 
               field_duration:
+                calculateEventDuration(startDate, endDate, newTime, newEndTime) ||
                 newDuration,
 
               field_organizer:
@@ -1507,6 +1601,12 @@ const [
         ''
       );
 
+
+      setEditTag(
+        eventObj.tag ||
+        ''
+      );
+
     };
 
 
@@ -1610,13 +1710,18 @@ const [
                 '09:00',
 
               field_duration:
+                calculateEventDuration(startDate, endDate, editTime, editEndTime) ||
                 editDuration ||
                 editingEvent.duration,
 
               field_organizer:
                 (editOrganizer || '')
                   .trim() ||
-                currentUser.name
+                currentUser.name,
+
+              field_tag:
+                (editTag || '')
+                  .trim()
 
             }
 
@@ -1744,105 +1849,61 @@ const [
   // DELETE EVENT
   // ====================================================
 
-  const handleDeleteEvent =
-    async (uuid) => {
+  const handleDeleteEvent = (uuid) => {
+    if (!uuid) return;
+    const matched = events.find((e) => e.id === uuid || e.uuid === uuid);
+    setDeleteConfirmEvent({
+      id: uuid,
+      title: matched?.title || 'this scheduled event',
+    });
+  };
 
-      if (
-        !confirm(
-          'Are you sure you want to delete this scheduled event?'
-        )
-      ) {
-        return;
-      }
+  const confirmDeleteEvent = async () => {
+    const target = deleteConfirmEvent;
+    if (!target?.id || deleteBusy) return;
+    const uuid = target.id;
+    const evtTitle = target.title || uuid;
 
-
-      const evtTitle =
-        events.find(
-          (e) =>
-            e.id === uuid ||
-            e.uuid === uuid
-        )?.title ||
-        uuid;
-
-
-      try {
-
-        const res =
-          await fetch(
-            `${API_ENDPOINT}?id=${encodeURIComponent(
-              uuid
-            )}`,
-            {
-              method:
-                'DELETE',
-
-              credentials:
-                'include',
-
-              headers: {
-                Accept:
-                  'application/json'
-              }
-
-            }
-          );
-
-
-        if (
-          !res.ok &&
-          res.status !== 204
-        ) {
-
-          const json =
-            await res
-              .json()
-              .catch(
-                () => null
-              );
-
-
-          throw new Error(
-            apiErrorMessage(
-              json,
-              json?.message ||
-              json?.error ||
-              `Delete failed (${res.status})`
-            )
-          );
-
+    setDeleteBusy(true);
+    try {
+      const res = await fetch(
+        `${API_ENDPOINT}?id=${encodeURIComponent(uuid)}`,
+        {
+          method: 'DELETE',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: {
+            Accept: 'application/json',
+          },
         }
+      );
 
-
-        toast.success(
-          'Event deleted'
+      if (!res.ok && res.status !== 204) {
+        const json = await res.json().catch(() => null);
+        throw new Error(
+          apiErrorMessage(
+            json,
+            json?.message || json?.error || `Delete failed (${res.status})`
+          )
         );
-
-
-        recordActivityLog(
-          `Event deleted: "${evtTitle}"`
-        );
-
-
-        await fetchEventsFromAPI();
-
       }
 
-      catch (err) {
-
-        console.error(
-          'Delete event error:',
-          err
-        );
-
-
-        toast.error(
-          err.message ||
-          'Could not delete event'
-        );
-
+      setDeleteConfirmEvent(null);
+      setEvents((prev) => prev.filter((e) => e.id !== uuid && e.uuid !== uuid));
+      if (selectedEvent && (selectedEvent.id === uuid || selectedEvent.uuid === uuid)) {
+        setSelectedEventId(null);
       }
 
-    };
+      toast.success('Event deleted');
+      recordActivityLog(`Event deleted: "${evtTitle}"`);
+      await fetchEventsFromAPI();
+    } catch (err) {
+      console.error('Delete event error:', err);
+      toast.error(err.message || 'Could not delete event');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
 
 
   // ====================================================
@@ -2371,7 +2432,9 @@ const [
                   onChange={(e) => {
                     const val = e.target.value;
                     setNewDate(val);
-                    const computed = calculateEventDuration(val, newEndDate, newTime, newEndTime);
+                    const nextEnd = (!newEndDate || newEndDate < val) ? val : newEndDate;
+                    if (nextEnd !== newEndDate) setNewEndDate(nextEnd);
+                    const computed = calculateEventDuration(val, nextEnd, newTime, newEndTime);
                     if (computed !== null) setNewDuration(computed);
                   }}
 
@@ -2536,7 +2599,15 @@ const [
                   onChange={(e) => {
                     const val = e.target.value;
                     setNewTime(val);
-                    const computed = calculateEventDuration(newDate, newEndDate, val, newEndTime);
+                    let effEndTime = newEndTime;
+                    if (!effEndTime) {
+                      const suggested = suggestDefaultEndTime(val);
+                      if (suggested) {
+                        effEndTime = suggested;
+                        setNewEndTime(suggested);
+                      }
+                    }
+                    const computed = calculateEventDuration(newDate, newEndDate, val, effEndTime);
                     if (computed !== null) setNewDuration(computed);
                   }}
 
@@ -2647,7 +2718,7 @@ const [
                   type="text"
 
                   placeholder=
-                    "e.g. 60 mins"
+                    "Auto-calculated from start & end time"
 
                   value={
                     newDuration
@@ -2690,6 +2761,15 @@ const [
 
                 />
 
+                {(() => {
+                  const hint = getInvalidDurationHint(newDate, newEndDate, newTime, newEndTime);
+                  return hint ? (
+                    <div style={{ fontSize: 11, color: '#b45309', marginTop: 4, fontWeight: 600 }}>
+                      {hint}
+                    </div>
+                  ) : null;
+                })()}
+
               </div>
 
 
@@ -2725,8 +2805,10 @@ const [
 
                   type="text"
 
+                  list="event-departments-list"
+
                   placeholder=
-                    "e.g. HR Team / ENG Team"
+                    "Select or type department (e.g. HR, Software / IT)"
 
                   value={
                     newTag
@@ -4958,7 +5040,16 @@ const [
                     <Clock size={15} color={C.primary} style={{ marginTop: 2, flexShrink: 0 }} />
                     <div>
                       <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Duration</div>
-                      <div style={{ fontWeight: 600 }}>{selectedEvent.duration || 'Not specified'}</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {selectedEvent.duration ||
+                          calculateEventDuration(
+                            selectedEvent.fullDate,
+                            selectedEvent.endDate,
+                            selectedEvent.time,
+                            selectedEvent.endTime
+                          ) ||
+                          'Not specified'}
+                      </div>
                     </div>
                   </div>
 
@@ -4989,6 +5080,14 @@ const [
                       >
                         {selectedEvent.attendees} attending
                       </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                    <Tag size={15} color={C.primary} style={{ marginTop: 2, flexShrink: 0 }} />
+                    <div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Department</div>
+                      <div style={{ fontWeight: 600 }}>{selectedEvent.tag || 'All Departments'}</div>
                     </div>
                   </div>
                 </div>
@@ -5100,7 +5199,6 @@ const [
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectedEventId(null);
                             handleDeleteEvent(selectedEvent.uuid || selectedEvent.id);
                           }}
                           style={{
@@ -5807,66 +5905,148 @@ const [
 
                   />
 
+                  {(() => {
+                    const hint = getInvalidDurationHint(editDate, editEndDate, editTime, editEndTime);
+                    return hint ? (
+                      <div style={{ fontSize: 11, color: '#b45309', marginTop: 4, fontWeight: 600 }}>
+                        {hint}
+                      </div>
+                    ) : null;
+                  })()}
+
                 </div>
 
               </div>
 
 
-              {/* ORGANIZER */}
+              {/* DEPARTMENT / TAG + ORGANIZER */}
 
-              <div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
+                  gap: 12,
+                }}
+              >
 
-                <label
-                  style={{
-                    display:
-                      'block',
+                <div>
 
-                    fontSize:
-                      12,
+                  <label
+                    style={{
+                      display:
+                        'block',
 
-                    fontWeight:
-                      700,
+                      fontSize:
+                        12,
 
-                    marginBottom:
-                      4
-                  }}
-                >
+                      fontWeight:
+                        700,
 
-                  Organizer
+                      marginBottom:
+                        4
+                    }}
+                  >
 
-                </label>
+                    Department / Tag
+
+                  </label>
 
 
-                <input
+                  <input
 
-                  value={
-                    editOrganizer
-                  }
+                    type="text"
 
-                  onChange={(e) =>
-                    setEditOrganizer(
-                      e.target.value
-                    )
-                  }
+                    list="event-departments-list"
 
-                  style={{
-                    width:
-                      '100%',
+                    placeholder="Select or type department"
 
-                    padding:
-                      '10px 12px',
+                    value={
+                      editTag
+                    }
 
-                    borderRadius:
-                      8,
+                    onChange={(e) =>
+                      setEditTag(
+                        e.target.value
+                      )
+                    }
 
-                    border:
-                      '1px solid #a99fd0',
+                    style={{
+                      width:
+                        '100%',
 
-                    boxSizing:
-                      'border-box'
-                  }}
+                      padding:
+                        '10px 12px',
 
-                />
+                      borderRadius:
+                        8,
+
+                      border:
+                        '1px solid #a99fd0',
+
+                      boxSizing:
+                        'border-box'
+                    }}
+
+                  />
+
+                </div>
+
+
+                <div>
+
+                  <label
+                    style={{
+                      display:
+                        'block',
+
+                      fontSize:
+                        12,
+
+                      fontWeight:
+                        700,
+
+                      marginBottom:
+                        4
+                    }}
+                  >
+
+                    Organizer
+
+                  </label>
+
+
+                  <input
+
+                    value={
+                      editOrganizer
+                    }
+
+                    onChange={(e) =>
+                      setEditOrganizer(
+                        e.target.value
+                      )
+                    }
+
+                    style={{
+                      width:
+                        '100%',
+
+                      padding:
+                        '10px 12px',
+
+                      borderRadius:
+                        8,
+
+                      border:
+                        '1px solid #a99fd0',
+
+                      boxSizing:
+                        'border-box'
+                    }}
+
+                  />
+
+                </div>
 
               </div>
 
@@ -6067,6 +6247,24 @@ const [
           </div>
         );
       })()}
+
+      <datalist id="event-departments-list">
+        {departmentOptions.map((dept) => (
+          <option key={dept} value={dept} />
+        ))}
+      </datalist>
+
+      <ConfirmDialog
+        open={Boolean(deleteConfirmEvent)}
+        title="Delete Event"
+        message={`Are you sure you want to delete "${deleteConfirmEvent?.title || 'this scheduled event'}"? This cannot be undone.`}
+        confirmLabel="Delete Event"
+        busy={deleteBusy}
+        onConfirm={confirmDeleteEvent}
+        onCancel={() => {
+          if (!deleteBusy) setDeleteConfirmEvent(null);
+        }}
+      />
 
     </AppShell>
 

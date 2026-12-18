@@ -1,6 +1,7 @@
-/** Owner-only post text edit + delete via Drupal JSON:API. */
+/** Owner/Admin post + comment edit & delete helpers via JSON:API with PHP proxy fallback. */
 
 import { getApiUrl } from './config';
+import { isAdminPortalRole } from './authRole';
 
 /**
  * Resolve JSON:API bundle path segment from a post type string.
@@ -13,11 +14,12 @@ export function postBundleFromType(type) {
 }
 
 /**
- * Whether the signed-in user owns this post.
+ * Whether the signed-in user owns this post (or is an admin when allowAdmin is true).
  * Prefer UUID, then Drupal uid, then display-name fallback.
  */
-export function isPostOwner(post, currentUser) {
+export function isPostOwner(post, currentUser, { allowAdmin = false } = {}) {
   if (!post || !currentUser) return false;
+  if (allowAdmin && isAdminPortalRole(currentUser.role, currentUser.name)) return true;
 
   const postUuid = String(
     post.authorUuid || post.userId || post.user_id || post.relationships?.user_id?.data?.id || ''
@@ -38,60 +40,169 @@ export function isPostOwner(post, currentUser) {
   return false;
 }
 
+/**
+ * Whether the signed-in user owns this comment (or is an admin when allowAdmin is true).
+ */
+export function isCommentOwner(comment, currentUser, { allowAdmin = false } = {}) {
+  if (!comment || !currentUser) return false;
+  if (allowAdmin && isAdminPortalRole(currentUser.role, currentUser.name)) return true;
+
+  const cUuid = String(
+    comment.authorUuid || comment.relationships?.uid?.data?.id || ''
+  ).toLowerCase();
+  const meUuid = String(currentUser.uuid || currentUser.drupalId || '').toLowerCase();
+  if (cUuid && meUuid && cUuid === meUuid) return true;
+
+  const cUid = String(
+    comment.authorDrupalUid ?? comment.relationships?.uid?.data?.meta?.drupal_internal__target_id ?? ''
+  ).trim();
+  const meUid = String(currentUser.uid ?? '').trim();
+  if (cUid && meUid && cUid === meUid) return true;
+
+  const cAuthor = String(comment.author || comment.authorName || '').trim().toLowerCase();
+  const meNames = [currentUser.name, currentUser.username]
+    .filter(Boolean)
+    .map((v) => String(v).trim().toLowerCase());
+  if (cAuthor && meNames.includes(cAuthor)) return true;
+
+  return false;
+}
+
+/** Remove a comment and any nested replies from a flat comment array. */
+export function removeCommentTreeFromList(comments = [], targetId) {
+  if (!targetId) return comments;
+  const toRemove = new Set([targetId]);
+  let added = true;
+  while (added) {
+    added = false;
+    for (const c of comments) {
+      if (!c?.id || toRemove.has(c.id)) continue;
+      const pid = c.parentId || c.relationships?.pid?.data?.id || null;
+      if (pid && toRemove.has(pid)) {
+        toRemove.add(c.id);
+        added = true;
+      }
+    }
+  }
+  return comments.filter((c) => !toRemove.has(c.id));
+}
+
 async function getCsrfToken(apiBase) {
   const base = (apiBase || getApiUrl()).replace(/\/$/, '');
   const res = await fetch(`${base}/session/token`, { credentials: 'include' });
   return res.text();
 }
 
+async function deleteViaContentProxy({ apiBase, entityType, id, bundle }) {
+  const base = (apiBase || getApiUrl()).replace(/\/$/, '');
+  return fetch(`${base}/content_delete_proxy.php`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ entity_type: entityType, id, bundle }),
+  });
+}
+
+async function editViaContentProxy({ apiBase, entityType, id, bundle, text }) {
+  const base = (apiBase || getApiUrl()).replace(/\/$/, '');
+  return fetch(`${base}/content_edit_proxy.php`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ entity_type: entityType, id, bundle, text: String(text || '') }),
+  });
+}
+
 /**
- * PATCH field_post text on a post entity.
+ * PATCH field_post text on a post entity (falls back to content_edit_proxy.php if JSON:API denies or fails).
  * @returns {Promise<Response>}
  */
 export async function patchPostText({ apiBase, id, type, text, token } = {}) {
   if (!id) throw new Error('Missing post id');
   const base = (apiBase || getApiUrl()).replace(/\/$/, '');
-  const csrf = token || (await getCsrfToken(base));
   const bundle = postBundleFromType(type);
   const apiType = String(type || '').includes('--')
     ? type
     : `post--${bundle}`;
 
-  const res = await fetch(`${base}/jsonapi/post/${bundle}/${id}`, {
-    method: 'PATCH',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/vnd.api+json',
-      Accept: 'application/vnd.api+json',
-      'X-CSRF-Token': csrf,
-    },
-    body: JSON.stringify({
-      data: {
-        type: apiType,
-        id,
-        attributes: {
-          field_post: { value: String(text || ''), format: 'basic_html' },
-        },
+  try {
+    const csrf = token || (await getCsrfToken(base));
+    const res = await fetch(`${base}/jsonapi/post/${bundle}/${id}`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/vnd.api+json',
+        Accept: 'application/vnd.api+json',
+        'X-CSRF-Token': csrf,
       },
-    }),
-  });
-  return res;
+      body: JSON.stringify({
+        data: {
+          type: apiType,
+          id,
+          attributes: {
+            field_post: { value: String(text || ''), format: 'basic_html' },
+          },
+        },
+      }),
+    });
+    if (res.ok) {
+      return res;
+    }
+  } catch (_) {
+    // Fall through to content_edit_proxy.php.
+  }
+
+  return editViaContentProxy({ apiBase: base, entityType: 'post', id, bundle, text });
 }
 
 /**
- * DELETE a post entity.
+ * DELETE a post entity (falls back to content_delete_proxy.php if JSON:API denies or fails).
  * @returns {Promise<Response>}
  */
 export async function deletePostEntity({ apiBase, id, type, token } = {}) {
   if (!id) throw new Error('Missing post id');
   const base = (apiBase || getApiUrl()).replace(/\/$/, '');
-  const csrf = token || (await getCsrfToken(base));
   const bundle = postBundleFromType(type);
 
-  const res = await fetch(`${base}/jsonapi/post/${bundle}/${id}`, {
-    method: 'DELETE',
-    credentials: 'include',
-    headers: { 'X-CSRF-Token': csrf, Accept: 'application/vnd.api+json' },
-  });
-  return res;
+  try {
+    const csrf = token || (await getCsrfToken(base));
+    const res = await fetch(`${base}/jsonapi/post/${bundle}/${id}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: { 'X-CSRF-Token': csrf, Accept: 'application/vnd.api+json' },
+    });
+    if (res.ok || res.status === 204) {
+      return res;
+    }
+  } catch (_) {
+    // Fall through to content_delete_proxy.php.
+  }
+
+  return deleteViaContentProxy({ apiBase: base, entityType: 'post', id, bundle });
+}
+
+/**
+ * DELETE a comment entity (falls back to content_delete_proxy.php if JSON:API denies or fails).
+ * @returns {Promise<Response>}
+ */
+export async function deleteCommentEntity({ apiBase, id, bundle = 'post_comment', token } = {}) {
+  if (!id) throw new Error('Missing comment id');
+  const base = (apiBase || getApiUrl()).replace(/\/$/, '');
+  const commentBundle = String(bundle || 'post_comment').replace(/^comment--/, '') || 'post_comment';
+
+  try {
+    const csrf = token || (await getCsrfToken(base));
+    const res = await fetch(`${base}/jsonapi/comment/${commentBundle}/${id}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: { 'X-CSRF-Token': csrf, Accept: 'application/vnd.api+json' },
+    });
+    if (res.ok || res.status === 204) {
+      return res;
+    }
+  } catch (_) {
+    // Fall through to content_delete_proxy.php.
+  }
+
+  return deleteViaContentProxy({ apiBase: base, entityType: 'comment', id, bundle: commentBundle });
 }

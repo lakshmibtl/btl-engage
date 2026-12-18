@@ -352,6 +352,9 @@ const [
   setShowAddMember
 ] = useState(false);
 
+const [pendingLeaveGroup, setPendingLeaveGroup] = useState(null);
+const [leavingGroupId, setLeavingGroupId] = useState(null);
+
 const [
   selectedGroup,
   setSelectedGroup
@@ -1426,35 +1429,37 @@ await fetchGroups(currentUserName);
   // LEAVE / EXIT COMMUNITY
   // Any member can leave a group they have joined.
   // ====================================================
-  async function leaveCommunity(group, e) {
-    e.stopPropagation();
-
-    const label =
-      group?.attributes?.label ||
-      group?.label ||
-      'this community';
+  function leaveCommunity(group, e) {
+    if (e) e.stopPropagation();
 
     if (!group?.id) {
       showToast('Community ID is missing.');
       return;
     }
 
-    if (!currentUserName) {
+    if (!currentUserName && !currentUserUid && !currentUserUuid) {
       showToast('Current user is missing.');
       return;
     }
 
-    const confirmed = window.confirm(
-      `Leave "${label}"? You'll be able to rejoin after 24 hours.`
-    );
+    setPendingLeaveGroup(group);
+  }
 
-    if (!confirmed) return;
+  async function confirmLeaveCommunity() {
+    const group = pendingLeaveGroup;
+    if (!group?.id || leavingGroupId) return;
 
+    const label =
+      group?.attributes?.label ||
+      group?.label ||
+      'this community';
+
+    setLeavingGroupId(group.id);
     try {
       const csrfToken = await getCsrfToken();
 
       const response = await fetch(
-        `${getApiUrl()}/groups_proxy.php?action=leave_group&id=${encodeURIComponent(group.id)}&username=${encodeURIComponent(currentUserName)}`,
+        `${getApiUrl()}/groups_proxy.php?action=leave_group&id=${encodeURIComponent(group.id)}&username=${encodeURIComponent(currentUserName || '')}`,
         {
           method: 'POST',
           credentials: 'include',
@@ -1466,7 +1471,9 @@ await fetchGroups(currentUserName);
           body: JSON.stringify({
             action: 'leave_group',
             id: group.id,
-            username: currentUserName
+            username: currentUserName || '',
+            uid: currentUserUid ?? null,
+            user_uuid: currentUserUuid || ''
           })
         }
       );
@@ -1507,21 +1514,24 @@ await fetchGroups(currentUserName);
         );
       }
 
-      setGroups((previous) =>
-        previous.map((item) =>
-          item.id === group.id
-            ? { ...item, isMember: false, member: false, joined: false, isPending: false }
-            : item
-        )
-      );
+      const applyLeave = (item) => {
+        if (item.id !== group.id) return item;
+        const nextCount = typeof result?.memberCount === 'number'
+          ? result.memberCount
+          : Math.max(0, (Number(item.memberCount ?? item.members ?? 1) || 1) - 1);
+        return {
+          ...item,
+          isMember: false,
+          member: false,
+          joined: false,
+          isPending: false,
+          memberCount: nextCount,
+          members: nextCount,
+        };
+      };
 
-      setFilteredGroups((previous) =>
-        previous.map((item) =>
-          item.id === group.id
-            ? { ...item, isMember: false, member: false, joined: false, isPending: false }
-            : item
-        )
-      );
+      setGroups((previous) => previous.map(applyLeave));
+      setFilteredGroups((previous) => previous.map(applyLeave));
 
       setRequestStatus((prev) => {
         if (!prev[group.id]) return prev;
@@ -1531,12 +1541,14 @@ await fetchGroups(currentUserName);
       });
 
       persistRejoin(group.id);
-
+      setPendingLeaveGroup(null);
       showToast('You left the community.');
 
     } catch (err) {
       console.error('LEAVE COMMUNITY ERROR:', err);
       showToast(err.message || 'Unable to leave community.');
+    } finally {
+      setLeavingGroupId(null);
     }
   }
 
@@ -2305,7 +2317,7 @@ const canDelete =
                         }
                       >
 
-                        {showFollowing ? (
+                        {isMember ? (
 
                           <>
 
@@ -2344,31 +2356,24 @@ const canDelete =
 
                           </button>
 
-                          {(isMember || isGlobalAdmin || isCreator) && (
-                            <button
-                              type="button"
-                              className="grp-leave"
-
-                              style={{
-                                ...styles.leaveBtn
-                              }}
-
-                              onClick={(e) =>
-                                leaveCommunity(
-                                  group,
-                                  e
-                                )
-                              }
-                            >
-
-                              <X
-                                size={14}
-                              />
-
-                              Exit Group
-
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            className="grp-leave"
+                            disabled={leavingGroupId === group.id}
+                            style={{
+                              ...styles.leaveBtn,
+                              opacity: leavingGroupId === group.id ? 0.6 : 1
+                            }}
+                            onClick={(e) =>
+                              leaveCommunity(
+                                group,
+                                e
+                              )
+                            }
+                          >
+                            <X size={14} />
+                            {leavingGroupId === group.id ? 'Exiting...' : 'Exit Group'}
+                          </button>
 
                           </>
 
@@ -2938,6 +2943,55 @@ const canDelete =
 
           </div>
 
+        )}
+
+        {/* ================================================= */}
+        {/* LEAVE COMMUNITY CONFIRM MODAL */}
+        {/* ================================================= */}
+        {pendingLeaveGroup && (
+          <div
+            style={styles.modalOverlay}
+            onClick={() => { if (!leavingGroupId) setPendingLeaveGroup(null); }}
+          >
+            <div style={styles.modalCard} onClick={(e) => e.stopPropagation()}>
+              <div style={styles.modalHeader}>
+                <span style={styles.formTitle}>Exit Community?</span>
+                <button
+                  type="button"
+                  style={styles.modalClose}
+                  disabled={!!leavingGroupId}
+                  onClick={() => setPendingLeaveGroup(null)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <p style={{ margin: '0 0 20px', fontSize: '14px', color: C.muted, lineHeight: 1.5 }}>
+                Leave <strong>&ldquo;{pendingLeaveGroup?.attributes?.label || pendingLeaveGroup?.label || 'this community'}&rdquo;</strong>? You&apos;ll be able to rejoin after 24 hours.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  disabled={!!leavingGroupId}
+                  onClick={() => setPendingLeaveGroup(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!!leavingGroupId}
+                  onClick={confirmLeaveCommunity}
+                  style={{
+                    ...styles.primaryBtn,
+                    background: '#dc2626',
+                    opacity: leavingGroupId ? 0.6 : 1,
+                  }}
+                >
+                  {leavingGroupId ? 'Exiting...' : 'Exit Group'}
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
       </div>

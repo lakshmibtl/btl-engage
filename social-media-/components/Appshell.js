@@ -16,6 +16,7 @@ import BrandLockup from './BrandLockup';
 import { isAdminPortalRole, logoutDrupalSession } from '../lib/authRole';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache, avatarProxyUrl, rewriteMediaUrl } from '../lib/session';
 import { respondToFollowRequest, getFollowRequestInfo, toggleFollowBackFromNotification } from '../lib/drupalFollow';
+import { resolveNotificationHref } from '../lib/notifications';
 
 const RECENT_SEARCH_KEY = 'openserver_recent_searches';
 const MAX_RECENT_SEARCHES = 6;
@@ -792,29 +793,8 @@ export default function AppShell({ children }) {
     const handleNotifClick = async (n) => {
         setShowNotifs(false);
         await markSingleNotificationRead(n.id);
-        const text = (n.attributes?.text || n.attributes?.field_activity_message || '').toLowerCase();
-        const type = (n.attributes?.notification_type || n.attributes?.type || n.type || '').toLowerCase();
         const { meta } = getFollowRequestInfo(n);
-        if (type.includes('follow') || text.includes('follow request') || text.includes('following you')) {
-            const targetName = meta?.follower_account_name || meta?.follower_name || meta?.target_name;
-            if (targetName) {
-                router.push(`/profile?username=${encodeURIComponent(targetName)}`);
-            } else {
-                router.push('/users');
-            }
-        } else if (text.includes('event') || text.includes('enroll') || type.includes('event')) {
-            router.push('/events');
-        } else if (text.includes('poll') || type.includes('poll')) {
-            router.push('/polls');
-        } else if (text.includes('group') || text.includes('join') || text.includes('community') || type.includes('group') || type.includes('community')) {
-            router.push('/communities');
-        } else if (text.includes('private message') || text.includes('message')) {
-            router.push('/messages');
-        } else if (text.includes('report')) {
-            router.push('/admin');
-        } else {
-            router.push('/home');
-        }
+        router.push(resolveNotificationHref(n, meta));
     };
 
   const handleClearAllNotifications = async () => {
@@ -1591,6 +1571,9 @@ export default function AppShell({ children }) {
                                                 type="button"
                                                 onClick={() => {
                                                     setShowNotifs(false);
+                                                    if (typeof window !== 'undefined') {
+                                                        window.dispatchEvent(new CustomEvent('btl:settings-tab', { detail: 'all_notifications' }));
+                                                    }
                                                     router.push('/settings?tab=all_notifications');
                                                 }}
                                                 style={{

@@ -11,6 +11,8 @@ import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
+import { isCommentOwner, deleteCommentEntity, removeCommentTreeFromList } from '../../lib/postCrud';
+import ConfirmDialog from '../../components/ConfirmDialog';
 
 // getApiUrl() resolved per request
 const MAX_IMAGE_MB = 5;
@@ -140,6 +142,8 @@ export default function InnovationIdeasPage() {
   const [editDescription, setEditDescription] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState('');
+  const [pendingDeleteComment, setPendingDeleteComment] = useState(null);
+  const [deletingComment, setDeletingComment] = useState(false);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -180,6 +184,8 @@ export default function InnovationIdeasPage() {
       return {
         ...c,
         authorName,
+        authorUuid: uid || null,
+        authorDrupalUid,
         avatar: authorDrupalUid ? avatarProxyUrl({ uid: authorDrupalUid }) : null,
         bodyText: String(rawBody).replace(/(<([^>]+)>)/gi, '').trim(),
         entityId: c.relationships?.entity_id?.data?.id || null,
@@ -590,6 +596,35 @@ export default function InnovationIdeasPage() {
     } catch (err) {
       console.error('Delete idea error:', err);
       toast.error(err.message || 'Could not delete proposal');
+    }
+  }
+
+  async function confirmDeleteIdeaComment() {
+    if (!pendingDeleteComment || deletingComment) return;
+    const { ideaId, comment } = pendingDeleteComment;
+    setDeletingComment(true);
+    const prevList = commentsMap[ideaId] || [];
+    setCommentsMap((prev) => ({
+      ...prev,
+      [ideaId]: removeCommentTreeFromList(prev[ideaId] || [], comment.id),
+    }));
+    try {
+      const res = await deleteCommentEntity({
+        apiBase: getApiUrl(),
+        id: comment.id,
+        bundle: 'comment',
+      });
+      if (!res.ok && res.status !== 204) {
+        setCommentsMap((prev) => ({ ...prev, [ideaId]: prevList }));
+        throw new Error(`Delete failed: ${res.status}`);
+      }
+      setPendingDeleteComment(null);
+      showToast('Comment deleted');
+    } catch (err) {
+      setCommentsMap((prev) => ({ ...prev, [ideaId]: prevList }));
+      toast.error(err.message || 'Could not delete comment');
+    } finally {
+      setDeletingComment(false);
     }
   }
 
@@ -1277,25 +1312,46 @@ export default function InnovationIdeasPage() {
                                     {cAuthor}
                                   </span>
                                   <span style={{ fontSize: '13px', color: '#334155' }}>{renderMentionText(cBody)}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setReplyTo({ ideaId: idea.id, commentId: c.id, author: cAuthor })}
-                                    style={{
-                                      marginLeft: '6px',
-                                      background: 'none',
-                                      border: 'none',
-                                      padding: 0,
-                                      color: C.primary,
-                                      fontSize: '12px',
-                                      fontWeight: 700,
-                                      cursor: 'pointer',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '4px',
-                                    }}
-                                  >
-                                    <CornerDownRight size={12} /> Reply
-                                  </button>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '4px' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => setReplyTo({ ideaId: idea.id, commentId: c.id, author: cAuthor })}
+                                      style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        padding: 0,
+                                        color: C.primary,
+                                        fontSize: '12px',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                      }}
+                                    >
+                                      <CornerDownRight size={12} /> Reply
+                                    </button>
+                                    {isCommentOwner(c, currentUser, { allowAdmin: true }) && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPendingDeleteComment({ ideaId: idea.id, comment: c })}
+                                        style={{
+                                          background: 'none',
+                                          border: 'none',
+                                          padding: 0,
+                                          color: '#dc2626',
+                                          fontSize: '12px',
+                                          fontWeight: 700,
+                                          cursor: 'pointer',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: '4px',
+                                        }}
+                                      >
+                                        <Icons.Trash /> Delete
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
                               </div>
                               {(c.replies || []).length > 0 && (
@@ -1377,6 +1433,15 @@ export default function InnovationIdeasPage() {
         onClose={() => setLikesModal(null)}
         likers={likesModal?.likers || []}
         totalCount={likesModal?.totalCount || 0}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingDeleteComment)}
+        title="Delete Comment?"
+        message="Are you sure you want to delete this comment?"
+        confirmLabel="Delete"
+        busy={deletingComment}
+        onConfirm={confirmDeleteIdeaComment}
+        onCancel={() => { if (!deletingComment) setPendingDeleteComment(null); }}
       />
     </AppShell>
   );

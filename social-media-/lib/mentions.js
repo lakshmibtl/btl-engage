@@ -82,11 +82,12 @@ export async function notifyMentionedUsers({
   actorName,
   actorUid = null,
   contextLabel = 'a post',
+  allowedUsers = null,
 } = {}) {
   const handles = extractMentionUsernames(text);
   if (handles.length === 0) return 0;
 
-  const users = await fetchMentionUsers();
+  const users = Array.isArray(allowedUsers) ? allowedUsers : await fetchMentionUsers();
   if (!users.length) return 0;
 
   const actorLower = String(actorName || '').trim().toLowerCase();

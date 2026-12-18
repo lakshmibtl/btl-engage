@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Bell, KeyRound, Settings, Save, MessageCircle, ThumbsUp, AtSign, Users, Mail, Eye, EyeOff } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Bell, KeyRound, Settings, Save, MessageCircle, ThumbsUp, AtSign, Users, Mail, Eye, EyeOff, ArrowRight } from 'lucide-react';
 import AppShell from '../../components/Appshell';
 import useResponsive from '../../lib/useResponsive';
 import { C, G, S as STheme, P } from '../../lib/theme';
@@ -10,6 +11,7 @@ import { toast, apiErrorMessage } from '../../lib/toast';
 import { logoutDrupalSession } from '../../lib/authRole';
 import { fetchCurrentSessionUser } from '../../lib/session';
 import { respondToFollowRequest, getFollowRequestInfo, toggleFollowBackFromNotification } from '../../lib/drupalFollow';
+import { resolveNotificationHref } from '../../lib/notifications';
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
@@ -52,6 +54,7 @@ const S = {
 };
 
 export default function SettingsPage() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState('notifications');
   const [notifFilter, setNotifFilter] = useState('all');
   const [toastMsg, setToastMsg] = useState('');
@@ -101,9 +104,19 @@ export default function SettingsPage() {
         setActiveTab(tabParam);
       }
     };
+    const onSettingsTabEvent = (e) => {
+      const nextTab = e?.detail;
+      if (nextTab && TABS.some((t) => t.id === nextTab)) {
+        setActiveTab(nextTab);
+      }
+    };
     syncTabFromUrl();
     window.addEventListener('popstate', syncTabFromUrl);
-    return () => window.removeEventListener('popstate', syncTabFromUrl);
+    window.addEventListener('btl:settings-tab', onSettingsTabEvent);
+    return () => {
+      window.removeEventListener('popstate', syncTabFromUrl);
+      window.removeEventListener('btl:settings-tab', onSettingsTabEvent);
+    };
   }, []);
 
   useEffect(() => {
@@ -887,10 +900,17 @@ export default function SettingsPage() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {visibleNotifs.map((n) => {
                       const { isPending, resolved, reverseStatus } = getFollowRequestInfo(n);
+                      const handleViewNotif = async () => {
+                        if (n.unread) {
+                          await handleMarkSingleRead(n.id);
+                        }
+                        const { meta } = getFollowRequestInfo(n);
+                        router.push(resolveNotificationHref(n, meta));
+                      };
                       return (
                       <div
                         key={n.id}
-                        onClick={() => { if (n.unread) handleMarkSingleRead(n.id); }}
+                        onClick={handleViewNotif}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -899,7 +919,7 @@ export default function SettingsPage() {
                           backgroundColor: n.unread ? C.primarySoft : '#fff',
                           borderRadius: '12px',
                           border: `1px solid ${n.unread ? C.primary + '33' : C.borderLight}`,
-                          cursor: n.unread ? 'pointer' : 'default',
+                          cursor: 'pointer',
                         }}
                       >
                         <div style={{ width: '32px', height: '32px', borderRadius: '50%', backgroundColor: C.bg, color: C.primary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -970,16 +990,37 @@ export default function SettingsPage() {
                             )}
                           </div>
                         ) : null}
-                        {n.unread && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                          {n.unread && (
+                            <button
+                              type="button"
+                              title="Mark as read"
+                              onClick={() => handleMarkSingleRead(n.id)}
+                              style={{ border: 'none', background: 'none', color: C.primary, fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: '4px 6px' }}
+                            >
+                              Mark read
+                            </button>
+                          )}
                           <button
                             type="button"
-                            title="Mark as read"
-                            onClick={(e) => { e.stopPropagation(); handleMarkSingleRead(n.id); }}
-                            style={{ border: 'none', background: 'none', color: C.primary, fontSize: '11px', fontWeight: 700, cursor: 'pointer', padding: '4px 6px', flexShrink: 0 }}
+                            onClick={handleViewNotif}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '5px 10px',
+                              borderRadius: '8px',
+                              border: `1px solid ${C.border}`,
+                              backgroundColor: '#fff',
+                              color: C.heading,
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
                           >
-                            Mark read
+                            View <ArrowRight size={12} />
                           </button>
-                        )}
+                        </div>
                       </div>
                       );
                     })}

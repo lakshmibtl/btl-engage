@@ -240,3 +240,40 @@ export async function notifyFollowers(messageType, messageText) {
     return 0;
   }
 }
+
+/**
+ * Resolve the target route to view when a user clicks a notification.
+ */
+export function resolveNotificationHref(n, followMeta = null) {
+  const attrs = n?.attributes || n || {};
+  const text = String(attrs.text || attrs.field_activity_message || n?.text || '').toLowerCase();
+  const type = String(attrs.notification_type || attrs.type || n?.type || '').toLowerCase();
+  const meta = followMeta || attrs.meta || n?.meta || null;
+
+  if (type.includes('follow') || text.includes('follow request') || text.includes('following you')) {
+    const targetName = meta?.follower_account_name || meta?.follower_name || meta?.target_name;
+    return targetName ? `/profile?username=${encodeURIComponent(targetName)}` : '/users';
+  }
+  if (text.includes('event') || text.includes('enroll') || type.includes('event')) {
+    return '/events';
+  }
+  if (text.includes('poll') || type.includes('poll')) {
+    return '/polls';
+  }
+  if (text.includes('recogni') || text.includes('appreciat') || text.includes('award') || type.includes('recogni')) {
+    return '/recognition';
+  }
+  if (text.includes('idea') || text.includes('proposal') || type.includes('idea')) {
+    return '/innovation-ideas';
+  }
+  if (text.includes('group') || text.includes('join') || text.includes('community') || type.includes('group') || type.includes('community')) {
+    return '/communities';
+  }
+  if (text.includes('private message') || text.includes('message')) {
+    return '/messages';
+  }
+  if (text.includes('report')) {
+    return '/admin';
+  }
+  return '/home';
+}
