@@ -144,3 +144,26 @@ export function getCroppedAreaPixels(croppedAreaPixels) {
     height: croppedAreaPixels.height,
   };
 }
+
+/**
+ * Compress an uploaded image File and return a compact base64 data URL.
+ */
+export async function fileToCompressedDataUrl(file, opts = {}) {
+  if (!file || !String(file.type || '').startsWith('image/')) {
+    throw new Error('Please choose a valid image file.');
+  }
+  const maxSide = opts.maxSide ?? 400;
+  const quality = opts.quality ?? 0.82;
+  let processed = file;
+  try {
+    processed = await compressImageFile(file, { maxSide, quality });
+  } catch (_) {
+    // Fall back to original file when canvas decode fails (e.g., SVG).
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(processed);
+  });
+}

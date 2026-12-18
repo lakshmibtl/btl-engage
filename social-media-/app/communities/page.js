@@ -18,7 +18,8 @@ import {
   Globe,
   Sparkles,
   X,
-  Trash2
+  Trash2,
+  Camera
 } from 'lucide-react';
 
 import useResponsive from '../../lib/useResponsive';
@@ -41,6 +42,9 @@ import {
 import {
   fetchCurrentSessionUser
 } from '../../lib/session';
+import {
+  fileToCompressedDataUrl
+} from '../../lib/imageProcess';
 
 import {
   canCreateCommunity
@@ -299,7 +303,9 @@ const [
 
   description: '',
 
-  type: 'public'
+  type: 'public',
+
+  profileImage: ''
 
 });
 
@@ -773,6 +779,18 @@ setCurrentUserUid(
 
   }
 
+  async function handleCommunityImageSelect(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await fileToCompressedDataUrl(file, { maxSide: 400, quality: 0.82 });
+      setForm((prev) => ({ ...prev, profileImage: dataUrl }));
+    } catch (err) {
+      toast.error(err?.message || 'Could not load selected image.');
+    }
+  }
+
 
   // ====================================================
   // CREATE COMMUNITY
@@ -856,7 +874,10 @@ setCurrentUserUid(
             format:
               'basic_html'
 
-          }
+          },
+
+          profile_image:
+            form.profileImage || ''
 
         }
 
@@ -1019,6 +1040,10 @@ setCurrentUserUid(
   isMember: true,
   joined: true,
   member: true,
+  profile_image:
+    createdGroup.profile_image ||
+    form.profileImage ||
+    null,
 
   attributes: {
     ...(createdGroup.attributes || {}),
@@ -1031,6 +1056,10 @@ setCurrentUserUid(
 
     isMember: true,
     joined: true,
+    profile_image:
+      createdGroup?.attributes?.profile_image ||
+      form.profileImage ||
+      null,
   }
 
 };
@@ -1050,7 +1079,8 @@ setCurrentUserUid(
 setForm({
   name: '',
   description: '',
-  type: 'public'
+  type: 'public',
+  profileImage: ''
 });
 
 
@@ -2262,7 +2292,15 @@ const canDelete =
                         }}
                       >
                         <div style={styles.cardAvatar}>
-                          {(label.charAt(0) || 'C').toUpperCase()}
+                          {(group?.attributes?.profile_image || group?.profile_image) ? (
+                            <img
+                              src={group.attributes?.profile_image || group.profile_image}
+                              alt={label}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            />
+                          ) : (
+                            (label.charAt(0) || 'C').toUpperCase()
+                          )}
                         </div>
 
                         {isMember ? (
@@ -2754,6 +2792,104 @@ const canDelete =
                   createCommunity
                 }
               >
+
+                {/* PROFILE IMAGE */}
+
+                <label
+                  style={
+                    styles.fieldLabel
+                  }
+                >
+                  Community Profile Image
+                </label>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '14px',
+                    marginBottom: '18px',
+                    padding: '12px',
+                    borderRadius: '14px',
+                    backgroundColor: '#f8fafc',
+                    border: `1px solid ${C.border}`,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: '64px',
+                      height: '64px',
+                      borderRadius: '16px',
+                      backgroundColor: '#fff',
+                      border: `2px solid ${C.border}`,
+                      color: C.primary,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '24px',
+                      fontWeight: 800,
+                      overflow: 'hidden',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {form.profileImage ? (
+                      <img
+                        src={form.profileImage}
+                        alt="Community preview"
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    ) : (
+                      (form.name.trim().charAt(0) || 'C').toUpperCase()
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '7px 14px',
+                          borderRadius: '10px',
+                          backgroundColor: C.primary,
+                          color: '#fff',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Camera size={14} /> {form.profileImage ? 'Change Image' : 'Upload Image'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleCommunityImageSelect}
+                          style={{ display: 'none' }}
+                        />
+                      </label>
+                      {form.profileImage && (
+                        <button
+                          type="button"
+                          onClick={() => setForm((prev) => ({ ...prev, profileImage: '' }))}
+                          style={{
+                            padding: '7px 12px',
+                            borderRadius: '10px',
+                            border: '1px solid #fecaca',
+                            backgroundColor: '#fff5f5',
+                            color: '#b91c1c',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <span style={{ fontSize: '11px', color: C.muted }}>
+                      Optional square logo or photo shown on the community card and banner.
+                    </span>
+                  </div>
+                </div>
 
                 {/* NAME */}
 
@@ -3429,6 +3565,7 @@ const styles = {
     position: 'relative',
     zIndex: 2,
     flexShrink: 0,
+    overflow: 'hidden',
   },
 
 
@@ -3738,6 +3875,12 @@ addMemberBtn: {
 
     maxWidth:
       '520px',
+
+    maxHeight:
+      '90vh',
+
+    overflowY:
+      'auto',
 
     boxShadow:
       '0 24px 60px rgba(0,0,0,0.3)'

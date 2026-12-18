@@ -3,11 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import AppShell from '../../../components/Appshell';
 import { useRouter } from 'next/navigation';
-import { ThumbsUp, Image as ImageIcon, Send, Users, Trash2, Globe, Lock, LockOpen, Eye, Settings, ArrowLeft, Check, X, CornerDownRight, LogOut, Pencil, UserPlus, UserCheck } from 'lucide-react';
+import { ThumbsUp, Image as ImageIcon, Send, Users, Trash2, Globe, Lock, LockOpen, Eye, Settings, ArrowLeft, Check, X, CornerDownRight, LogOut, Pencil, UserPlus, UserCheck, Camera } from 'lucide-react';
 import useResponsive from '../../../lib/useResponsive';
 import { C, S, P } from '../../../lib/theme';
 import { getApiUrl } from '../../../lib/config';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../../lib/session';
+import { fileToCompressedDataUrl } from '../../../lib/imageProcess';
 import { isAdminPortalRole } from '../../../lib/authRole';
 import { sendNotification, resolveGroupOwnerRecipient, isSameNotificationUser } from '../../../lib/notifications';
 import { followUser, matchesFollowRow } from '../../../lib/drupalFollow';
@@ -194,6 +195,8 @@ export default function CommunityPage({ params }) {
   const [requestsSent, setRequestsSent] = useState([]);
   const [followMe, setFollowMe] = useState(null);
   const [busyFollowMemberKey, setBusyFollowMemberKey] = useState(null);
+  const [groupProfileImage, setGroupProfileImage] = useState('');
+  const [updatingGroupImage, setUpdatingGroupImage] = useState(false);
 
   useEffect(() => {
     async function loadCommunity() {
@@ -318,6 +321,20 @@ export default function CommunityPage({ params }) {
               ownerName,
             };
             setGroupInfo(info);
+            fetch(`${getApiUrl()}/groups_proxy.php?action=group_image&id=${encodeURIComponent(id)}`, {
+              credentials: 'include',
+              cache: 'no-store',
+              headers: { Accept: 'application/json' },
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((imgJson) => {
+                if (imgJson && typeof imgJson.profile_image === 'string') {
+                  setGroupProfileImage(imgJson.profile_image);
+                } else {
+                  setGroupProfileImage('');
+                }
+              })
+              .catch(() => {});
             fetchMemberCount(type, id);
             return info;
           }
@@ -1463,6 +1480,37 @@ export default function CommunityPage({ params }) {
     }
   }
 
+  async function handleUpdateGroupProfileImage(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || updatingGroupImage) return;
+    setUpdatingGroupImage(true);
+    try {
+      const dataUrl = await fileToCompressedDataUrl(file, { maxSide: 400, quality: 0.82 });
+      const res = await fetch(`${getApiUrl()}/groups_proxy.php?action=update_group_image`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          id,
+          profile_image: dataUrl,
+          actor: sessionUser?.username || sessionUser?.name || '',
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(json?.errors?.[0]?.detail || 'Could not update community image.');
+        return;
+      }
+      setGroupProfileImage(json?.profile_image || dataUrl);
+      showToast('Community profile image updated!');
+    } catch (err) {
+      showToast(err?.message || 'Could not update community image.');
+    } finally {
+      setUpdatingGroupImage(false);
+    }
+  }
+
   function handleRemoveCommunityMember(member) {
     if (!canManageMembers || !member) return;
     if (isGroupOwnerMember(member)) {
@@ -1782,7 +1830,48 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
 
           <div style={{ ...G.heroContent, flexWrap: isMobile ? 'wrap' : 'nowrap', padding: isMobile ? '0 20px 20px' : '0 40px 24px' }}>
             <div style={G.heroAvatarWrap}>
-              <div style={G.heroAvatar}>{initial}</div>
+              <div style={G.heroAvatar}>
+                {groupProfileImage ? (
+                  <img
+                    src={groupProfileImage}
+                    alt={groupName}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  initial
+                )}
+              </div>
+              {canManageMembers && (
+                <label
+                  title={groupProfileImage ? 'Change community image' : 'Add community image'}
+                  style={{
+                    position: 'absolute',
+                    right: '-6px',
+                    bottom: '-6px',
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '50%',
+                    backgroundColor: C.primary,
+                    color: '#fff',
+                    border: '2px solid #fff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: updatingGroupImage ? 'wait' : 'pointer',
+                    boxShadow: '0 4px 10px rgba(15,23,42,0.2)',
+                    zIndex: 5,
+                  }}
+                >
+                  <Camera size={14} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={updatingGroupImage}
+                    onChange={handleUpdateGroupProfileImage}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+              )}
             </div>
             <div style={G.heroTextWrap}>
               <h1 style={G.heroTitle}>{groupName}</h1>
@@ -2583,7 +2672,7 @@ const G = {
   statusDot: { width: '8px', height: '8px', backgroundColor: '#10b981', borderRadius: '50%', boxShadow: '0 0 10px rgba(16,185,129,0.5)' },
   heroContent: { padding: '0 40px 24px', display: 'flex', alignItems: 'flex-start', gap: '24px', position: 'relative', zIndex: 20 },
   heroAvatarWrap: { marginTop: '-50px', position: 'relative' },
-  heroAvatar: { width: '110px', height: '110px', borderRadius: '12px', backgroundColor: '#ffffff', border: '4px solid #ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '40px', fontWeight: '900', color: C.primary, flexShrink: 0, zIndex: 2, position: 'relative', boxShadow: S.card },
+  heroAvatar: { width: '110px', height: '110px', borderRadius: '12px', backgroundColor: '#ffffff', border: '4px solid #ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '40px', fontWeight: '900', color: C.primary, flexShrink: 0, zIndex: 2, position: 'relative', boxShadow: S.card, overflow: 'hidden' },
   heroTextWrap: { flex: 1, paddingTop: '16px' },
   heroTitle: { margin: '0 0 6px 0', fontSize: '30px', fontWeight: '800', letterSpacing: '-0.5px', color: C.heading },
   heroDesc: { margin: 0, fontSize: '15px', color: C.text, lineHeight: '1.5', maxWidth: '600px' },

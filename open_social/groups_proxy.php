@@ -158,6 +158,24 @@ function _groups_resolve_user($uidParam = null, $uuidParam = '', $usernameParam 
     return null;
 }
 
+function _groups_image_store() {
+    return \Drupal::keyValue('openserver_group_images');
+}
+
+function _groups_sanitize_image_url($raw): string {
+    $val = trim((string) $raw);
+    if ($val === '' || strlen($val) > 1500000) {
+        return '';
+    }
+    if (preg_match('#^data:image/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$#i', $val)) {
+        return $val;
+    }
+    if (preg_match('#^(?:https?://|/)[^\s"\'<>]+$#i', $val)) {
+        return $val;
+    }
+    return '';
+}
+
 // ======================================================
 // HELPER: IS SECRET GROUP
 //
@@ -368,6 +386,21 @@ if ($method === 'GET') {
                 'meta' => ['count' => count($data)],
             ]);
 
+            exit;
+        }
+
+        if ($action === 'group_image') {
+            $groupUuid = trim((string) ($_GET['id'] ?? $_GET['group'] ?? ''));
+            if ($groupUuid === '') {
+                http_response_code(400);
+                echo json_encode(['errors' => [['title' => 'Missing group', 'detail' => 'Community uuid is required.']]]);
+                exit;
+            }
+            $profileImage = _groups_image_store()->get($groupUuid, null);
+            echo json_encode([
+                'id' => $groupUuid,
+                'profile_image' => $profileImage ?: null,
+            ]);
             exit;
         }
 
@@ -663,7 +696,9 @@ if ($currentUid) {
             // RESPONSE DATA
             // ============================================
 
-            $data[] = [
+            $groupImage = _groups_image_store()->get($group->uuid(), null) ?: null;
+
+$data[] = [
 
                 'type' =>
                     'group--flexible_group',
@@ -673,6 +708,9 @@ if ($currentUid) {
 
                 'groupType' =>
                     $groupType,
+
+                'profile_image' =>
+                    $groupImage,
 
                 'ownerName' =>
                     $ownerName,
@@ -722,6 +760,9 @@ if ($currentUid) {
                             'basic_html'
 
                     ],
+
+                    'profile_image' =>
+                        $groupImage,
 
                     'created' =>
                         $createdIso
@@ -1167,6 +1208,12 @@ if ($method === 'POST') {
 
             $group->delete();
 
+            try {
+                _groups_image_store()->delete($groupUuid);
+            } catch (\Throwable $imgErr) {
+                // Non-fatal cleanup.
+            }
+
 
             // --------------------------------------------
             // RESPONSE
@@ -1602,7 +1649,23 @@ if ($method === 'POST') {
             // SAVE
             // =================================================
 
+            $profileImage = _groups_sanitize_image_url(
+                $attributes['profile_image']
+                ?? $attributes['avatar']
+                ?? $attributes['field_group_image']
+                ?? $input['profile_image']
+                ?? ''
+            );
+
             $group->save();
+
+            if ($profileImage !== '') {
+                try {
+                    _groups_image_store()->set($group->uuid(), $profileImage);
+                } catch (\Throwable $imgSaveErr) {
+                    // Non-fatal image persistence warning.
+                }
+            }
 
 
             // =================================================
@@ -1888,6 +1951,8 @@ if ($method === 'POST') {
                     'member' => true,
                     'memberCount' => count($group->getMembers()),
 
+                    'profile_image' => $profileImage !== '' ? $profileImage : null,
+
                     'attributes' => [
 
                         'label' =>
@@ -1915,6 +1980,7 @@ if ($method === 'POST') {
 
                         'isMember' => true,
                         'joined' => true,
+                        'profile_image' => $profileImage !== '' ? $profileImage : null,
 
                     ]
 
@@ -1965,6 +2031,96 @@ if ($method === 'POST') {
 
     }
 
+
+    // ==================================================
+    // UPDATE GROUP PROFILE IMAGE
+    // Owner, group manager, or admin can set or clear a
+    // community profile image.
+    // ==================================================
+
+    if ($action === 'update_group_image') {
+
+        try {
+            $groupUuid = trim((string) ($_GET['id'] ?? $input['id'] ?? ''));
+            if ($groupUuid === '') {
+                http_response_code(400);
+                echo json_encode(['errors' => [['title' => 'Missing group ID', 'detail' => 'Group UUID is required.']]]);
+                exit;
+            }
+
+            $group_storage = \Drupal::entityTypeManager()->getStorage('group');
+            $user_storage = \Drupal::entityTypeManager()->getStorage('user');
+            $groupIds = $group_storage->getQuery()->condition('uuid', $groupUuid)->accessCheck(FALSE)->execute();
+            if (empty($groupIds)) {
+                http_response_code(404);
+                echo json_encode(['errors' => [['title' => 'Not found', 'detail' => 'Community could not be found.']]]);
+                exit;
+            }
+            $group = $group_storage->load(reset($groupIds));
+            if (!$group) {
+                http_response_code(404);
+                echo json_encode(['errors' => [['title' => 'Not found', 'detail' => 'Community could not be loaded.']]]);
+                exit;
+            }
+
+            $actorUsername = trim((string) ($_GET['actor'] ?? $input['actor'] ?? ''));
+            $actorUid = (int) \Drupal::currentUser()->id();
+            $actorAccountName = (string) \Drupal::currentUser()->getAccountName();
+            if ($actorUsername !== '') {
+                $actorUser = _groups_resolve_user(null, '', $actorUsername);
+                if ($actorUser) {
+                    $actorUid = (int) $actorUser->id();
+                    $actorAccountName = (string) $actorUser->getAccountName();
+                }
+            }
+            $isAdmin = in_array(strtolower($actorUsername), ['admin', 'administrator'], TRUE)
+                || in_array(strtolower(trim($actorAccountName)), ['admin', 'administrator'], TRUE);
+            if (!$isAdmin && $actorUid !== (int) $group->getOwnerId()) {
+                $actorEntity = $actorUid > 0 ? $user_storage->load($actorUid) : null;
+                $actorMember = $actorEntity ? $group->getMember($actorEntity) : FALSE;
+                $isManager = FALSE;
+                if ($actorMember) {
+                    foreach ($actorMember->getRoles() as $role) {
+                        $rid = $role->id();
+                        if (str_ends_with($rid, '-group_manager') || str_ends_with($rid, '-admin')) {
+                            $isManager = TRUE;
+                            break;
+                        }
+                    }
+                }
+                if (!$isManager) {
+                    http_response_code(403);
+                    echo json_encode(['errors' => [['title' => 'Forbidden', 'detail' => 'Only the community owner or admin can update the profile image.']]]);
+                    exit;
+                }
+            }
+
+            $rawImg = $input['profile_image'] ?? $input['attributes']['profile_image'] ?? '';
+            $profileImage = _groups_sanitize_image_url($rawImg);
+            if (trim((string) $rawImg) !== '' && $profileImage === '') {
+                http_response_code(400);
+                echo json_encode(['errors' => [['title' => 'Invalid image', 'detail' => 'Please upload a valid image under 1 MB.']]]);
+                exit;
+            }
+
+            if ($profileImage === '') {
+                _groups_image_store()->delete($group->uuid());
+            } else {
+                _groups_image_store()->set($group->uuid(), $profileImage);
+            }
+
+            echo json_encode([
+                'success' => TRUE,
+                'id' => $group->uuid(),
+                'profile_image' => $profileImage !== '' ? $profileImage : null,
+            ]);
+            exit;
+        } catch (\Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['errors' => [['title' => 'Update Image Error', 'detail' => $e->getMessage()]]]);
+            exit;
+        }
+    }
 
     // ==================================================
     // JOIN GROUP
