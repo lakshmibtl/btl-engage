@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { ArrowLeft, Mail, KeyRound, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
 import { C, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
@@ -12,10 +11,10 @@ import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/pas
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
 export default function ForgotPasswordPage() {
-  const router = useRouter();
   const [token, setToken] = useState('');
   const [tokenState, setTokenState] = useState('none'); // none | checking | valid | invalid
   const [tokenUser, setTokenUser] = useState('');
+  const [resetDone, setResetDone] = useState(false);
 
   const [identifier, setIdentifier] = useState('');
   const [requestLoading, setRequestLoading] = useState(false);
@@ -128,15 +127,14 @@ export default function ForgotPasswordPage() {
         }
         throw new Error(data?.error || `Could not reset password (HTTP ${res.status})`);
       }
-      toast.success('Password reset successful! Redirecting to login...');
+      toast.success('Password updated successfully!');
+      setResetDone(true);
+      setNewPassword('');
+      setConfirmPassword('');
       setMessage({
         type: 'success',
-        text: data?.message || 'Password updated. Redirecting to sign in...',
+        text: 'Password updated successfully!',
       });
-      const targetUser = data?.username || tokenUser;
-      setTimeout(() => {
-        router.push(targetUser ? `/login?username=${encodeURIComponent(targetUser)}` : '/login');
-      }, 1800);
     } catch (err) {
       const msg = err.message || 'Could not reset password';
       setMessage({ type: 'error', text: msg });
@@ -185,7 +183,7 @@ export default function ForgotPasswordPage() {
             </div>
           )}
 
-          {token && tokenState === 'valid' && (
+          {token && tokenState === 'valid' && !resetDone && (
             <form onSubmit={handleCompleteReset} style={styles.form}>
               <div style={styles.inputGroup}>
                 <label style={styles.label}>New Password</label>
@@ -250,6 +248,16 @@ export default function ForgotPasswordPage() {
             </form>
           )}
 
+          {token && resetDone && (
+            <div style={{ textAlign: 'center', padding: '12px 0 6px', color: C.heading, fontSize: '14px', lineHeight: 1.6 }}>
+              <CheckCircle2 size={36} color="#10b981" style={{ marginBottom: 10 }} />
+              <div style={{ fontWeight: 700, color: '#065f46' }}>Password updated successfully!</div>
+              <div style={{ fontSize: '13px', color: C.muted, marginTop: 6 }}>
+                You can now close this page or sign in with your new password.
+              </div>
+            </div>
+          )}
+
           {(!token || tokenState === 'invalid') && !requestDone && (
             <form onSubmit={handleRequestReset} style={styles.form}>
               <div style={styles.inputGroup}>
@@ -291,11 +299,13 @@ export default function ForgotPasswordPage() {
             </div>
           )}
 
-          <div style={styles.cardFooter}>
-            <Link href="/login" style={{ ...styles.switchBtn, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <ArrowLeft size={14} /> Back to Sign In
-            </Link>
-          </div>
+          {!token && (
+            <div style={styles.cardFooter}>
+              <Link href="/login" style={{ ...styles.switchBtn, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <ArrowLeft size={14} /> Back to Sign In
+              </Link>
+            </div>
+          )}
         </div>
       </div>
     </div>
