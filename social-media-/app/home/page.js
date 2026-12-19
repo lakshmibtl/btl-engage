@@ -1652,7 +1652,7 @@ const apiPeople = usrJson.data
       showToast('Post text cannot be empty.');
       return;
     }
-    if (!isPostOwner(post, currentUser)) {
+    if (!isPostOwner(post, currentUser, { allowAdmin: true })) {
       showToast('You can only edit your own posts.');
       return;
     }
@@ -2154,30 +2154,28 @@ const apiPeople = usrJson.data
                 </div>
                 {isPostOwner(post, currentUser, { allowAdmin: true }) && editPostId !== post.id && (
                   <div style={{ display: 'flex', gap: '6px', marginLeft: 'auto', flexShrink: 0 }}>
-                    {isPostOwner(post, currentUser) && (
-                      <button
-                        type="button"
-                        title="Edit post"
-                        aria-label="Edit post"
-                        onClick={() => {
-                          setEditPostId(post.id);
-                          setEditPostText(post.content || '');
-                        }}
-                        style={{
-                          border: `1px solid ${C.borderLight}`,
-                          background: '#fff',
-                          color: C.muted,
-                          borderRadius: 8,
-                          padding: '6px 8px',
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Pencil size={14} />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      title="Edit post"
+                      aria-label="Edit post"
+                      onClick={() => {
+                        setEditPostId(post.id);
+                        setEditPostText(post.content || '');
+                      }}
+                      style={{
+                        border: `1px solid ${C.borderLight}`,
+                        background: '#fff',
+                        color: C.muted,
+                        borderRadius: 8,
+                        padding: '6px 8px',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Pencil size={14} />
+                    </button>
                     <button
                       type="button"
                       title="Delete post"

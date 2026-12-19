@@ -1326,7 +1326,7 @@ export default function CommunityPage({ params }) {
   }
 
   async function handleEditCommunityPost(post) {
-    if (!isPostOwner(post, sessionUser)) {
+    if (!isPostOwner(post, sessionUser, { allowAdmin: true })) {
       showToast('You can only edit your own posts.');
       return;
     }
@@ -2041,30 +2041,28 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                         </div>
                         {isPostOwner(post, sessionUser, { allowAdmin: true }) && editPostId !== post.id && (
                           <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-                            {isPostOwner(post, sessionUser) && (
-                              <button
-                                type="button"
-                                title="Edit post"
-                                aria-label="Edit post"
-                                onClick={() => {
-                                  setEditPostId(post.id);
-                                  setEditPostText(content);
-                                }}
-                                style={{
-                                  border: `1px solid ${C.border || '#e2e8f0'}`,
-                                  background: '#fff',
-                                  color: C.muted || '#64748b',
-                                  borderRadius: 8,
-                                  padding: '6px 8px',
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                }}
-                              >
-                                <Pencil size={14} />
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              title="Edit post"
+                              aria-label="Edit post"
+                              onClick={() => {
+                                setEditPostId(post.id);
+                                setEditPostText(content);
+                              }}
+                              style={{
+                                border: `1px solid ${C.border || '#e2e8f0'}`,
+                                background: '#fff',
+                                color: C.muted || '#64748b',
+                                borderRadius: 8,
+                                padding: '6px 8px',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <Pencil size={14} />
+                            </button>
                             <button
                               type="button"
                               title="Delete post"

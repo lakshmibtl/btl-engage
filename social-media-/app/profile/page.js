@@ -1218,7 +1218,7 @@ function ProfileContent() {
       authorDrupalUid: p.authorDrupalUid || p.uid,
       author: p.author,
     };
-    if (!isPostOwner(ownerCheck, sessionUser || { name, uuid: profile?.userUuid, uid: profile?.uid })) {
+    if (!isPostOwner(ownerCheck, sessionUser || { name, uuid: profile?.userUuid, uid: profile?.uid }, { allowAdmin: true })) {
       toast.error('You can only edit your own posts.');
       return;
     }
@@ -2032,7 +2032,7 @@ function ProfileContent() {
                               >
                                 <Eye size={12} />
                               </button>
-                              {isMe && (
+                              {(isMe || isAdminPortalRole(sessionUser?.role, sessionUser?.name)) && (
                                 <button
                                   type="button"
                                   title="Edit"
@@ -2149,7 +2149,7 @@ function ProfileContent() {
             ) : null}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, gap: 10, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', gap: 8 }}>
-                {isMe && (
+                {(isMe || isAdminPortalRole(sessionUser?.role, sessionUser?.name)) && (
                   <button
                     type="button"
                     onClick={() => handleEditPost(viewingPost)}
