@@ -2,6 +2,7 @@
 
 import { getApiUrl } from './config';
 import { isAdminPortalRole } from './authRole';
+import { ensurePostVideoField, isVideoFile, uploadPostBinary } from './postMedia';
 
 /**
  * Resolve JSON:API bundle path segment from a post type string.
@@ -153,6 +154,105 @@ export async function patchPostText({ apiBase, id, type, text, token } = {}) {
   }
 
   return editViaContentProxy({ apiBase: base, entityType: 'post', id, bundle, text });
+}
+
+/**
+ * Update post text plus optional image/video attachments (uploads new files, preserves kept IDs,
+ * and falls back/uses content_edit_proxy.php so media edits & bundle promotion work cleanly).
+ */
+export async function updatePostContent({
+  apiBase,
+  id,
+  type = 'post--post',
+  text = '',
+  imageIds = null,
+  videoIds = null,
+  newFiles = [],
+  onProgress,
+} = {}) {
+  if (!id) throw new Error('Missing post id');
+  const base = (apiBase || getApiUrl()).replace(/\/$/, '');
+  const files = Array.isArray(newFiles) ? newFiles.filter(Boolean) : [];
+  const keptImgIds = Array.isArray(imageIds) ? imageIds.filter(Boolean) : [];
+  const keptVidIds = Array.isArray(videoIds) ? videoIds.filter(Boolean) : [];
+
+  if (imageIds === null && videoIds === null && files.length === 0) {
+    const res = await patchPostText({ apiBase: base, id, type, text });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.error || `Could not update post (${res.status})`);
+    }
+    return {
+      ok: true,
+      id,
+      replacedId: id,
+      type,
+      text: String(text || '').trim(),
+      imageIds: null,
+      videoIds: null,
+      imageUrls: null,
+      videoUrls: null,
+    };
+  }
+
+  const uploadedImgIds = [];
+  const uploadedVidIds = [];
+  if (files.length > 0) {
+    const csrf = await getCsrfToken(base);
+    if (files.some((f) => isVideoFile(f))) {
+      await ensurePostVideoField(base);
+    }
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const video = isVideoFile(f);
+      const fid = await uploadPostBinary(base, video ? 'field_post_video' : 'field_post_image', f, csrf, {
+        onProgress: (pct) => {
+          const overall = Math.round(((i + pct / 100) / files.length) * 90);
+          onProgress?.({ label: `Uploading ${video ? 'video' : 'photo'} ${i + 1}/${files.length}…`, percent: overall });
+        },
+      });
+      if (video) uploadedVidIds.push(fid);
+      else uploadedImgIds.push(fid);
+    }
+  }
+
+  onProgress?.({ label: 'Saving changes…', percent: 95 });
+  const finalImageIds = [...keptImgIds, ...uploadedImgIds];
+  const finalVideoIds = [...keptVidIds, ...uploadedVidIds];
+
+  const res = await fetch(`${base}/content_edit_proxy.php`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      entity_type: 'post',
+      id,
+      bundle: postBundleFromType(type),
+      text: String(text || ''),
+      image_ids: finalImageIds,
+      video_ids: finalVideoIds,
+    }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.error || `Could not update post (${res.status})`);
+  }
+
+  const resolvedImgIds = Array.isArray(json?.image_ids) ? json.image_ids : finalImageIds;
+  const resolvedVidIds = Array.isArray(json?.video_ids) ? json.video_ids : finalVideoIds;
+  const toFileUrl = (fid) => `${base}/post_image.php?file_id=${encodeURIComponent(fid)}`;
+
+  return {
+    ok: true,
+    id: json?.id || id,
+    replacedId: json?.replaced_id || id,
+    type: json?.type || (resolvedImgIds.length || resolvedVidIds.length ? 'post--photo' : type),
+    text: json?.text ?? String(text || '').trim(),
+    imageIds: resolvedImgIds,
+    videoIds: resolvedVidIds,
+    imageUrls: resolvedImgIds.map(toFileUrl),
+    videoUrls: resolvedVidIds.map(toFileUrl),
+  };
 }
 
 /**

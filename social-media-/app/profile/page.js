@@ -27,9 +27,10 @@ import {
   isVideoFile,
   uploadPostBinary,
 } from '../../lib/postMedia';
-import { isPostOwner, patchPostText, deletePostEntity } from '../../lib/postCrud';
+import { isPostOwner, deletePostEntity } from '../../lib/postCrud';
 import { isAdminPortalRole } from '../../lib/authRole';
 import MediaUploadModal from '../../components/MediaUploadModal';
+import EditPostModal from '../../components/EditPostModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { PRESET_AVATARS, presetAvatarToPngDataUrl, getPresetAvatarPreviewUrl } from '../../lib/presetAvatars';
 
@@ -207,8 +208,6 @@ function ProfileContent() {
   const [pendingDeletePost, setPendingDeletePost] = useState(null);
   const [deletingPost, setDeletingPost] = useState(false);
   const [editingPost, setEditingPost] = useState(null);
-  const [editPostText, setEditPostText] = useState('');
-  const [savingPostEdit, setSavingPostEdit] = useState(false);
 
   const API_ENDPOINT = `${API}/profile/profile`;
 
@@ -997,13 +996,15 @@ function ProfileContent() {
             let postImg = null;
             let postImgs = [];
             let postVideos = [];
+            let imageIds = [];
+            let videoIds = [];
             if (p.type === 'post--photo') {
               const fileRel = p.relationships?.field_post_image?.data;
-              const fileIds = Array.isArray(fileRel) ? fileRel.map(r => r?.id).filter(Boolean) : (fileRel?.id ? [fileRel.id] : []);
-              postImgs = fileIds.map(fid => filesMap[fid] || `${apiBase}/post_image.php?file_id=${encodeURIComponent(fid)}`);
+              imageIds = Array.isArray(fileRel) ? fileRel.map(r => r?.id).filter(Boolean) : (fileRel?.id ? [fileRel.id] : []);
+              postImgs = imageIds.map(fid => filesMap[fid] || `${apiBase}/post_image.php?file_id=${encodeURIComponent(fid)}`);
               postImg = postImgs[0] || null;
               const videoRel = p.relationships?.field_post_video?.data;
-              const videoIds = Array.isArray(videoRel) ? videoRel.map(r => r?.id).filter(Boolean) : (videoRel?.id ? [videoRel.id] : []);
+              videoIds = Array.isArray(videoRel) ? videoRel.map(r => r?.id).filter(Boolean) : (videoRel?.id ? [videoRel.id] : []);
               postVideos = videoIds.map(fid => filesMap[fid] || `${apiBase}/post_image.php?file_id=${encodeURIComponent(fid)}`);
             }
             return {
@@ -1017,6 +1018,8 @@ function ProfileContent() {
               image: postImg,
               images: postImgs,
               videos: postVideos,
+              imageIds,
+              videoIds,
               visibility: followingMeta[p.id] === 'following' || String(p.attributes?.field_visibility || '1') === '3'
                 ? '3'
                 : String(p.attributes?.field_visibility || '1')
@@ -1222,48 +1225,49 @@ function ProfileContent() {
       toast.error('You can only edit your own posts.');
       return;
     }
-    setEditingPost(p);
-    setEditPostText(p.text || '');
+    const imgIds = Array.isArray(p.imageIds) ? p.imageIds : [];
+    const imgs = Array.isArray(p.images) ? p.images : (p.image ? [p.image] : []);
+    const vidIds = Array.isArray(p.videoIds) ? p.videoIds : [];
+    const vids = Array.isArray(p.videos) ? p.videos : [];
+    setEditingPost({
+      id: p.id,
+      type: p.type || ((imgs.length || vids.length) ? 'post--photo' : 'post--post'),
+      text: p.text === '(no text)' ? '' : (p.text || ''),
+      images: imgIds.map((id, idx) => ({
+        id,
+        url: imgs[idx] || `${API_BASE}/post_image.php?file_id=${encodeURIComponent(id)}`,
+      })),
+      videos: vidIds.map((id, idx) => ({
+        id,
+        url: vids[idx] || `${API_BASE}/post_image.php?file_id=${encodeURIComponent(id)}`,
+      })),
+    });
   };
 
-  const handleSavePostEdit = async (e) => {
-    if (e?.preventDefault) e.preventDefault();
-    const p = editingPost;
-    if (!p || savingPostEdit) return;
-    const next = editPostText.trim();
-    if (!next) {
-      toast.error('Post text cannot be empty.');
-      return;
+  const handleProfilePostEditSaved = (result) => {
+    if (!editingPost) return;
+    const targetId = editingPost.id;
+    const nextImgs = Array.isArray(result.imageUrls) ? result.imageUrls : [];
+    const nextVids = Array.isArray(result.videoUrls) ? result.videoUrls : [];
+    const nextImageIds = Array.isArray(result.imageIds) ? result.imageIds : [];
+    const nextVideoIds = Array.isArray(result.videoIds) ? result.videoIds : [];
+    const applyPatch = (x) => ({
+      ...x,
+      id: result.id || x.id,
+      type: result.type || x.type,
+      text: result.text || '(no text)',
+      image: nextImgs[0] || null,
+      images: nextImgs,
+      videos: nextVids,
+      imageIds: nextImageIds,
+      videoIds: nextVideoIds,
+    });
+    setPosts((prev) => prev.map((x) => (x.id === targetId ? applyPatch(x) : x)));
+    setViewingPost((prev) => (prev && prev.id === targetId ? applyPatch(prev) : prev));
+    if (result.replacedId && result.id && result.id !== result.replacedId) {
+      loadPosts();
     }
-    setSavingPostEdit(true);
-    const previous = posts;
-    const prevViewing = viewingPost;
-    setPosts((prev) => prev.map((x) => (x.id === p.id ? { ...x, text: next } : x)));
-    if (viewingPost?.id === p.id) {
-      setViewingPost((prev) => (prev ? { ...prev, text: next } : prev));
-    }
-    try {
-      const type = p.type || ((p.images?.length || p.videos?.length) ? 'post--photo' : 'post--post');
-      const res = await patchPostText({
-        apiBase: API_BASE,
-        id: p.id,
-        type,
-        text: next,
-      });
-      if (!res.ok) {
-        setPosts(previous);
-        if (prevViewing) setViewingPost(prevViewing);
-        throw new Error('Could not update post');
-      }
-      setEditingPost(null);
-      toast.success('Post updated');
-    } catch (err) {
-      setPosts(previous);
-      if (prevViewing) setViewingPost(prevViewing);
-      toast.error(err.message || 'Could not update post');
-    } finally {
-      setSavingPostEdit(false);
-    }
+    setEditingPost(null);
   };
 
   const handleDeletePost = (p) => {
@@ -2198,64 +2202,12 @@ function ProfileContent() {
         </div>
       )}
 
-      {editingPost && (
-        <div
-          onClick={() => { if (!savingPostEdit) setEditingPost(null); }}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', zIndex: 12000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSavePostEdit}
-            style={{ background: '#fff', borderRadius: 16, maxWidth: 480, width: '100%', padding: 20, boxShadow: '0 20px 45px rgba(15,23,42,0.25)' }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: C.heading }}>Edit Post</h3>
-              <button
-                type="button"
-                disabled={savingPostEdit}
-                onClick={() => setEditingPost(null)}
-                aria-label="Close"
-                style={{ background: 'none', border: 'none', color: C.muted, cursor: 'pointer', display: 'flex', padding: 2 }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <MentionInput
-              multiline
-              rows={4}
-              value={editPostText}
-              onChange={(e) => setEditPostText(e.target.value)}
-              placeholder="Update your post text..."
-              style={{
-                width: '100%',
-                borderRadius: 10,
-                border: `1px solid ${C.border}`,
-                padding: '10px 12px',
-                fontSize: 14,
-                fontFamily: 'inherit',
-                boxSizing: 'border-box',
-              }}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 14 }}>
-              <button
-                type="button"
-                disabled={savingPostEdit}
-                onClick={() => setEditingPost(null)}
-                style={{ padding: '8px 16px', borderRadius: 8, border: `1px solid ${C.border}`, background: '#fff', color: C.heading, fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingPostEdit || !editPostText.trim()}
-                style={{ ...btnBlue, padding: '8px 18px', fontSize: 13, opacity: (savingPostEdit || !editPostText.trim()) ? 0.6 : 1 }}
-              >
-                {savingPostEdit ? 'Saving...' : 'Save'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <EditPostModal
+        open={Boolean(editingPost)}
+        post={editingPost}
+        onClose={() => setEditingPost(null)}
+        onSaved={handleProfilePostEditSaved}
+      />
       {followModal && (() => {
         const rawList = followModal === 'followers' ? followersList : followingList;
         const q = followModalSearch.trim().toLowerCase();

@@ -21,8 +21,9 @@ import {
   isVideoFile,
   uploadPostBinary,
 } from '../../lib/postMedia';
-import { isPostOwner, isCommentOwner, patchPostText, deletePostEntity, deleteCommentEntity, removeCommentTreeFromList } from '../../lib/postCrud';
+import { isPostOwner, isCommentOwner, deletePostEntity, deleteCommentEntity, removeCommentTreeFromList } from '../../lib/postCrud';
 import MediaUploadModal from '../../components/MediaUploadModal';
+import EditPostModal from '../../components/EditPostModal';
 import PostLikesModal from '../../components/PostLikesModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
 
@@ -244,19 +245,29 @@ function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
     let postImg = null;
     let postImgs = [];
     let postVideos = [];
+    let imageIds = [];
+    let videoIds = [];
     if (item.type === 'post--photo') {
       const fileRel = item.relationships?.field_post_image?.data;
-      const fileIds = Array.isArray(fileRel)
+      const rawImageIds = Array.isArray(fileRel)
         ? fileRel.map((r) => r?.id).filter(Boolean)
         : (fileRel?.id ? [fileRel.id] : []);
-      postImgs = fileIds.map((fid) => filesMap[fid]).filter(Boolean);
+      const resolvedImgs = rawImageIds
+        .map((fid) => ({ id: fid, url: filesMap[fid] }))
+        .filter((x) => Boolean(x.url));
+      imageIds = resolvedImgs.map((x) => x.id);
+      postImgs = resolvedImgs.map((x) => x.url);
       postImg = postImgs.length > 0 ? postImgs[0] : null;
 
       const videoRel = item.relationships?.field_post_video?.data;
-      const videoIds = Array.isArray(videoRel)
+      const rawVideoIds = Array.isArray(videoRel)
         ? videoRel.map((r) => r?.id).filter(Boolean)
         : (videoRel?.id ? [videoRel.id] : []);
-      postVideos = videoIds.map((fid) => filesMap[fid]).filter(Boolean);
+      const resolvedVideos = rawVideoIds
+        .map((fid) => ({ id: fid, url: filesMap[fid] }))
+        .filter((x) => Boolean(x.url));
+      videoIds = resolvedVideos.map((x) => x.id);
+      postVideos = resolvedVideos.map((x) => x.url);
     }
 
     const created = item.attributes?.created;
@@ -281,6 +292,8 @@ function mapApiItemsToFeedPosts(items, ctx, currentLoggedUser) {
       image: postImg,
       images: postImgs,
       videos: postVideos,
+      imageIds,
+      videoIds,
       allowLikes: authorPrefs[authorKey]?.allow_likes !== false,
       allowComments: authorPrefs[authorKey]?.allow_comments !== false,
       userReaction: userLikesMap[item.id] ? 'like' : null,
@@ -490,8 +503,7 @@ function MainMasterSocialFrontendContent() {
   const [feelingOptions, setFeelingOptions] = useState(FEELING_OPTIONS);
   const [postVisibility, setPostVisibility] = useState('1');
   const [isVisibilityMenuOpen, setIsVisibilityMenuOpen] = useState(false);
-  const [editPostId, setEditPostId] = useState(null);
-  const [editPostText, setEditPostText] = useState('');
+  const [editingPost, setEditingPost] = useState(null);
   const [newPostImages, setNewPostImages] = useState([]);
   const [newPostFiles, setNewPostFiles] = useState([]);
   const [newImageUrlInput, setNewImageUrlInput] = useState('');
@@ -1644,43 +1656,31 @@ const apiPeople = usrJson.data
     }
   };
 
-  const handleEditPostSubmit = async (id) => {
-    const post = posts.find((p) => p.id === id);
-    if (!post) return;
-    const nextText = editPostText.trim();
-    if (!nextText) {
-      showToast('Post text cannot be empty.');
-      return;
+  const handlePostEditSaved = (result) => {
+    if (!editingPost) return;
+    const targetId = editingPost.id;
+    const nextImgs = Array.isArray(result.imageUrls) ? result.imageUrls : [];
+    const nextVids = Array.isArray(result.videoUrls) ? result.videoUrls : [];
+    savePostsState(
+      posts.map((p) => {
+        if (p.id !== targetId) return p;
+        return {
+          ...p,
+          id: result.id || p.id,
+          apiType: result.type || p.apiType,
+          content: result.text ?? p.content,
+          image: nextImgs[0] || null,
+          images: nextImgs,
+          videos: nextVids,
+          imageIds: Array.isArray(result.imageIds) ? result.imageIds : [],
+          videoIds: Array.isArray(result.videoIds) ? result.videoIds : [],
+        };
+      })
+    );
+    if (result.replacedId && result.id && result.id !== result.replacedId) {
+      setFeedReloadKey((k) => k + 1);
     }
-    if (!isPostOwner(post, currentUser, { allowAdmin: true })) {
-      showToast('You can only edit your own posts.');
-      return;
-    }
-
-    const previous = posts;
-    savePostsState(posts.map((p) => (p.id === id ? { ...p, content: nextText } : p)));
-    setEditPostId(null);
-
-    try {
-      if (post.apiType || post.id) {
-        const res = await patchPostText({
-          apiBase: getApiUrl(),
-          id,
-          type: post.apiType || 'post--post',
-          text: nextText,
-        });
-        if (!res.ok) {
-          savePostsState(previous);
-          showToast('Could not update post. Please try again.');
-          return;
-        }
-      }
-      showToast('Post updated');
-    } catch (e) {
-      console.error('Edit failed', e);
-      savePostsState(previous);
-      showToast('Could not update post. Please try again.');
-    }
+    setEditingPost(null);
   };
 
   const trends = ['#Innovation', '#CompanyNews', '#Leadership', '#Wellness', '#CustomerFirst', '#AI', '#Diversity'];
@@ -2152,15 +2152,30 @@ const apiPeople = usrJson.data
                     </span>
                   </div>
                 </div>
-                {isPostOwner(post, currentUser, { allowAdmin: true }) && editPostId !== post.id && (
+                {isPostOwner(post, currentUser, { allowAdmin: true }) && (
                   <div style={{ display: 'flex', gap: '6px', marginLeft: 'auto', flexShrink: 0 }}>
                     <button
                       type="button"
                       title="Edit post"
                       aria-label="Edit post"
                       onClick={() => {
-                        setEditPostId(post.id);
-                        setEditPostText(post.content || '');
+                        const imgIds = Array.isArray(post.imageIds) ? post.imageIds : [];
+                        const imgs = Array.isArray(post.images) ? post.images : (post.image ? [post.image] : []);
+                        const vidIds = Array.isArray(post.videoIds) ? post.videoIds : [];
+                        const vids = Array.isArray(post.videos) ? post.videos : [];
+                        setEditingPost({
+                          id: post.id,
+                          type: post.apiType || 'post--post',
+                          text: post.content || '',
+                          images: imgIds.map((id, idx) => ({
+                            id,
+                            url: imgs[idx] || `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(id)}`,
+                          })),
+                          videos: vidIds.map((id, idx) => ({
+                            id,
+                            url: vids[idx] || `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(id)}`,
+                          })),
+                        });
                       }}
                       style={{
                         border: `1px solid ${C.borderLight}`,
@@ -2201,15 +2216,7 @@ const apiPeople = usrJson.data
               {post.tag && post.tag !== 'UPDATE' && post.tag !== 'NEW' && (
                 <span style={S.badgePurple}>{post.tag}</span>
               )}
-              {editPostId === post.id ? (
-                <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <MentionInput multiline value={editPostText} onChange={(e) => setEditPostText(e.target.value)} style={{ width: '100%', minHeight: '60px', borderRadius: '8px', border: `1px solid ${C.borderLight}`, padding: '8px' }} />
-                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                    <button onClick={() => setEditPostId(null)} style={{ padding: '6px 12px', borderRadius: '8px', border: `1px solid ${C.borderLight}`, backgroundColor: '#fff', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>Cancel</button>
-                    <button onClick={() => handleEditPostSubmit(post.id)} style={{ padding: '6px 12px', borderRadius: '8px', border: 'none', backgroundColor: G.brand, color: '#fff', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>Save</button>
-                  </div>
-                </div>
-              ) : (() => {
+              {(() => {
                 const parsed = parsePostFeeling(post.content);
                 const postFeeling = post.feeling || parsed.feeling;
                 const displayBody =
@@ -2612,6 +2619,12 @@ const apiPeople = usrJson.data
         onClose={() => setLikesModal(null)}
         likers={likesModal?.likers || []}
         totalCount={likesModal?.totalCount || 0}
+      />
+      <EditPostModal
+        open={Boolean(editingPost)}
+        post={editingPost}
+        onClose={() => setEditingPost(null)}
+        onSaved={handlePostEditSaved}
       />
       <ConfirmDialog
         open={Boolean(pendingDelete)}

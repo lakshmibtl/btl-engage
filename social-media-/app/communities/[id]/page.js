@@ -21,8 +21,9 @@ import {
   isVideoFile,
   uploadPostBinary,
 } from '../../../lib/postMedia';
-import { isPostOwner, isCommentOwner, patchPostText, deletePostEntity, deleteCommentEntity, removeCommentTreeFromList } from '../../../lib/postCrud';
+import { isPostOwner, isCommentOwner, deletePostEntity, deleteCommentEntity, removeCommentTreeFromList } from '../../../lib/postCrud';
 import MediaUploadModal from '../../../components/MediaUploadModal';
+import EditPostModal from '../../../components/EditPostModal';
 import PostLikesModal from '../../../components/PostLikesModal';
 import ConfirmDialog from '../../../components/ConfirmDialog';
 
@@ -170,8 +171,7 @@ export default function CommunityPage({ params }) {
   const [commentsMap, setCommentsMap] = useState({});
   const [likedAnimationPostId, setLikedAnimationPostId] = useState(null);
   const [replyTo, setReplyTo] = useState(null); // { postId, commentId, author }
-  const [editPostId, setEditPostId] = useState(null);
-  const [editPostText, setEditPostText] = useState('');
+  const [editingPost, setEditingPost] = useState(null);
 
   // Admin / Membership states
   const [isAdmin, setIsAdmin] = useState(false);
@@ -1325,45 +1325,54 @@ export default function CommunityPage({ params }) {
     }
   }
 
-  async function handleEditCommunityPost(post) {
-    if (!isPostOwner(post, sessionUser, { allowAdmin: true })) {
-      showToast('You can only edit your own posts.');
-      return;
-    }
-    if (!editPostText.trim()) return;
-    const previous = posts;
-    const nextText = editPostText.trim();
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === post.id
-          ? {
-              ...p,
-              attributes: {
-                ...p.attributes,
-                field_post: { ...(p.attributes?.field_post || {}), value: nextText },
-              },
-            }
-          : p
-      )
-    );
-    setEditPostId(null);
-    try {
-      const res = await patchPostText({
-        apiBase: getApiUrl(),
-        id: post.id,
-        type: post.type || 'post--post',
-        text: nextText,
+  function handleCommunityPostEditSaved(result) {
+    if (!editingPost) return;
+    const targetId = editingPost.id;
+    const nextImageIds = Array.isArray(result.imageIds) ? result.imageIds : [];
+    const nextVideoIds = Array.isArray(result.videoIds) ? result.videoIds : [];
+    const nextImageUrls = Array.isArray(result.imageUrls) ? result.imageUrls : [];
+    const nextVideoUrls = Array.isArray(result.videoUrls) ? result.videoUrls : [];
+
+    setImagesMap((prev) => {
+      const next = { ...prev };
+      nextImageIds.forEach((fid, idx) => {
+        if (fid && nextImageUrls[idx]) next[fid] = nextImageUrls[idx];
       });
-      if (!res.ok) {
-        setPosts(previous);
-        showToast('Could not update post.');
-        return;
-      }
-      showToast('Post updated');
-    } catch (err) {
-      setPosts(previous);
-      showToast(err.message || 'Could not update post.');
+      nextVideoIds.forEach((fid, idx) => {
+        if (fid && nextVideoUrls[idx]) next[fid] = nextVideoUrls[idx];
+      });
+      return next;
+    });
+
+    setPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== targetId) return p;
+        return {
+          ...p,
+          id: result.id || p.id,
+          type: result.type || p.type,
+          attributes: {
+            ...p.attributes,
+            field_post: { ...(p.attributes?.field_post || {}), value: result.text ?? '' },
+          },
+          relationships: {
+            ...(p.relationships || {}),
+            field_post_image: {
+              ...(p.relationships?.field_post_image || {}),
+              data: nextImageIds.map((fid) => ({ type: 'file--file', id: fid })),
+            },
+            field_post_video: {
+              ...(p.relationships?.field_post_video || {}),
+              data: nextVideoIds.map((fid) => ({ type: 'file--file', id: fid })),
+            },
+          },
+        };
+      })
+    );
+    if (result.replacedId && result.id && result.id !== result.replacedId) {
+      fetchPosts();
     }
+    setEditingPost(null);
   }
 
   function handleDeleteCommunityPost(post) {
@@ -2039,15 +2048,31 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                             <div style={G.postTime}>Just now · Anyone</div>
                           </div>
                         </div>
-                        {isPostOwner(post, sessionUser, { allowAdmin: true }) && editPostId !== post.id && (
+                        {isPostOwner(post, sessionUser, { allowAdmin: true }) && (
                           <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
                             <button
                               type="button"
                               title="Edit post"
                               aria-label="Edit post"
                               onClick={() => {
-                                setEditPostId(post.id);
-                                setEditPostText(content);
+                                const rawText = post.attributes?.field_post?.value?.replace(/(<([^>]+)>)/gi, '') || '';
+                                setEditingPost({
+                                  id: post.id,
+                                  type: post.type || 'post--post',
+                                  text: rawText,
+                                  images: imageRels
+                                    .map((r) => ({
+                                      id: r?.id,
+                                      url: imagesMap[r?.id] || (r?.id ? `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(r.id)}` : ''),
+                                    }))
+                                    .filter((x) => Boolean(x.id && x.url)),
+                                  videos: videoRels
+                                    .map((r) => ({
+                                      id: r?.id,
+                                      url: imagesMap[r?.id] || (r?.id ? `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(r.id)}` : ''),
+                                    }))
+                                    .filter((x) => Boolean(x.id && x.url)),
+                                });
                               }}
                               style={{
                                 border: `1px solid ${C.border || '#e2e8f0'}`,
@@ -2087,58 +2112,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                       </div>
 
                       {/* Post Body */}
-                      {editPostId === post.id ? (
-                        <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          <MentionInput
-                            multiline
-                            allowedUsers={communityMentionUsers}
-                            value={editPostText}
-                            onChange={(e) => setEditPostText(e.target.value)}
-                            style={{
-                              width: '100%',
-                              minHeight: '60px',
-                              borderRadius: '8px',
-                              border: `1px solid ${C.border || '#e2e8f0'}`,
-                              padding: '8px',
-                            }}
-                          />
-                          <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                            <button
-                              type="button"
-                              onClick={() => setEditPostId(null)}
-                              style={{
-                                padding: '6px 12px',
-                                borderRadius: '8px',
-                                border: `1px solid ${C.border || '#e2e8f0'}`,
-                                background: '#fff',
-                                cursor: 'pointer',
-                                fontSize: '13px',
-                                fontWeight: 600,
-                              }}
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleEditCommunityPost(post)}
-                              style={{
-                                padding: '6px 12px',
-                                borderRadius: '8px',
-                                border: 'none',
-                                background: C.primary || '#07518a',
-                                color: '#fff',
-                                cursor: 'pointer',
-                                fontSize: '13px',
-                                fontWeight: 600,
-                              }}
-                            >
-                              Save
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        content.trim() && <p style={G.postText}>{renderContentWithTags(content)}</p>
-                      )}
+                      {content.trim() && <p style={G.postText}>{renderContentWithTags(content)}</p>}
 
                       {/* Render Image / Video Attachments */}
                       {mediaCount > 0 && (
@@ -2632,6 +2606,13 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
         onClose={() => setLikesModal(null)}
         likers={likesModal?.likers || []}
         totalCount={likesModal?.totalCount || 0}
+      />
+      <EditPostModal
+        open={Boolean(editingPost)}
+        post={editingPost}
+        allowedMentionUsers={communityMentionUsers}
+        onClose={() => setEditingPost(null)}
+        onSaved={handleCommunityPostEditSaved}
       />
       <ConfirmDialog
         open={Boolean(pendingDelete)}
