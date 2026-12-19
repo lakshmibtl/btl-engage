@@ -158,6 +158,44 @@ const monthNames = [
   'DEC'
 ];
 
+/** Extract up to 3 uppercase avatar initial badges from an RSVP user array. */
+function rsvpAvatarInitials(list = []) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .slice(0, 3)
+    .map((att) => String(att?.name || att?.username || 'U').trim().substring(0, 2).toUpperCase());
+}
+
+/** Render overlapping mini avatar circles for attendance pills. */
+function renderRsvpAvatarStack(avatars = [], palette = ['#10b981', '#ef4444', '#f59e0b']) {
+  if (!Array.isArray(avatars) || avatars.length === 0) return null;
+  return (
+    <div style={{ display: 'flex', alignItems: 'center' }}>
+      {avatars.slice(0, 3).map((initials, idx) => (
+        <div
+          key={idx}
+          style={{
+            width: '18px',
+            height: '18px',
+            borderRadius: '50%',
+            backgroundColor: palette[idx % palette.length],
+            color: '#ffffff',
+            fontSize: '8px',
+            fontWeight: '800',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: '1.5px solid #ffffff',
+            marginLeft: idx > 0 ? '-5px' : '0',
+          }}
+        >
+          {initials}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Normalize time strings like "09:30:00" or "9:30" into "HH:MM". */
 function normalizeTimeHm(t) {
   const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})/);
@@ -1050,11 +1088,9 @@ const [
                   ? item.notAttendees.length
                   : Number(item.notAttendingCount || 0),
 
-                attendeeAvatars: Array.isArray(item.attendees)
-                  ? item.attendees.slice(0, 3).map((att) =>
-                      String(att?.name || att?.username || 'U').trim().substring(0, 2).toUpperCase()
-                    )
-                  : [],
+                attendeeAvatars: rsvpAvatarInitials(item.attendees),
+
+                notAttendeeAvatars: rsvpAvatarInitials(item.notAttendees),
 
                 going: false,
                 notGoing: false,
@@ -1222,9 +1258,8 @@ const [
         ? [...prevNotAtt.filter((a) => !isMeEntry(a)), meEntry]
         : prevNotAtt.filter((a) => !isMeEntry(a));
 
-      const nextAvatars = nextList
-        .slice(0, 3)
-        .map((a) => String(a?.name || a?.username || 'U').trim().substring(0, 2).toUpperCase());
+      const nextAvatars = rsvpAvatarInitials(nextList);
+      const nextNotAvatars = rsvpAvatarInitials(nextNotList);
 
       setEvents((prev) =>
         prev.map((evt) =>
@@ -1238,6 +1273,7 @@ const [
                 notAttendeeUsers: nextNotList,
                 notAttendingCount: nextNotList.length,
                 attendeeAvatars: nextAvatars,
+                notAttendeeAvatars: nextNotAvatars,
               }
             : evt
         )
@@ -1268,9 +1304,7 @@ const [
           const serverAttendees = json?.data?.attendees;
           const serverNotAttendees = json?.data?.notAttendees;
           if (Array.isArray(serverAttendees)) {
-            const serverAvatars = serverAttendees
-              .slice(0, 3)
-              .map((a) => String(a?.name || a?.username || 'U').trim().substring(0, 2).toUpperCase());
+            const serverAvatars = rsvpAvatarInitials(serverAttendees);
             setEvents((prev) =>
               prev.map((evt) =>
                 evt.id === eventId
@@ -1282,6 +1316,7 @@ const [
                         ? {
                             notAttendeeUsers: serverNotAttendees,
                             notAttendingCount: serverNotAttendees.length,
+                            notAttendeeAvatars: rsvpAvatarInitials(serverNotAttendees),
                             notGoing: Boolean(json?.notGoing),
                           }
                         : {}),
@@ -4039,32 +4074,7 @@ const [
                               cursor: 'pointer',
                             }}
                           >
-                            {evt.attendeeAvatars?.length > 0 && (
-                              <div style={{ display: 'flex', alignItems: 'center' }}>
-                                {evt.attendeeAvatars.slice(0, 3).map((initials, idx) => (
-                                  <div
-                                    key={idx}
-                                    style={{
-                                      width: '18px',
-                                      height: '18px',
-                                      borderRadius: '50%',
-                                      backgroundColor:
-                                        idx === 0 ? '#10b981' : idx === 1 ? '#ef4444' : '#f59e0b',
-                                      color: '#ffffff',
-                                      fontSize: '8px',
-                                      fontWeight: '800',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      border: '1.5px solid #ffffff',
-                                      marginLeft: idx > 0 ? '-5px' : '0',
-                                    }}
-                                  >
-                                    {initials}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
+                            {renderRsvpAvatarStack(evt.attendeeAvatars)}
                             <span style={{ fontSize: '11px', color: C.primary, fontWeight: '700' }}>
                               {evt.attendees} attending
                             </span>
@@ -4078,17 +4088,20 @@ const [
                             }}
                             title="View not attending people"
                             style={{
-                              border: '1px solid #e2e8f0',
-                              background: '#f8fafc',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              border: (evt.notAttendingCount || 0) > 0 ? '1px solid #fecaca' : '1px solid #e2e8f0',
+                              background: (evt.notAttendingCount || 0) > 0 ? '#fef2f2' : '#f8fafc',
                               borderRadius: '999px',
                               padding: '4px 10px',
                               cursor: 'pointer',
-                              fontSize: '11px',
-                              color: C.muted,
-                              fontWeight: '700',
                             }}
                           >
-                            {evt.notAttendingCount || 0} not attending
+                            {renderRsvpAvatarStack(evt.notAttendeeAvatars, ['#dc2626', '#f59e0b', '#64748b'])}
+                            <span style={{ fontSize: '11px', color: (evt.notAttendingCount || 0) > 0 ? '#b91c1c' : C.muted, fontWeight: '700' }}>
+                              {evt.notAttendingCount || 0} not attending
+                            </span>
                           </button>
                         </div>
 
