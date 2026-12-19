@@ -156,9 +156,157 @@ export async function patchPostText({ apiBase, id, type, text, token } = {}) {
   return editViaContentProxy({ apiBase: base, entityType: 'post', id, bundle, text });
 }
 
+async function updatePostMediaViaJsonApi({
+  base,
+  id,
+  bundle,
+  text,
+  finalImageIds,
+  finalVideoIds,
+  csrf,
+}) {
+  const token = csrf || (await getCsrfToken(base));
+  const headers = {
+    'Content-Type': 'application/vnd.api+json',
+    Accept: 'application/vnd.api+json',
+    'X-CSRF-Token': token,
+  };
+  const toFileUrl = (fid) => `${base}/post_image.php?file_id=${encodeURIComponent(fid)}`;
+  const normalizedText =
+    String(text || '').trim() ||
+    (finalVideoIds.length > 0 ? 'Shared a video' : finalImageIds.length > 0 ? 'Shared an image' : '');
+
+  if (bundle === 'photo') {
+    const buildPatchBody = (includeVideoRel) => {
+      const relationships = {
+        field_post_image: {
+          data: finalImageIds.map((fid) => ({ type: 'file--file', id: fid })),
+        },
+      };
+      if (includeVideoRel) {
+        relationships.field_post_video = {
+          data: finalVideoIds.map((fid) => ({ type: 'file--file', id: fid })),
+        };
+      }
+      return JSON.stringify({
+        data: {
+          type: 'post--photo',
+          id,
+          attributes: {
+            field_post: { value: normalizedText, format: 'basic_html' },
+          },
+          relationships,
+        },
+      });
+    };
+
+    let patchRes = await fetch(`${base}/jsonapi/post/photo/${id}`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers,
+      body: buildPatchBody(true),
+    });
+    if (!patchRes.ok && finalVideoIds.length === 0 && (patchRes.status === 400 || patchRes.status === 422)) {
+      patchRes = await fetch(`${base}/jsonapi/post/photo/${id}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers,
+        body: buildPatchBody(false),
+      });
+    }
+    if (!patchRes.ok) {
+      const errJson = await patchRes.json().catch(() => null);
+      const detail = errJson?.errors?.[0]?.detail;
+      throw new Error(detail || `JSON:API update failed (${patchRes.status})`);
+    }
+    return {
+      ok: true,
+      id,
+      replacedId: id,
+      type: 'post--photo',
+      text: normalizedText,
+      imageIds: finalImageIds,
+      videoIds: finalVideoIds,
+      imageUrls: finalImageIds.map(toFileUrl),
+      videoUrls: finalVideoIds.map(toFileUrl),
+    };
+  }
+
+  if (bundle === 'post' && (finalImageIds.length > 0 || finalVideoIds.length > 0)) {
+    const getRes = await fetch(`${base}/jsonapi/post/post/${id}`, {
+      credentials: 'include',
+      headers: { Accept: 'application/vnd.api+json' },
+    });
+    const getJson = getRes.ok ? await getRes.json().catch(() => null) : null;
+    const orig = getJson?.data;
+    const attributes = {
+      field_post: { value: normalizedText, format: 'basic_html' },
+    };
+    if (orig?.attributes?.field_visibility !== undefined) {
+      attributes.field_visibility = orig.attributes.field_visibility;
+    }
+    const relationships = {};
+    const groupRel = orig?.relationships?.field_recipient_group?.data;
+    if (groupRel) {
+      relationships.field_recipient_group = { data: groupRel };
+    }
+    if (finalImageIds.length > 0) {
+      relationships.field_post_image = {
+        data: finalImageIds.map((fid) => ({ type: 'file--file', id: fid })),
+      };
+    }
+    if (finalVideoIds.length > 0) {
+      relationships.field_post_video = {
+        data: finalVideoIds.map((fid) => ({ type: 'file--file', id: fid })),
+      };
+    }
+
+    const createRes = await fetch(`${base}/jsonapi/post/photo`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({
+        data: {
+          type: 'post--photo',
+          attributes,
+          relationships,
+        },
+      }),
+    });
+    if (!createRes.ok) {
+      const errJson = await createRes.json().catch(() => null);
+      throw new Error(errJson?.errors?.[0]?.detail || `JSON:API promotion failed (${createRes.status})`);
+    }
+    const createdJson = await createRes.json().catch(() => ({}));
+    const newId = createdJson?.data?.id || id;
+
+    if (newId !== id) {
+      await fetch(`${base}/jsonapi/post/post/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { 'X-CSRF-Token': token, Accept: 'application/vnd.api+json' },
+      }).catch(() => null);
+    }
+
+    return {
+      ok: true,
+      id: newId,
+      replacedId: id,
+      type: 'post--photo',
+      text: normalizedText,
+      imageIds: finalImageIds,
+      videoIds: finalVideoIds,
+      imageUrls: finalImageIds.map(toFileUrl),
+      videoUrls: finalVideoIds.map(toFileUrl),
+    };
+  }
+
+  throw new Error('Could not update post media.');
+}
+
 /**
  * Update post text plus optional image/video attachments (uploads new files, preserves kept IDs,
- * and falls back/uses content_edit_proxy.php so media edits & bundle promotion work cleanly).
+ * uses content_edit_proxy.php and falls back to JSON:API when the backend proxy lacks media support).
  */
 export async function updatePostContent({
   apiBase,
@@ -172,6 +320,7 @@ export async function updatePostContent({
 } = {}) {
   if (!id) throw new Error('Missing post id');
   const base = (apiBase || getApiUrl()).replace(/\/$/, '');
+  const bundle = postBundleFromType(type);
   const files = Array.isArray(newFiles) ? newFiles.filter(Boolean) : [];
   const keptImgIds = Array.isArray(imageIds) ? imageIds.filter(Boolean) : [];
   const keptVidIds = Array.isArray(videoIds) ? videoIds.filter(Boolean) : [];
@@ -197,8 +346,9 @@ export async function updatePostContent({
 
   const uploadedImgIds = [];
   const uploadedVidIds = [];
+  let csrf = null;
   if (files.length > 0) {
-    const csrf = await getCsrfToken(base);
+    csrf = await getCsrfToken(base);
     if (files.some((f) => isVideoFile(f))) {
       await ensurePostVideoField(base);
     }
@@ -227,31 +377,69 @@ export async function updatePostContent({
     body: JSON.stringify({
       entity_type: 'post',
       id,
-      bundle: postBundleFromType(type),
+      bundle,
       text: String(text || ''),
       image_ids: finalImageIds,
       video_ids: finalVideoIds,
     }),
   });
   const json = await res.json().catch(() => ({}));
+  const proxyHandledMedia = res.ok && Array.isArray(json?.image_ids) && Array.isArray(json?.video_ids);
+  const toFileUrl = (fid) => `${base}/post_image.php?file_id=${encodeURIComponent(fid)}`;
+
+  if (proxyHandledMedia) {
+    const resolvedImgIds = json.image_ids;
+    const resolvedVidIds = json.video_ids;
+    return {
+      ok: true,
+      id: json?.id || id,
+      replacedId: json?.replaced_id || id,
+      type: json?.type || (resolvedImgIds.length || resolvedVidIds.length ? 'post--photo' : type),
+      text: json?.text ?? String(text || '').trim(),
+      imageIds: resolvedImgIds,
+      videoIds: resolvedVidIds,
+      imageUrls: resolvedImgIds.map(toFileUrl),
+      videoUrls: resolvedVidIds.map(toFileUrl),
+    };
+  }
+
+  // Old backend proxy only handled text (no image_ids/video_ids in response).
+  // Fall back to direct JSON:API so media edits still save on own posts right away.
+  const hasAnyMedia = bundle === 'photo' || finalImageIds.length > 0 || finalVideoIds.length > 0;
+  if (hasAnyMedia) {
+    try {
+      return await updatePostMediaViaJsonApi({
+        base,
+        id,
+        bundle,
+        text,
+        finalImageIds,
+        finalVideoIds,
+        csrf,
+      });
+    } catch (fallbackErr) {
+      throw new Error(
+        res.ok
+          ? 'Server content_edit_proxy.php is outdated (did not save image/video). Pull latest code on 172.30.0.190 and try again.'
+          : fallbackErr?.message || json?.error || `Could not update post (${res.status})`
+      );
+    }
+  }
+
   if (!res.ok) {
     throw new Error(json?.error || `Could not update post (${res.status})`);
   }
-
-  const resolvedImgIds = Array.isArray(json?.image_ids) ? json.image_ids : finalImageIds;
-  const resolvedVidIds = Array.isArray(json?.video_ids) ? json.video_ids : finalVideoIds;
-  const toFileUrl = (fid) => `${base}/post_image.php?file_id=${encodeURIComponent(fid)}`;
 
   return {
     ok: true,
     id: json?.id || id,
     replacedId: json?.replaced_id || id,
-    type: json?.type || (resolvedImgIds.length || resolvedVidIds.length ? 'post--photo' : type),
+    type,
     text: json?.text ?? String(text || '').trim(),
-    imageIds: resolvedImgIds,
-    videoIds: resolvedVidIds,
-    imageUrls: resolvedImgIds.map(toFileUrl),
-    videoUrls: resolvedVidIds.map(toFileUrl),
+    imageIds: [],
+    videoIds: [],
+    imageUrls: [],
+    videoUrls: [],
   };
 }
 
