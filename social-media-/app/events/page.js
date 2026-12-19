@@ -431,9 +431,15 @@ export default function EventsPage() {
   ] = useState(null);
 
   const [attendeesTab, setAttendeesTab] = useState('attending');
+  const [attendeesInitialTab, setAttendeesInitialTab] = useState('attending');
   const [attendeesSearch, setAttendeesSearch] = useState('');
   const [portalUsers, setPortalUsers] = useState([]);
   const [portalUsersLoading, setPortalUsersLoading] = useState(false);
+
+  const openAttendanceModal = (evt, initialTab = 'attending') => {
+    setAttendeesInitialTab(initialTab === 'not_attending' ? 'not_attending' : 'attending');
+    setViewingAttendeesEvent(evt);
+  };
 
   const [eventTab, setEventTab] = useState('upcoming');
 
@@ -523,7 +529,7 @@ const [
 
   useEffect(() => {
     if (!viewingAttendeesEvent) return;
-    setAttendeesTab('attending');
+    setAttendeesTab(attendeesInitialTab || 'attending');
     setAttendeesSearch('');
     if (portalUsers.length > 0) return;
     let active = true;
@@ -700,12 +706,18 @@ const [
   useEffect(() => {
     if (!currentUser?.uid && !currentUser?.username && !currentUser?.name) return;
     setEvents((prev) => {
-      if (!prev.some((evt) => Boolean(evt.going) !== isUserAttendingEvent(evt))) {
+      const changed = prev.some(
+        (evt) =>
+          Boolean(evt.going) !== isUserAttendingEvent(evt) ||
+          Boolean(evt.notGoing) !== isUserNotAttendingEvent(evt)
+      );
+      if (!changed) {
         return prev;
       }
       return prev.map((evt) => ({
         ...evt,
         going: isUserAttendingEvent(evt),
+        notGoing: isUserNotAttendingEvent(evt),
       }));
     });
   }, [currentUser?.uid, currentUser?.username, currentUser?.name, events]);
@@ -1032,6 +1044,12 @@ const [
                   ? item.attendees.length
                   : Number(item.attendeeCount || 0),
 
+                notAttendeeUsers: Array.isArray(item.notAttendees) ? item.notAttendees : [],
+
+                notAttendingCount: Array.isArray(item.notAttendees)
+                  ? item.notAttendees.length
+                  : Number(item.notAttendingCount || 0),
+
                 attendeeAvatars: Array.isArray(item.attendees)
                   ? item.attendees.slice(0, 3).map((att) =>
                       String(att?.name || att?.username || 'U').trim().substring(0, 2).toUpperCase()
@@ -1039,6 +1057,7 @@ const [
                   : [],
 
                 going: false,
+                notGoing: false,
 
                 image:
                   attrs.field_event_image ||
@@ -1146,8 +1165,7 @@ const [
   }, [selectedEventId]);
 
 
-  const isUserAttendingEvent = (evt) => {
-    const list = Array.isArray(evt?.attendeeUsers) ? evt.attendeeUsers : [];
+  const isUserInEventList = (list = []) => {
     const myUid = currentUser?.uid != null ? String(currentUser.uid) : '';
     const myUsername = String(currentUser?.username || '').trim().toLowerCase();
     const myName = String(currentUser?.name || '').trim().toLowerCase();
@@ -1160,12 +1178,18 @@ const [
     });
   };
 
+  const isUserAttendingEvent = (evt) =>
+    isUserInEventList(Array.isArray(evt?.attendeeUsers) ? evt.attendeeUsers : []);
+
+  const isUserNotAttendingEvent = (evt) =>
+    isUserInEventList(Array.isArray(evt?.notAttendeeUsers) ? evt.notAttendeeUsers : []);
+
   // ====================================================
   // RSVP
   // ====================================================
 
   const handleToggleGoing =
-    async (eventId) => {
+    async (eventId, targetStatus = null) => {
       const targetEvt = events.find((e) => e.id === eventId);
       if (!targetEvt) return;
       if (isPastEvent(targetEvt)) {
@@ -1174,32 +1198,29 @@ const [
       }
 
       const wasGoing = isUserAttendingEvent(targetEvt) || Boolean(targetEvt.going);
-      const isGoingNow = !wasGoing;
+      const nextStatus = targetStatus || (wasGoing ? 'not_attending' : 'attending');
+      const isGoingNow = nextStatus === 'attending';
+      const isNotGoingNow = nextStatus === 'not_attending';
+
       const meEntry = {
         uid: currentUser?.uid ?? null,
         username: currentUser?.username || currentUser?.name || 'User',
         name: currentUser?.name || currentUser?.username || 'User',
       };
 
-      const prevList = Array.isArray(targetEvt.attendeeUsers) ? targetEvt.attendeeUsers : [];
+      const isMeEntry = (a) =>
+        (meEntry.uid != null && String(a?.uid) === String(meEntry.uid)) ||
+        String(a?.username || '').toLowerCase() === String(meEntry.username).toLowerCase();
+
+      const prevAtt = Array.isArray(targetEvt.attendeeUsers) ? targetEvt.attendeeUsers : [];
+      const prevNotAtt = Array.isArray(targetEvt.notAttendeeUsers) ? targetEvt.notAttendeeUsers : [];
+
       const nextList = isGoingNow
-        ? [
-            ...prevList.filter(
-              (a) =>
-                !(
-                  (meEntry.uid != null && String(a?.uid) === String(meEntry.uid)) ||
-                  String(a?.username || '').toLowerCase() === String(meEntry.username).toLowerCase()
-                )
-            ),
-            meEntry,
-          ]
-        : prevList.filter(
-            (a) =>
-              !(
-                (meEntry.uid != null && String(a?.uid) === String(meEntry.uid)) ||
-                String(a?.username || '').toLowerCase() === String(meEntry.username).toLowerCase()
-              )
-          );
+        ? [...prevAtt.filter((a) => !isMeEntry(a)), meEntry]
+        : prevAtt.filter((a) => !isMeEntry(a));
+      const nextNotList = isNotGoingNow
+        ? [...prevNotAtt.filter((a) => !isMeEntry(a)), meEntry]
+        : prevNotAtt.filter((a) => !isMeEntry(a));
 
       const nextAvatars = nextList
         .slice(0, 3)
@@ -1211,8 +1232,11 @@ const [
             ? {
                 ...evt,
                 going: isGoingNow,
+                notGoing: isNotGoingNow,
                 attendeeUsers: nextList,
                 attendees: nextList.length,
+                notAttendeeUsers: nextNotList,
+                notAttendingCount: nextNotList.length,
                 attendeeAvatars: nextAvatars,
               }
             : evt
@@ -1226,15 +1250,23 @@ const [
       );
 
       try {
-        const res = await fetch(`${API_ENDPOINT}?action=rsvp&id=${encodeURIComponent(targetEvt.uuid || eventId)}`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ action: 'rsvp', id: targetEvt.uuid || eventId }),
-        });
+        const res = await fetch(
+          `${API_ENDPOINT}?action=rsvp&id=${encodeURIComponent(targetEvt.uuid || eventId)}&status=${encodeURIComponent(nextStatus)}`,
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+              action: 'rsvp',
+              id: targetEvt.uuid || eventId,
+              status: nextStatus,
+            }),
+          }
+        );
         if (res.ok) {
           const json = await res.json().catch(() => null);
           const serverAttendees = json?.data?.attendees;
+          const serverNotAttendees = json?.data?.notAttendees;
           if (Array.isArray(serverAttendees)) {
             const serverAvatars = serverAttendees
               .slice(0, 3)
@@ -1246,6 +1278,13 @@ const [
                       ...evt,
                       attendeeUsers: serverAttendees,
                       attendees: serverAttendees.length,
+                      ...(Array.isArray(serverNotAttendees)
+                        ? {
+                            notAttendeeUsers: serverNotAttendees,
+                            notAttendingCount: serverNotAttendees.length,
+                            notGoing: Boolean(json?.notGoing),
+                          }
+                        : {}),
                       attendeeAvatars: serverAvatars,
                       going: Boolean(json?.going),
                     }
@@ -3965,7 +4004,7 @@ const [
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setViewingAttendeesEvent(evt);
+                            openAttendanceModal(evt, 'attending');
                           }}
                           title="View attending people"
                           style={{
@@ -4103,6 +4142,25 @@ const [
 
                         </button>
 
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openAttendanceModal(evt, 'not_attending');
+                          }}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            padding: 0,
+                            cursor: 'pointer',
+                            fontSize: '11px',
+                            color: C.muted,
+                            fontWeight: '700',
+                          }}
+                        >
+                          {evt.notAttendingCount || 0} not attending
+                        </button>
+
 
                         {/* ACTIONS */}
 
@@ -4199,6 +4257,7 @@ const [
                               {evt.going ? <><Check size={11} /> Attended</> : 'Ended'}
                             </span>
                           ) : (
+                          <>
                           <button
 
                             type="button"
@@ -4206,25 +4265,26 @@ const [
                             onClick={(e) => {
                               e.stopPropagation();
                               handleToggleGoing(
-                                evt.id
+                                evt.id,
+                                'attending'
                               );
                             }}
 
                             style={{
                               backgroundColor:
                                 evt.going
-                                  ? '#f8fafc'
-                                  : G.brand,
+                                  ? G.brand
+                                  : '#f8fafc',
 
                               color:
                                 evt.going
-                                  ? '#0f172a'
-                                  : '#ffffff',
+                                  ? '#ffffff'
+                                  : '#0f172a',
 
                               border:
                                 evt.going
-                                  ? '1px solid #a99fd0'
-                                  : 'none',
+                                  ? 'none'
+                                  : '1px solid #cbd5e1',
 
                               borderRadius:
                                 '16px',
@@ -4252,23 +4312,39 @@ const [
                             }}
                           >
 
-                            {evt.going
-
-                              ? (
-                                <>
-                                  <Check
-                                    size={11}
-                                  />
-
-                                  Attending
-                                </>
-                              )
-
-                              : (
-                                'Not Attending'
-                              )}
+                            {evt.going && (
+                              <Check
+                                size={11}
+                              />
+                            )}
+                            Attending
 
                           </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleGoing(evt.id, 'not_attending');
+                            }}
+                            style={{
+                              backgroundColor: evt.notGoing ? '#fef2f2' : '#f8fafc',
+                              color: evt.notGoing ? '#b91c1c' : C.muted,
+                              border: evt.notGoing ? '1px solid #fecaca' : '1px solid #cbd5e1',
+                              borderRadius: '16px',
+                              padding: '5px 14px',
+                              fontSize: '11px',
+                              fontWeight: '700',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                            }}
+                          >
+                            {evt.notGoing && <Check size={11} />}
+                            Not Attending
+                          </button>
+                          </>
                           )}
 
 
@@ -5092,21 +5168,39 @@ const [
                     <Users size={15} color={C.primary} style={{ marginTop: 2, flexShrink: 0 }} />
                     <div>
                       <div style={{ fontSize: 11, fontWeight: 700, color: C.muted }}>Attendance</div>
-                      <button
-                        type="button"
-                        onClick={() => setViewingAttendeesEvent(selectedEvent)}
-                        style={{
-                          fontWeight: 700,
-                          color: C.primary,
-                          background: 'transparent',
-                          border: 'none',
-                          padding: 0,
-                          cursor: 'pointer',
-                          fontSize: 13,
-                        }}
-                      >
-                        {selectedEvent.attendees} attending
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => openAttendanceModal(selectedEvent, 'attending')}
+                          style={{
+                            fontWeight: 700,
+                            color: C.primary,
+                            background: 'transparent',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                            fontSize: 13,
+                          }}
+                        >
+                          {selectedEvent.attendees} attending
+                        </button>
+                        <span style={{ color: C.muted, fontSize: 12 }}>·</span>
+                        <button
+                          type="button"
+                          onClick={() => openAttendanceModal(selectedEvent, 'not_attending')}
+                          style={{
+                            fontWeight: 700,
+                            color: C.muted,
+                            background: 'transparent',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                            fontSize: 13,
+                          }}
+                        >
+                          {selectedEvent.notAttendingCount || 0} not attending
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -5172,13 +5266,14 @@ const [
                         {selectedEvent.going ? <><Check size={13} /> Attended</> : 'Event Ended'}
                       </span>
                     ) : (
+                    <>
                     <button
                       type="button"
-                      onClick={() => handleToggleGoing(selectedEvent.id)}
+                      onClick={() => handleToggleGoing(selectedEvent.id, 'attending')}
                       style={{
-                        backgroundColor: selectedEvent.going ? '#f8fafc' : G.brand,
-                        color: selectedEvent.going ? '#0f172a' : '#ffffff',
-                        border: selectedEvent.going ? '1px solid #a99fd0' : 'none',
+                        backgroundColor: selectedEvent.going ? G.brand : '#f8fafc',
+                        color: selectedEvent.going ? '#ffffff' : '#0f172a',
+                        border: selectedEvent.going ? 'none' : '1px solid #cbd5e1',
                         borderRadius: 16,
                         padding: '8px 16px',
                         fontSize: 12,
@@ -5189,14 +5284,28 @@ const [
                         gap: 6,
                       }}
                     >
-                      {selectedEvent.going ? (
-                        <>
-                          <Check size={13} /> Attending
-                        </>
-                      ) : (
-                        'Not Attending'
-                      )}
+                      {selectedEvent.going && <Check size={13} />} Attending
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleGoing(selectedEvent.id, 'not_attending')}
+                      style={{
+                        backgroundColor: selectedEvent.notGoing ? '#fef2f2' : '#f8fafc',
+                        color: selectedEvent.notGoing ? '#b91c1c' : C.muted,
+                        border: selectedEvent.notGoing ? '1px solid #fecaca' : '1px solid #cbd5e1',
+                        borderRadius: 16,
+                        padding: '8px 16px',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      {selectedEvent.notGoing && <Check size={13} />} Not Attending
+                    </button>
+                    </>
                     )}
 
                     {canManage && (
@@ -6182,6 +6291,7 @@ const [
       {viewingAttendeesEvent && (() => {
         const latest = events.find((e) => e.id === viewingAttendeesEvent.id) || viewingAttendeesEvent;
         const rawAttending = Array.isArray(latest.attendeeUsers) ? latest.attendeeUsers : [];
+        const rawNotAttending = Array.isArray(latest.notAttendeeUsers) ? latest.notAttendeeUsers : [];
 
         const matchesAttendee = (user, att) => {
           const uUid = user?.uid != null ? String(user.uid).trim() : '';
@@ -6196,26 +6306,21 @@ const [
           return uNames.some((n) => aNames.includes(n));
         };
 
-        const attendingList = rawAttending.map((att) => {
-          const matchedUser = portalUsers.find((u) => matchesAttendee(u, att));
-          const display = att?.name || matchedUser?.displayName || att?.username || 'Member';
-          const handle = att?.username || matchedUser?.username || att?.name || '';
-          return {
-            uid: att?.uid ?? matchedUser?.uid ?? null,
-            username: handle,
-            name: display,
-            avatar: matchedUser?.avatar || null,
-          };
-        });
+        const mapRsvpList = (items) =>
+          items.map((att) => {
+            const matchedUser = portalUsers.find((u) => matchesAttendee(u, att));
+            const display = att?.name || matchedUser?.displayName || att?.username || 'Member';
+            const handle = att?.username || matchedUser?.username || att?.name || '';
+            return {
+              uid: att?.uid ?? matchedUser?.uid ?? null,
+              username: handle,
+              name: display,
+              avatar: matchedUser?.avatar || null,
+            };
+          });
 
-        const notAttendingList = portalUsers
-          .filter((u) => !rawAttending.some((att) => matchesAttendee(u, att)))
-          .map((u) => ({
-            uid: u.uid ?? null,
-            username: u.username || u.displayName || '',
-            name: u.displayName || u.username || 'Member',
-            avatar: u.avatar || null,
-          }));
+        const attendingList = mapRsvpList(rawAttending);
+        const notAttendingList = mapRsvpList(rawNotAttending);
 
         const q = attendeesSearch.trim().toLowerCase();
         const activeRows = (attendeesTab === 'attending' ? attendingList : notAttendingList).filter((person) => {
@@ -6305,7 +6410,7 @@ const [
                       cursor: 'pointer',
                     }}
                   >
-                    Not Attending ({portalUsersLoading && portalUsers.length === 0 ? '…' : notAttendingList.length})
+                    Not Attending ({notAttendingList.length})
                   </button>
                 </div>
 
@@ -6330,17 +6435,13 @@ const [
               </div>
 
               <div style={{ flex: 1, overflowY: 'auto', padding: '12px 20px' }}>
-                {attendeesTab === 'not_attending' && portalUsersLoading && portalUsers.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '28px 12px', color: C.muted, fontSize: 13 }}>
-                    Loading people...
-                  </div>
-                ) : activeRows.length === 0 ? (
+                {activeRows.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '28px 12px', color: C.muted, fontSize: 13 }}>
                     {q
                       ? 'No matching people found.'
                       : attendeesTab === 'attending'
-                        ? 'No one is attending yet. Click Not Attending to attend!'
-                        : 'Everyone is attending this event!'}
+                        ? 'No one is attending yet. Click Attending to attend!'
+                        : 'No one has marked Not Attending yet.'}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

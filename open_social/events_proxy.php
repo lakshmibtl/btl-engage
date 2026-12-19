@@ -47,6 +47,9 @@ function events_proxy_map_node(\Drupal\node\NodeInterface $node, array $overlayR
   $attendees = isset($overlayRow['attendees']) && is_array($overlayRow['attendees'])
     ? array_values($overlayRow['attendees'])
     : [];
+  $notAttendees = isset($overlayRow['notAttendees']) && is_array($overlayRow['notAttendees'])
+    ? array_values($overlayRow['notAttendees'])
+    : [];
   return [
     'id' => $uuid,
     'uuid' => $uuid,
@@ -65,6 +68,8 @@ function events_proxy_map_node(\Drupal\node\NodeInterface $node, array $overlayR
     'imageUrl' => $overlayRow['imageUrl'] ?? NULL,
     'attendees' => $attendees,
     'attendeeCount' => count($attendees),
+    'notAttendees' => $notAttendees,
+    'notAttendingCount' => count($notAttendees),
     'attributes' => [
       'title' => $node->label(),
       'body' => ['value' => $body],
@@ -236,43 +241,74 @@ try {
       $uuid = $node->uuid();
       $row = events_proxy_overlay_get($overlay, $uuid);
       $list = isset($row['attendees']) && is_array($row['attendees']) ? array_values($row['attendees']) : [];
+      $notList = isset($row['notAttendees']) && is_array($row['notAttendees']) ? array_values($row['notAttendees']) : [];
 
       $meUid = (int) $account->id();
       $meUsername = (string) $account->getAccountName();
       $meName = (string) $account->getDisplayName();
-      $foundIdx = -1;
-      foreach ($list as $idx => $att) {
-        if (!is_array($att)) {
-          continue;
+      $findIdx = static function (array $items) use ($meUid, $meUsername): int {
+        foreach ($items as $idx => $att) {
+          if (!is_array($att)) {
+            continue;
+          }
+          $aUid = (int) ($att['uid'] ?? 0);
+          $aUser = (string) ($att['username'] ?? '');
+          if (($meUid > 0 && $aUid === $meUid) || ($meUsername !== '' && strcasecmp($aUser, $meUsername) === 0)) {
+            return $idx;
+          }
         }
-        $aUid = (int) ($att['uid'] ?? 0);
-        $aUser = (string) ($att['username'] ?? '');
-        if (($meUid > 0 && $aUid === $meUid) || ($meUsername !== '' && strcasecmp($aUser, $meUsername) === 0)) {
-          $foundIdx = $idx;
-          break;
-        }
-      }
+        return -1;
+      };
+
+      $foundIdx = $findIdx($list);
+      $foundNotIdx = $findIdx($notList);
+      $entry = [
+        'uid' => $meUid,
+        'username' => $meUsername,
+        'name' => $meName ?: $meUsername,
+      ];
+      $rsvpStatus = strtolower(trim((string) ($_GET['status'] ?? $payload['status'] ?? '')));
 
       $goingNow = FALSE;
-      if ($foundIdx >= 0) {
-        array_splice($list, $foundIdx, 1);
-        $goingNow = FALSE;
-      } else {
-        $list[] = [
-          'uid' => $meUid,
-          'username' => $meUsername,
-          'name' => $meName ?: $meUsername,
-        ];
+      $notGoingNow = FALSE;
+      if ($rsvpStatus === 'attending') {
+        if ($foundIdx < 0) {
+          $list[] = $entry;
+        }
+        if ($foundNotIdx >= 0) {
+          array_splice($notList, $foundNotIdx, 1);
+        }
         $goingNow = TRUE;
+      } elseif ($rsvpStatus === 'not_attending') {
+        if ($foundNotIdx < 0) {
+          $notList[] = $entry;
+        }
+        if ($foundIdx >= 0) {
+          array_splice($list, $foundIdx, 1);
+        }
+        $notGoingNow = TRUE;
+      } else {
+        if ($foundIdx >= 0) {
+          array_splice($list, $foundIdx, 1);
+          $goingNow = FALSE;
+        } else {
+          $list[] = $entry;
+          $goingNow = TRUE;
+          if ($foundNotIdx >= 0) {
+            array_splice($notList, $foundNotIdx, 1);
+          }
+        }
       }
 
       $row['attendees'] = array_values($list);
+      $row['notAttendees'] = array_values($notList);
       $overlay[$uuid] = $row;
       openserver_kv_set($COLLECTION, $OVERLAY_KEY, $overlay);
 
       openserver_json([
         'status' => 'success',
         'going' => $goingNow,
+        'notGoing' => $notGoingNow,
         'data' => events_proxy_map_node($node, $row),
       ]);
     }
@@ -350,6 +386,7 @@ try {
       'imageUrl' => $attrs['imageUrl'] ?? ($prev['imageUrl'] ?? NULL),
       'location' => $attrs['location'] !== '' ? $attrs['location'] : ($prev['location'] ?? NULL),
       'attendees' => $prev['attendees'] ?? NULL,
+      'notAttendees' => $prev['notAttendees'] ?? NULL,
     ], static fn($v) => $v !== NULL && $v !== '');
     openserver_kv_set($COLLECTION, $OVERLAY_KEY, $overlay);
     openserver_json([
