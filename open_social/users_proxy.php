@@ -62,10 +62,24 @@ try {
     }
 
     if (isset($attrs['name']) && trim((string) $attrs['name']) !== '') {
-      $user->setUsername(trim((string) $attrs['name']));
+      $nextName = trim((string) $attrs['name']);
+      if (openserver_find_user_conflict('name', $nextName, (int) $user->id()) !== NULL) {
+        openserver_json(['error' => "The username '$nextName' is already taken."], 409);
+        exit;
+      }
+      $user->setUsername($nextName);
     }
     if (array_key_exists('mail', $attrs)) {
-      $user->setEmail((string) $attrs['mail']);
+      $nextMail = strtolower(trim((string) $attrs['mail']));
+      if ($nextMail === '' || !filter_var($nextMail, FILTER_VALIDATE_EMAIL)) {
+        openserver_json(['error' => 'A valid unique email address is required.'], 400);
+        exit;
+      }
+      if (openserver_find_user_conflict('mail', $nextMail, (int) $user->id()) !== NULL) {
+        openserver_json(['error' => "An account with the email '$nextMail' already exists."], 409);
+        exit;
+      }
+      $user->setEmail($nextMail);
     }
     if (array_key_exists('status', $attrs)) {
       $user->set('status', $attrs['status'] ? 1 : 0);

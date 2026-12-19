@@ -32,8 +32,23 @@ if ($method === 'OPTIONS') {
     exit;
 }
 
+if ($method === 'GET') {
+    $checkEmail = strtolower(trim((string) ($_GET['email'] ?? $_GET['check_email'] ?? '')));
+    if ($checkEmail === '' || !filter_var($checkEmail, FILTER_VALIDATE_EMAIL)) {
+        openserver_json(['error' => 'A valid email query parameter is required.'], 400);
+        exit;
+    }
+    $conflict = openserver_find_user_conflict('mail', $checkEmail);
+    openserver_json([
+        'email' => $checkEmail,
+        'available' => $conflict === NULL,
+        'exists' => $conflict !== NULL,
+    ]);
+    exit;
+}
+
 if ($method !== 'POST') {
-    openserver_json(['error' => 'Only POST is supported'], 405);
+    openserver_json(['error' => 'Only GET or POST is supported'], 405);
     exit;
 }
 
@@ -56,7 +71,7 @@ try {
     }
 
     $name         = trim((string) ($input['name'] ?? ''));
-    $email        = trim((string) ($input['email'] ?? ''));
+    $email        = strtolower(trim((string) ($input['email'] ?? '')));
     $pass         = (string) ($input['pass'] ?? '');
     $displayName  = trim((string) ($input['display_name'] ?? ''));
     $role         = _signup_role_name($input['role'] ?? 'employee');
@@ -84,14 +99,12 @@ try {
 
     $storage = \Drupal::entityTypeManager()->getStorage('user');
 
-    // Check for duplicate username / email so we can give a friendly error.
-    $existingByName = $storage->loadByProperties(['name' => $name]);
-    if (!empty($existingByName)) {
+    // Enforce unique username & email case-insensitively across all existing accounts.
+    if (openserver_find_user_conflict('name', $name) !== NULL) {
         openserver_json(['error' => "The username '$name' is already taken."], 409);
         exit;
     }
-    $existingByMail = $storage->loadByProperties(['mail' => $email]);
-    if (!empty($existingByMail)) {
+    if (openserver_find_user_conflict('mail', $email) !== NULL) {
         openserver_json(['error' => "An account with the email '$email' already exists."], 409);
         exit;
     }

@@ -14,6 +14,7 @@ import { getApiUrl } from '../../lib/config';
 import { toast as notify } from '../../lib/toast';
 import { fetchCurrentSessionUser } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
+import { checkEmailUnique, isValidEmail, normalizeEmail } from '../../lib/userValidation';
 import HrmsImportModal from '../../components/HrmsImportModal';
 
 /* =====================================================================
@@ -854,19 +855,31 @@ setRolesList(roles);
         e.preventDefault();
         const name = createName.trim();
         if (!name) { showToast('Username is required.', 'error'); return; }
+        const email = normalizeEmail(createEmail);
+        if (!isValidEmail(email)) {
+            showToast('A valid unique Email ID is required.', 'error');
+            return;
+        }
         if (!createRoles.length) {
             showToast('Please select at least one role (User/Employee or Administrator) before creating the account.', 'error');
             return;
         }
         setCreateSaving(true);
         try {
+            const emailCheck = await checkEmailUnique(email, { apiBase: getApiUrl(), localUsers: data });
+            if (!emailCheck.unique) {
+                showToast(emailCheck.error || `An account with the email "${email}" already exists.`, 'error');
+                setCreateSaving(false);
+                return;
+            }
+
             const csrfRes = await fetch(`${getApiUrl()}/session/token`, { credentials: 'include' });
             let csrfToken = '';
             if (csrfRes.ok) csrfToken = (await csrfRes.text()).trim();
 
             const attrs = {
                 name,
-                mail: createEmail.trim() || `${name.toLowerCase()}@example.com`,
+                mail: email,
                 status: createStatus ? 1 : 0,
             };
             if (createPassword) attrs.pass = createPassword;

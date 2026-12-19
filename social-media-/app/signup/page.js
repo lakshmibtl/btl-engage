@@ -10,6 +10,7 @@ import BrandLockup from '../../components/BrandLockup';
 import { toast } from '../../lib/toast';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache } from '../../lib/session';
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
+import { checkEmailUnique, isValidEmail, normalizeEmail } from '../../lib/userValidation';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
 export default function SignupPage() {
@@ -22,6 +23,27 @@ export default function SignupPage() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
+  const [emailError, setEmailError] = useState(null);
+  const [checkingEmail, setCheckingEmail] = useState(false);
+
+  const handleEmailBlur = async () => {
+    const clean = normalizeEmail(email);
+    if (!clean) {
+      setEmailError(null);
+      return;
+    }
+    if (!isValidEmail(clean)) {
+      setEmailError('Please enter a valid email address.');
+      return;
+    }
+    setCheckingEmail(true);
+    try {
+      const check = await checkEmailUnique(clean, { apiBase: getApiUrl() });
+      setEmailError(check.unique ? null : check.error);
+    } finally {
+      setCheckingEmail(false);
+    }
+  };
 
   const usernameFromName = (name) =>
     String(name || '')
@@ -39,10 +61,11 @@ export default function SignupPage() {
       setMessage({ type: 'error', text: 'Please provide your full name (min 3 letters).' });
       return;
     }
-    if (!/\S+@\S+\.\S+/.test(email)) {
+    if (!isValidEmail(email)) {
       setMessage({ type: 'error', text: 'Please enter a valid email address.' });
       return;
     }
+    const cleanEmail = normalizeEmail(email);
     const pwCheck = validatePasswordStrength(password);
     if (!pwCheck.valid) {
       setMessage({ type: 'error', text: pwCheck.error });
@@ -56,13 +79,23 @@ export default function SignupPage() {
     setLoading(true);
     try {
       const apiUrl = getApiUrl();
+      const emailCheck = await checkEmailUnique(cleanEmail, { apiBase: apiUrl });
+      if (!emailCheck.unique) {
+        const dupMsg = emailCheck.error || `An account with the email "${cleanEmail}" already exists.`;
+        setEmailError(dupMsg);
+        setMessage({ type: 'error', text: dupMsg });
+        toast.error(dupMsg);
+        setLoading(false);
+        return;
+      }
+
       const res = await fetch(`${apiUrl}/signup_proxy.php`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({
           name: username,
-          email: email.trim(),
+          email: cleanEmail,
           pass: password,
           display_name: fullName.trim(),
         }),
@@ -164,9 +197,24 @@ export default function SignupPage() {
                 required
                 placeholder="e.g. john@example.com"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                style={styles.input}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (emailError) setEmailError(null);
+                }}
+                onBlur={handleEmailBlur}
+                style={{
+                  ...styles.input,
+                  borderColor: emailError ? '#dc2626' : undefined,
+                }}
               />
+              {checkingEmail && (
+                <span style={styles.hint}>Checking email availability…</span>
+              )}
+              {emailError && (
+                <span style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600 }}>
+                  {emailError}
+                </span>
+              )}
             </div>
 
             <div style={styles.inputGroup}>
@@ -220,7 +268,7 @@ export default function SignupPage() {
               <span>Assigned role: <strong>Employee</strong></span>
             </div>
 
-            <button type="submit" disabled={loading} style={styles.submitBtn}>
+            <button type="submit" disabled={loading || checkingEmail || Boolean(emailError)} style={{ ...styles.submitBtn, opacity: (loading || checkingEmail || emailError) ? 0.65 : 1 }}>
               {loading ? 'Creating Account...' : 'Sign Up'}
             </button>
 

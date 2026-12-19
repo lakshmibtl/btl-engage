@@ -13,6 +13,7 @@ import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
 import HrmsImportModal from '../../components/HrmsImportModal';
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
+import { checkEmailUnique, isValidEmail, normalizeEmail } from '../../lib/userValidation';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
 function mapUserRecord(u) {
@@ -382,10 +383,23 @@ export default function UsersDirectoryPage() {
     }
     setEditSaving(true);
     try {
+      const nextMail = normalizeEmail(editEmail);
+      if (!isValidEmail(nextMail)) {
+        showToast('Please enter a valid unique email address.');
+        setEditSaving(false);
+        return;
+      }
+      const otherUsers = users.filter((u) => u.id !== selectedUser.id);
+      if (otherUsers.some((u) => normalizeEmail(u.email) === nextMail)) {
+        showToast(`An account with the email "${nextMail}" already exists.`);
+        setEditSaving(false);
+        return;
+      }
+
       const token = await getCsrfToken();
       const attributes = {
         name: editName.trim(),
-        mail: editEmail.trim(),
+        mail: nextMail,
         status: editStatus ? 1 : 0,
       };
       if (trimmedEditPassword) {
@@ -440,7 +454,16 @@ export default function UsersDirectoryPage() {
     }
 
     const username = newUsername.trim();
-    const email = newEmail.trim() || `${username.toLowerCase().replace(/\s+/g, '')}@example.com`;
+    const email = normalizeEmail(newEmail);
+    if (!isValidEmail(email)) {
+      showToast('Please enter a valid unique email address.');
+      return;
+    }
+    const emailCheck = await checkEmailUnique(email, { apiBase: getApiUrl(), localUsers: users });
+    if (!emailCheck.unique) {
+      showToast(emailCheck.error || `An account with the email "${email}" already exists.`);
+      return;
+    }
     const pwCheck = validatePasswordStrength(newPassword);
     if (!pwCheck.valid) {
       showToast(pwCheck.error);
@@ -771,7 +794,7 @@ export default function UsersDirectoryPage() {
             </div>
             <div>
               <label style={S.label}>Email Address</label>
-              <input type="email" placeholder="john@example.com" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} style={S.input} />
+              <input type="email" required placeholder="john@example.com" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} style={S.input} />
             </div>
             <div>
               <label style={S.label}>Password</label>

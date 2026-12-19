@@ -749,3 +749,59 @@ function openserver_validate_password_strength($password) {
   ];
 }
 
+/**
+ * Find any existing user row (uid > 0) matching username or email case-insensitively.
+ */
+function openserver_find_user_conflict($field, $value, $excludeUid = 0) {
+  $needle = trim((string) $value);
+  if ($needle === '') {
+    return NULL;
+  }
+  $col = $field === 'mail' ? 'mail' : 'name';
+  try {
+    $db = \Drupal::database();
+    $query = $db->select('users_field_data', 'u')
+      ->fields('u', ['uid', 'name', 'mail'])
+      ->condition('u.uid', 0, '>');
+    if ((int) $excludeUid > 0) {
+      $query->condition('u.uid', (int) $excludeUid, '<>');
+    }
+    $query->where('LOWER(u.' . $col . ') = LOWER(:val)', [':val' => $needle]);
+    $row = $query->range(0, 1)->execute()->fetchAssoc();
+    if ($row) {
+      return $row;
+    }
+  }
+  catch (\Throwable $e) {
+    // Fall back to entity scan below if raw query is unavailable.
+  }
+
+  $lower = function_exists('mb_strtolower') ? mb_strtolower($needle) : strtolower($needle);
+  $storage = \Drupal::entityTypeManager()->getStorage('user');
+  $uids = $storage->getQuery()
+    ->accessCheck(FALSE)
+    ->condition('uid', 0, '>')
+    ->execute();
+  if (!empty($uids)) {
+    foreach ($storage->loadMultiple($uids) as $candidate) {
+      if ((int) $excludeUid > 0 && (int) $candidate->id() === (int) $excludeUid) {
+        continue;
+      }
+      $candidateVal = $col === 'mail'
+        ? (string) $candidate->getEmail()
+        : (string) $candidate->getAccountName();
+      $candidateLower = function_exists('mb_strtolower')
+        ? mb_strtolower(trim($candidateVal))
+        : strtolower(trim($candidateVal));
+      if ($candidateLower !== '' && $candidateLower === $lower) {
+        return [
+          'uid' => (int) $candidate->id(),
+          'name' => (string) $candidate->getAccountName(),
+          'mail' => (string) $candidate->getEmail(),
+        ];
+      }
+    }
+  }
+  return NULL;
+}
+
