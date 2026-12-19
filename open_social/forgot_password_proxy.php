@@ -92,12 +92,23 @@ function forgot_password_prune_tokens(array $tokens): array {
  * Determine safe portal base URL from trusted HTTP_ORIGIN/referer or config.
  */
 function forgot_password_portal_base_url(): string {
-    $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
-    if ($origin !== '' && preg_match('#^https?://[a-zA-Z0-9._:-]+$#', $origin)) {
-        $host = strtolower((string) parse_url($origin, PHP_URL_HOST));
-        $allowed = ['localhost', '127.0.0.1', '172.30.0.190', 'engage.brihaspathi.in'];
-        if (in_array($host, $allowed, TRUE)) {
-            return rtrim($origin, '/');
+    $candidates = [];
+    if (!empty($_SERVER['HTTP_ORIGIN'])) {
+        $candidates[] = trim((string) $_SERVER['HTTP_ORIGIN']);
+    }
+    if (!empty($_SERVER['HTTP_REFERER'])) {
+        $refParts = parse_url((string) $_SERVER['HTTP_REFERER']);
+        if (!empty($refParts['scheme']) && !empty($refParts['host'])) {
+            $candidates[] = $refParts['scheme'] . '://' . $refParts['host'] . (!empty($refParts['port']) ? ':' . $refParts['port'] : '');
+        }
+    }
+    $allowed = ['localhost', '127.0.0.1', '172.30.0.190', 'engage.brihaspathi.in'];
+    foreach ($candidates as $origin) {
+        if ($origin !== '' && preg_match('#^https?://[a-zA-Z0-9._:-]+$#', $origin)) {
+            $host = strtolower((string) parse_url($origin, PHP_URL_HOST));
+            if (in_array($host, $allowed, TRUE)) {
+                return rtrim($origin, '/');
+            }
         }
     }
     $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
@@ -109,7 +120,202 @@ function forgot_password_portal_base_url(): string {
 }
 
 /**
- * Attempt to send password reset email via Drupal mail manager.
+ * Parse KEY=VALUE pairs from a gitignored local env file.
+ */
+function forgot_password_parse_env_file(string $path): array {
+    $vars = [];
+    if (!is_file($path) || !is_readable($path)) {
+        return $vars;
+    }
+    $lines = @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if (!is_array($lines)) {
+        return $vars;
+    }
+    foreach ($lines as $line) {
+        $trimmed = trim($line);
+        if ($trimmed === '' || str_starts_with($trimmed, '#')) {
+            continue;
+        }
+        $pos = strpos($trimmed, '=');
+        if ($pos === FALSE) {
+            continue;
+        }
+        $key = trim(substr($trimmed, 0, $pos));
+        $val = trim(substr($trimmed, $pos + 1));
+        if ((str_starts_with($val, '"') && str_ends_with($val, '"')) || (str_starts_with($val, "'") && str_ends_with($val, "'"))) {
+            $val = substr($val, 1, -1);
+        }
+        if ($key !== '') {
+            $vars[$key] = $val;
+        }
+    }
+    return $vars;
+}
+
+/**
+ * Resolve SMTP settings from env vars, gitignored .env files, or Drupal KV.
+ */
+function forgot_password_smtp_config(): array {
+    $fileVars = array_merge(
+        forgot_password_parse_env_file(dirname(__DIR__) . '/social-media-/.env.local'),
+        forgot_password_parse_env_file(__DIR__ . '/.env.smtp')
+    );
+    $kv = openserver_kv_get(FORGOT_PASSWORD_KV_COLLECTION, 'openserver_smtp_config', []);
+    if (!is_array($kv)) {
+        $kv = [];
+    }
+
+    $pick = static function (array $keys, string $default = '') use ($fileVars, $kv): string {
+        foreach ($keys as $k) {
+            $env = getenv($k);
+            if ($env !== FALSE && trim((string) $env) !== '') {
+                return trim((string) $env);
+            }
+            if (!empty($_ENV[$k]) && trim((string) $_ENV[$k]) !== '') {
+                return trim((string) $_ENV[$k]);
+            }
+            if (!empty($fileVars[$k]) && trim((string) $fileVars[$k]) !== '') {
+                return trim((string) $fileVars[$k]);
+            }
+            $lower = strtolower($k);
+            if (!empty($kv[$lower]) && trim((string) $kv[$lower]) !== '') {
+                return trim((string) $kv[$lower]);
+            }
+        }
+        return $default;
+    };
+
+    $user = $pick(['OPEN_SOCIAL_SMTP_USER', 'SMTP_USER', 'user']);
+    $pass = preg_replace('/\s+/', '', $pick(['OPEN_SOCIAL_SMTP_PASS', 'SMTP_PASS', 'pass']));
+    $host = $pick(['OPEN_SOCIAL_SMTP_HOST', 'SMTP_HOST', 'host'], 'smtp.gmail.com');
+    $port = (int) $pick(['OPEN_SOCIAL_SMTP_PORT', 'SMTP_PORT', 'port'], '465');
+    if ($port <= 0) {
+        $port = 465;
+    }
+    $from = $pick(['OPEN_SOCIAL_SMTP_FROM', 'SMTP_FROM', 'from'], $user);
+    $fromName = $pick(['OPEN_SOCIAL_SMTP_FROM_NAME', 'SMTP_FROM_NAME', 'from_name'], 'Brihaspathi Engage');
+
+    return [
+        'host' => $host,
+        'port' => $port,
+        'user' => $user,
+        'pass' => $pass,
+        'from' => $from,
+        'from_name' => $fromName,
+    ];
+}
+
+function forgot_password_smtp_read($fp): array {
+    $resp = '';
+    $code = 0;
+    while (($line = fgets($fp, 1024)) !== FALSE) {
+        $resp .= $line;
+        if (preg_match('/^(\d{3})([\s-])/', $line, $m)) {
+            $code = (int) $m[1];
+            if ($m[2] === ' ') {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    return [$code, trim($resp)];
+}
+
+function forgot_password_smtp_cmd($fp, string $cmd, array $expectedCodes): string {
+    fwrite($fp, $cmd . "\r\n");
+    [$code, $resp] = forgot_password_smtp_read($fp);
+    if (!in_array($code, $expectedCodes, TRUE)) {
+        throw new \RuntimeException("SMTP command failed ({$code}): {$resp}");
+    }
+    return $resp;
+}
+
+/**
+ * Send email directly over SSL/STARTTLS SMTP (e.g. Gmail / Google Workspace).
+ */
+function forgot_password_send_smtp(string $to, string $subject, string $body, array $cfg): bool {
+    $host = trim((string) ($cfg['host'] ?? ''));
+    $port = (int) ($cfg['port'] ?? 465);
+    $user = trim((string) ($cfg['user'] ?? ''));
+    $pass = trim((string) ($cfg['pass'] ?? ''));
+    $from = trim((string) ($cfg['from'] ?? $user));
+    $fromName = str_replace(["\r", "\n", '"'], '', (string) ($cfg['from_name'] ?? 'Brihaspathi Engage'));
+
+    if ($host === '' || $user === '' || $pass === '' || $from === '') {
+        return FALSE;
+    }
+
+    $cleanTo = str_replace(["\r", "\n"], '', $to);
+    $cleanFrom = str_replace(["\r", "\n"], '', $from);
+    $cleanSubject = str_replace(["\r", "\n"], '', $subject);
+
+    $remote = ($port === 465 ? 'ssl://' : 'tcp://') . $host . ':' . $port;
+    $ctx = stream_context_create([
+        'ssl' => [
+            'verify_peer' => TRUE,
+            'verify_peer_name' => TRUE,
+            'allow_self_signed' => FALSE,
+        ],
+    ]);
+
+    $fp = @stream_socket_client($remote, $errno, $errstr, 15, STREAM_CLIENT_CONNECT, $ctx);
+    if (!$fp) {
+        throw new \RuntimeException("SMTP connect failed ({$errno}): {$errstr}");
+    }
+    stream_set_timeout($fp, 15);
+
+    try {
+        [$greetCode, $greetResp] = forgot_password_smtp_read($fp);
+        if ($greetCode !== 220) {
+            throw new \RuntimeException("SMTP greeting failed ({$greetCode}): {$greetResp}");
+        }
+
+        $ehloHost = preg_replace('/[^a-zA-Z0-9.-]/', '', (string) ($_SERVER['SERVER_NAME'] ?? 'engage.brihaspathi.in')) ?: 'localhost';
+        forgot_password_smtp_cmd($fp, "EHLO {$ehloHost}", [250]);
+
+        if ($port !== 465) {
+            forgot_password_smtp_cmd($fp, 'STARTTLS', [220]);
+            if (!@stream_socket_enable_crypto($fp, TRUE, STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT)) {
+                throw new \RuntimeException('Failed to upgrade SMTP connection with STARTTLS');
+            }
+            forgot_password_smtp_cmd($fp, "EHLO {$ehloHost}", [250]);
+        }
+
+        forgot_password_smtp_cmd($fp, 'AUTH LOGIN', [334]);
+        forgot_password_smtp_cmd($fp, base64_encode($user), [334]);
+        forgot_password_smtp_cmd($fp, base64_encode($pass), [235]);
+
+        forgot_password_smtp_cmd($fp, "MAIL FROM:<{$cleanFrom}>", [250]);
+        forgot_password_smtp_cmd($fp, "RCPT TO:<{$cleanTo}>", [250, 251]);
+        forgot_password_smtp_cmd($fp, 'DATA', [354]);
+
+        $encodedSubject = '=?UTF-8?B?' . base64_encode($cleanSubject) . '?=';
+        $headers = [
+            "Date: " . date('r'),
+            "From: \"{$fromName}\" <{$cleanFrom}>",
+            "To: <{$cleanTo}>",
+            "Subject: {$encodedSubject}",
+            "MIME-Version: 1.0",
+            "Content-Type: text/plain; charset=UTF-8",
+            "Content-Transfer-Encoding: 8bit",
+        ];
+
+        $normBody = str_replace(["\r\n", "\r"], "\n", $body);
+        $normBody = preg_replace('/^\./m', '..', $normBody);
+        $crlfBody = str_replace("\n", "\r\n", $normBody);
+        $message = implode("\r\n", $headers) . "\r\n\r\n" . $crlfBody . "\r\n.";
+
+        forgot_password_smtp_cmd($fp, $message, [250]);
+        @fwrite($fp, "QUIT\r\n");
+        return TRUE;
+    } finally {
+        @fclose($fp);
+    }
+}
+
+/**
+ * Attempt to send password reset email via configured SMTP, falling back to Drupal mail manager.
  */
 function forgot_password_send_mail($account, string $resetUrl): bool {
     $to = trim((string) $account->getEmail());
@@ -123,6 +329,23 @@ function forgot_password_send_mail($account, string $resetUrl): bool {
         . "We received a request to reset your password for Brihaspathi Engage.\n\n"
         . "Reset link (valid for 15 minutes):\n{$resetUrl}\n\n"
         . "If you did not request this, you can safely ignore this email.\n";
+
+    $smtpCfg = forgot_password_smtp_config();
+    if ($smtpCfg['user'] !== '' && $smtpCfg['pass'] !== '') {
+        $portsToTry = array_values(array_unique([(int) $smtpCfg['port'], 587, 465]));
+        foreach ($portsToTry as $tryPort) {
+            try {
+                if (forgot_password_send_smtp($to, $subject, $body, array_merge($smtpCfg, ['port' => $tryPort]))) {
+                    return TRUE;
+                }
+            } catch (\Throwable $e) {
+                \Drupal::logger('openserver_forgot_password')->warning(
+                    'SMTP mail failed on port @port: @message',
+                    ['@port' => $tryPort, '@message' => $e->getMessage()]
+                );
+            }
+        }
+    }
 
     try {
         if (\Drupal::hasService('plugin.manager.mail')) {

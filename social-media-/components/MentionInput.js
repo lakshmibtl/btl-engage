@@ -65,16 +65,14 @@ export default function MentionInput({
     : users;
 
   const suggestions = activeMention
-    ? candidateUsers
-        .filter((u) => {
-          const q = activeMention.query.toLowerCase();
-          if (!q) return true;
-          return (
-            u.username.toLowerCase().includes(q) ||
-            u.displayName.toLowerCase().includes(q)
-          );
-        })
-        .slice(0, 6)
+    ? candidateUsers.filter((u) => {
+        const q = activeMention.query.toLowerCase();
+        if (!q) return true;
+        return (
+          u.username.toLowerCase().includes(q) ||
+          u.displayName.toLowerCase().includes(q)
+        );
+      })
     : [];
 
   const updateMentionFromTarget = (target) => {
@@ -181,7 +179,7 @@ export default function MentionInput({
             minWidth: 220,
             maxWidth: 300,
             width: 'max-content',
-            maxHeight: 220,
+            maxHeight: 260,
             overflowY: 'auto',
             backgroundColor: '#ffffff',
             border: `1px solid ${C.border}`,

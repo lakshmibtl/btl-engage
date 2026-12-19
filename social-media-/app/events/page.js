@@ -15,7 +15,8 @@ import {
   MapPin,
   Users,
   Eye,
-  Tag
+  Tag,
+  Search
 } from 'lucide-react';
 
 import useResponsive from '../../lib/useResponsive';
@@ -25,7 +26,7 @@ import { toast, apiErrorMessage } from '../../lib/toast';
 import { isAdminPortalRole } from '../../lib/authRole';
 import { fetchCurrentSessionUser } from '../../lib/session';
 import { notifyFollowers } from '../../lib/notifications';
-import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
+import { notifyMentionedUsers, renderMentionText, fetchMentionUsers } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
 import ConfirmDialog from '../../components/ConfirmDialog';
 
@@ -429,6 +430,11 @@ export default function EventsPage() {
     setViewingAttendeesEvent
   ] = useState(null);
 
+  const [attendeesTab, setAttendeesTab] = useState('attending');
+  const [attendeesSearch, setAttendeesSearch] = useState('');
+  const [portalUsers, setPortalUsers] = useState([]);
+  const [portalUsersLoading, setPortalUsersLoading] = useState(false);
+
   const [eventTab, setEventTab] = useState('upcoming');
 
 
@@ -514,6 +520,27 @@ const [
       setEditDuration(computed);
     }
   }, [editingEvent, editDate, editEndDate, editTime, editEndTime]);
+
+  useEffect(() => {
+    if (!viewingAttendeesEvent) return;
+    setAttendeesTab('attending');
+    setAttendeesSearch('');
+    if (portalUsers.length > 0) return;
+    let active = true;
+    setPortalUsersLoading(true);
+    fetchMentionUsers()
+      .then((list) => {
+        if (active && Array.isArray(list)) {
+          setPortalUsers(list);
+        }
+      })
+      .finally(() => {
+        if (active) setPortalUsersLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [viewingAttendeesEvent]);
 
   /** Clear all create-event form fields back to defaults. */
   const resetCreateForm = () => {
@@ -6154,7 +6181,51 @@ const [
 
       {viewingAttendeesEvent && (() => {
         const latest = events.find((e) => e.id === viewingAttendeesEvent.id) || viewingAttendeesEvent;
-        const list = Array.isArray(latest.attendeeUsers) ? latest.attendeeUsers : [];
+        const rawAttending = Array.isArray(latest.attendeeUsers) ? latest.attendeeUsers : [];
+
+        const matchesAttendee = (user, att) => {
+          const uUid = user?.uid != null ? String(user.uid).trim() : '';
+          const aUid = att?.uid != null ? String(att.uid).trim() : '';
+          if (uUid && aUid && uUid !== '0' && uUid === aUid) return true;
+          const uNames = [user?.username, user?.displayName, user?.name]
+            .filter(Boolean)
+            .map((v) => String(v).trim().toLowerCase());
+          const aNames = [att?.username, att?.name]
+            .filter(Boolean)
+            .map((v) => String(v).trim().toLowerCase());
+          return uNames.some((n) => aNames.includes(n));
+        };
+
+        const attendingList = rawAttending.map((att) => {
+          const matchedUser = portalUsers.find((u) => matchesAttendee(u, att));
+          const display = att?.name || matchedUser?.displayName || att?.username || 'Member';
+          const handle = att?.username || matchedUser?.username || att?.name || '';
+          return {
+            uid: att?.uid ?? matchedUser?.uid ?? null,
+            username: handle,
+            name: display,
+            avatar: matchedUser?.avatar || null,
+          };
+        });
+
+        const notAttendingList = portalUsers
+          .filter((u) => !rawAttending.some((att) => matchesAttendee(u, att)))
+          .map((u) => ({
+            uid: u.uid ?? null,
+            username: u.username || u.displayName || '',
+            name: u.displayName || u.username || 'Member',
+            avatar: u.avatar || null,
+          }));
+
+        const q = attendeesSearch.trim().toLowerCase();
+        const activeRows = (attendeesTab === 'attending' ? attendingList : notAttendingList).filter((person) => {
+          if (!q) return true;
+          return (
+            String(person.name || '').toLowerCase().includes(q) ||
+            String(person.username || '').toLowerCase().includes(q)
+          );
+        });
+
         return (
           <div
             onClick={() => setViewingAttendeesEvent(null)}
@@ -6166,7 +6237,7 @@ const [
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              zIndex: 1300,
+              zIndex: 11000,
               padding: 20,
             }}
           >
@@ -6174,8 +6245,8 @@ const [
               onClick={(e) => e.stopPropagation()}
               style={{
                 width: '100%',
-                maxWidth: 420,
-                maxHeight: '72vh',
+                maxWidth: 460,
+                maxHeight: '78vh',
                 backgroundColor: '#ffffff',
                 borderRadius: 16,
                 boxShadow: S.cardHover,
@@ -6187,7 +6258,7 @@ const [
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 20px', borderBottom: '1px solid #e2e8f0' }}>
                 <div>
                   <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: C.heading }}>
-                    Attending ({list.length})
+                    Event Attendance
                   </h3>
                   <div style={{ fontSize: 12, color: C.muted, marginTop: 2 }}>{latest.title}</div>
                 </div>
@@ -6199,17 +6270,85 @@ const [
                   <X size={16} />
                 </button>
               </div>
+
+              <div style={{ padding: '12px 20px 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => setAttendeesTab('attending')}
+                    style={{
+                      flex: 1,
+                      padding: '8px 12px',
+                      borderRadius: 10,
+                      border: attendeesTab === 'attending' ? 'none' : '1px solid #e2e8f0',
+                      backgroundColor: attendeesTab === 'attending' ? C.primary : '#f8fafc',
+                      color: attendeesTab === 'attending' ? '#ffffff' : C.heading,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Attending ({attendingList.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAttendeesTab('not_attending')}
+                    style={{
+                      flex: 1,
+                      padding: '8px 12px',
+                      borderRadius: 10,
+                      border: attendeesTab === 'not_attending' ? 'none' : '1px solid #e2e8f0',
+                      backgroundColor: attendeesTab === 'not_attending' ? C.primary : '#f8fafc',
+                      color: attendeesTab === 'not_attending' ? '#ffffff' : C.heading,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Not Attending ({portalUsersLoading && portalUsers.length === 0 ? '…' : notAttendingList.length})
+                  </button>
+                </div>
+
+                <div style={{ position: 'relative' }}>
+                  <Search size={14} color={C.muted} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                  <input
+                    type="text"
+                    value={attendeesSearch}
+                    onChange={(e) => setAttendeesSearch(e.target.value)}
+                    placeholder="Search people..."
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px 8px 32px',
+                      borderRadius: 10,
+                      border: '1px solid #e2e8f0',
+                      fontSize: 13,
+                      outline: 'none',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                </div>
+              </div>
+
               <div style={{ flex: 1, overflowY: 'auto', padding: '12px 20px' }}>
-                {list.length === 0 ? (
+                {attendeesTab === 'not_attending' && portalUsersLoading && portalUsers.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '28px 12px', color: C.muted, fontSize: 13 }}>
-                    No one is attending yet. Click <strong>Not Attending</strong> to attend!
+                    Loading people...
+                  </div>
+                ) : activeRows.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '28px 12px', color: C.muted, fontSize: 13 }}>
+                    {q
+                      ? 'No matching people found.'
+                      : attendeesTab === 'attending'
+                        ? 'No one is attending yet. Click Not Attending to attend!'
+                        : 'Everyone is attending this event!'}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {list.map((att, idx) => {
+                    {activeRows.map((att, idx) => {
                       const display = att?.name || att?.username || 'Member';
                       const handle = att?.username || att?.name || '';
                       const initials = display.trim().substring(0, 2).toUpperCase();
+                      const isAtt = attendeesTab === 'attending';
                       return (
                         <a
                           key={`${handle}-${idx}`}
@@ -6226,8 +6365,16 @@ const [
                             color: C.heading,
                           }}
                         >
-                          <div style={{ width: 36, height: 36, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 }}>
+                          <div style={{ position: 'relative', width: 36, height: 36, borderRadius: '50%', background: G.brand, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0, overflow: 'hidden' }}>
                             {initials}
+                            {att.avatar && (
+                              <img
+                                src={att.avatar}
+                                alt={display}
+                                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                            )}
                           </div>
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <div style={{ fontWeight: 700, fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -6237,6 +6384,19 @@ const [
                               <div style={{ fontSize: 12, color: C.muted }}>@{handle}</div>
                             )}
                           </div>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              padding: '3px 8px',
+                              borderRadius: 999,
+                              backgroundColor: isAtt ? '#ecfdf5' : '#f1f5f9',
+                              color: isAtt ? '#047857' : '#64748b',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {isAtt ? 'Attending' : 'Not Attending'}
+                          </span>
                         </a>
                       );
                     })}
