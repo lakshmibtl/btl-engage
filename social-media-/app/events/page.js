@@ -3839,35 +3839,70 @@ const [
                           </h3>
 
 
-                          {evt.tag && (
-
-                            <span
-                              style={{
-                                fontSize:
-                                  '10px',
-
-                                fontWeight:
-                                  '800',
-
-                                color:
-                                  C.primary,
-
-                                backgroundColor:
-                                  C.primarySoft,
-
-                                padding:
-                                  '2px 8px',
-
-                                borderRadius:
-                                  '4px'
-                              }}
-                            >
-
-                              {evt.tag}
-
-                            </span>
-
-                          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                            {evt.tag && (
+                              <span
+                                style={{
+                                  fontSize: '10px',
+                                  fontWeight: '800',
+                                  color: C.primary,
+                                  backgroundColor: C.primarySoft,
+                                  padding: '3px 8px',
+                                  borderRadius: '6px',
+                                }}
+                              >
+                                {evt.tag}
+                              </span>
+                            )}
+                            {canManageEvent(evt) && (
+                              <>
+                                <button
+                                  type="button"
+                                  title="Edit event"
+                                  aria-label="Edit event"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditEvent(evt);
+                                  }}
+                                  style={{
+                                    border: '1px solid #e2e8f0',
+                                    backgroundColor: '#fff',
+                                    color: C.muted,
+                                    borderRadius: '8px',
+                                    padding: '5px 7px',
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                  }}
+                                >
+                                  <Pencil size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete event"
+                                  aria-label="Delete event"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteEvent(evt.uuid || evt.id);
+                                  }}
+                                  style={{
+                                    border: '1px solid #fecaca',
+                                    backgroundColor: '#fff5f5',
+                                    color: '#dc2626',
+                                    borderRadius: '8px',
+                                    padding: '5px 7px',
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                  }}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </>
+                            )}
+                          </div>
 
                         </div>
 
@@ -3975,267 +4010,90 @@ const [
 
                       <div
                         style={{
-                          display:
-                            'flex',
-
-                          flexWrap:
-                            'wrap',
-
-                          gap:
-                            '10px',
-
-                          justifyContent:
-                            'space-between',
-
-                          alignItems:
-                            'center',
-
-                          paddingTop:
-                            '10px',
-
-                          borderTop:
-                            '1px solid #f1f5f9'
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: '10px',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          paddingTop: '12px',
+                          borderTop: '1px solid #f1f5f9',
                         }}
                       >
-
-                        {/* ATTENDEES */}
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openAttendanceModal(evt, 'attending');
-                          }}
-                          title="View attending people"
-                          style={{
-                            display:
-                              'flex',
-
-                            flexWrap:
-                              'wrap',
-
-                            alignItems:
-                              'center',
-
-                            gap:
-                              '6px',
-
-                            background:
-                              'transparent',
-
-                            border:
-                              'none',
-
-                            padding:
-                              '2px 4px',
-
-                            cursor:
-                              'pointer',
-
-                            borderRadius:
-                              '8px'
-                          }}
-                        >
-
-                          {evt.attendeeAvatars?.length > 0 && (
-                            <div
-                              style={{
-                                display:
-                                  'flex',
-
-                                marginLeft:
-                                  '2px'
-                              }}
-                            >
-
-                              {evt.attendeeAvatars
-                                .slice(
-                                  0,
-                                  3
-                                )
-                                .map(
-                                  (
-                                    initials,
-                                    idx
-                                  ) => (
-
-                                    <div
-
-                                      key={
-                                        idx
-                                      }
-
-                                      style={{
-                                        width:
-                                          '22px',
-
-                                        height:
-                                          '22px',
-
-                                        borderRadius:
-                                          '50%',
-
-                                        backgroundColor:
-                                          idx === 0
-                                            ? '#10b981'
-                                            : idx === 1
-                                              ? '#ef4444'
-                                              : '#f59e0b',
-
-                                        color:
-                                          '#ffffff',
-
-                                        fontSize:
-                                          '9px',
-
-                                        fontWeight:
-                                          '800',
-
-                                        display:
-                                          'flex',
-
-                                        alignItems:
-                                          'center',
-
-                                        justifyContent:
-                                          'center',
-
-                                        border:
-                                          '2px solid #ffffff',
-
-                                        marginLeft:
-                                          idx > 0
-                                            ? '-6px'
-                                            : '0'
-                                      }}
-                                    >
-
-                                      {initials}
-
-                                    </div>
-
-                                  )
-                                )}
-
-                            </div>
-                          )}
-
-
-                          <span
-                            style={{
-                              fontSize:
-                                '11px',
-
-                              color:
-                                C.primary,
-
-                              fontWeight:
-                                '700'
-                            }}
-                          >
-
-                            {evt.attendees}
-                            {' '}
-                            attending
-
-                          </span>
-
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openAttendanceModal(evt, 'not_attending');
-                          }}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            padding: 0,
-                            cursor: 'pointer',
-                            fontSize: '11px',
-                            color: C.muted,
-                            fontWeight: '700',
-                          }}
-                        >
-                          {evt.notAttendingCount || 0} not attending
-                        </button>
-
-
-                        {/* ACTIONS */}
-
-                        <div
-                          style={{
-                            display:
-                              'flex',
-
-                            flexWrap:
-                              'wrap',
-
-                            alignItems:
-                              'center',
-
-                            gap:
-                              '6px'
-                          }}
-                        >
-
-                          {/* VIEW DETAILS */}
-
+                        {/* ATTENDANCE STATS */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <button
-
                             type="button"
-
                             onClick={(e) => {
                               e.stopPropagation();
-                              setSelectedEventId(
-                                evt.id
-                              );
+                              openAttendanceModal(evt, 'attending');
                             }}
-
+                            title="View attending people"
                             style={{
-                              backgroundColor:
-                                '#f8fafc',
-
-                              color:
-                                '#07518a',
-
-                              border:
-                                '1px solid #cbd5e1',
-
-                              borderRadius:
-                                '16px',
-
-                              padding:
-                                '5px 12px',
-
-                              fontSize:
-                                '11px',
-
-                              fontWeight:
-                                '700',
-
-                              cursor:
-                                'pointer',
-
-                              display:
-                                'flex',
-
-                              alignItems:
-                                'center',
-
-                              gap:
-                                '4px'
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              border: '1px solid #dbeafe',
+                              background: '#eff6ff',
+                              borderRadius: '999px',
+                              padding: '4px 10px',
+                              cursor: 'pointer',
                             }}
                           >
-
-                            <Eye size={11} />
-
-                            View Details
-
+                            {evt.attendeeAvatars?.length > 0 && (
+                              <div style={{ display: 'flex', alignItems: 'center' }}>
+                                {evt.attendeeAvatars.slice(0, 3).map((initials, idx) => (
+                                  <div
+                                    key={idx}
+                                    style={{
+                                      width: '18px',
+                                      height: '18px',
+                                      borderRadius: '50%',
+                                      backgroundColor:
+                                        idx === 0 ? '#10b981' : idx === 1 ? '#ef4444' : '#f59e0b',
+                                      color: '#ffffff',
+                                      fontSize: '8px',
+                                      fontWeight: '800',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      border: '1.5px solid #ffffff',
+                                      marginLeft: idx > 0 ? '-5px' : '0',
+                                    }}
+                                  >
+                                    {initials}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            <span style={{ fontSize: '11px', color: C.primary, fontWeight: '700' }}>
+                              {evt.attendees} attending
+                            </span>
                           </button>
 
-                          {/* RSVP (locked for past events) */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openAttendanceModal(evt, 'not_attending');
+                            }}
+                            title="View not attending people"
+                            style={{
+                              border: '1px solid #e2e8f0',
+                              background: '#f8fafc',
+                              borderRadius: '999px',
+                              padding: '4px 10px',
+                              cursor: 'pointer',
+                              fontSize: '11px',
+                              color: C.muted,
+                              fontWeight: '700',
+                            }}
+                          >
+                            {evt.notAttendingCount || 0} not attending
+                          </button>
+                        </div>
+
+                        {/* ACTIONS */}
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
                           {isPastEvent(evt) ? (
                             <span
                               title="Attendance is locked for past events"
@@ -4244,8 +4102,8 @@ const [
                                 backgroundColor: '#f1f5f9',
                                 color: C.muted,
                                 border: '1px solid #cbd5e1',
-                                borderRadius: '16px',
-                                padding: '5px 14px',
+                                borderRadius: '999px',
+                                padding: '5px 12px',
                                 fontSize: '11px',
                                 fontWeight: '700',
                                 display: 'inline-flex',
@@ -4257,219 +4115,84 @@ const [
                               {evt.going ? <><Check size={11} /> Attended</> : 'Ended'}
                             </span>
                           ) : (
-                          <>
-                          <button
-
-                            type="button"
-
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleGoing(
-                                evt.id,
-                                'attending'
-                              );
-                            }}
-
-                            style={{
-                              backgroundColor:
-                                evt.going
-                                  ? G.brand
-                                  : '#f8fafc',
-
-                              color:
-                                evt.going
-                                  ? '#ffffff'
-                                  : '#0f172a',
-
-                              border:
-                                evt.going
-                                  ? 'none'
-                                  : '1px solid #cbd5e1',
-
-                              borderRadius:
-                                '16px',
-
-                              padding:
-                                '5px 14px',
-
-                              fontSize:
-                                '11px',
-
-                              fontWeight:
-                                '700',
-
-                              cursor:
-                                'pointer',
-
-                              display:
-                                'flex',
-
-                              alignItems:
-                                'center',
-
-                              gap:
-                                '4px'
-                            }}
-                          >
-
-                            {evt.going && (
-                              <Check
-                                size={11}
-                              />
-                            )}
-                            Attending
-
-                          </button>
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                backgroundColor: '#f1f5f9',
+                                borderRadius: '999px',
+                                padding: '2px',
+                                border: '1px solid #e2e8f0',
+                                gap: '2px',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleToggleGoing(evt.id, 'attending')}
+                                style={{
+                                  backgroundColor: evt.going ? C.primary : 'transparent',
+                                  color: evt.going ? '#ffffff' : C.heading,
+                                  border: 'none',
+                                  borderRadius: '999px',
+                                  padding: '5px 12px',
+                                  fontSize: '11px',
+                                  fontWeight: '700',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                }}
+                              >
+                                {evt.going && <Check size={11} />}
+                                Attending
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleGoing(evt.id, 'not_attending')}
+                                style={{
+                                  backgroundColor: evt.notGoing ? '#dc2626' : 'transparent',
+                                  color: evt.notGoing ? '#ffffff' : C.muted,
+                                  border: 'none',
+                                  borderRadius: '999px',
+                                  padding: '5px 12px',
+                                  fontSize: '11px',
+                                  fontWeight: '700',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                }}
+                              >
+                                {evt.notGoing && <Check size={11} />}
+                                Not Attending
+                              </button>
+                            </div>
+                          )}
 
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleToggleGoing(evt.id, 'not_attending');
+                              setSelectedEventId(evt.id);
                             }}
                             style={{
-                              backgroundColor: evt.notGoing ? '#fef2f2' : '#f8fafc',
-                              color: evt.notGoing ? '#b91c1c' : C.muted,
-                              border: evt.notGoing ? '1px solid #fecaca' : '1px solid #cbd5e1',
-                              borderRadius: '16px',
-                              padding: '5px 14px',
+                              backgroundColor: '#ffffff',
+                              color: C.primary,
+                              border: '1px solid #cbd5e1',
+                              borderRadius: '999px',
+                              padding: '5px 12px',
                               fontSize: '11px',
                               fontWeight: '700',
                               cursor: 'pointer',
-                              display: 'flex',
+                              display: 'inline-flex',
                               alignItems: 'center',
                               gap: '4px',
                             }}
                           >
-                            {evt.notGoing && <Check size={11} />}
-                            Not Attending
+                            <Eye size={11} />
+                            View Details
                           </button>
-                          </>
-                          )}
-
-
-                          {/* EDIT + DELETE */}
-
-                          {canManageEvent(evt) && (
-
-                            <>
-
-                              <button
-
-                                type="button"
-
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openEditEvent(
-                                    evt
-                                  );
-                                }}
-
-                                style={{
-                                  backgroundColor:
-                                    '#f1f5f9',
-
-                                  border:
-                                    'none',
-
-                                  borderRadius:
-                                    '12px',
-
-                                  padding:
-                                    '5px 10px',
-
-                                  fontSize:
-                                    '10px',
-
-                                  fontWeight:
-                                    '700',
-
-                                  color:
-                                    '#334155',
-
-                                  cursor:
-                                    'pointer',
-
-                                  display:
-                                    'flex',
-
-                                  alignItems:
-                                    'center',
-
-                                  gap:
-                                    '4px'
-                                }}
-                              >
-
-                                <Pencil
-                                  size={10}
-                                />
-
-                                Edit
-
-                              </button>
-
-
-                              <button
-
-                                type="button"
-
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteEvent(
-                                    evt.uuid ||
-                                    evt.id
-                                  );
-                                }}
-
-                                style={{
-                                  backgroundColor:
-                                    '#fee2e2',
-
-                                  border:
-                                    'none',
-
-                                  borderRadius:
-                                    '12px',
-
-                                  padding:
-                                    '5px 10px',
-
-                                  fontSize:
-                                    '10px',
-
-                                  fontWeight:
-                                    '700',
-
-                                  color:
-                                    '#dc2626',
-
-                                  cursor:
-                                    'pointer',
-
-                                  display:
-                                    'flex',
-
-                                  alignItems:
-                                    'center',
-
-                                  gap:
-                                    '4px'
-                                }}
-                              >
-
-                                <Trash2
-                                  size={10}
-                                />
-
-                                DELETE
-
-                              </button>
-
-                            </>
-
-                          )}
-
                         </div>
 
                       </div>
