@@ -437,6 +437,19 @@ if ($action === 'request') {
         ]
     );
 
+    if (!$sent) {
+        unset($tokens[$hash]);
+        openserver_kv_set(FORGOT_PASSWORD_KV_COLLECTION, FORGOT_PASSWORD_KV_NAME, $tokens);
+        $hasSmtpCfg = ($smtpCfg = forgot_password_smtp_config()) && $smtpCfg['user'] !== '' && $smtpCfg['pass'] !== '';
+        openserver_json([
+            'ok' => FALSE,
+            'error' => $hasSmtpCfg
+                ? 'Could not send reset email via SMTP. Check SMTP credentials/port on the backend server.'
+                : 'Email service is not configured on the backend server (.env.smtp missing next to forgot_password_proxy.php).',
+        ], 500);
+        exit;
+    }
+
     openserver_json($genericOk);
     exit;
 }
