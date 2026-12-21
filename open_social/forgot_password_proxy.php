@@ -31,43 +31,91 @@ const FORGOT_PASSWORD_TTL_SECONDS = 900; // 15 minutes
 const FORGOT_PASSWORD_COOLDOWN_SECONDS = 60;
 
 /**
- * Resolve an active Drupal user by username or email (case-insensitive fallback).
+ * Look up a Drupal user in the database by exact username or email (case-insensitive),
+ * distinguishing missing, inactive/blocked, and invalid-email accounts.
  */
-function forgot_password_find_active_user(string $identifier) {
+function forgot_password_find_user_state(string $identifier): array {
     $needle = trim($identifier);
     if ($needle === '') {
-        return NULL;
+        return ['status' => 'empty', 'user' => NULL];
     }
+    if (strpos($needle, '@') !== FALSE && !filter_var($needle, FILTER_VALIDATE_EMAIL)) {
+        return ['status' => 'invalid_email', 'user' => NULL];
+    }
+
     $storage = \Drupal::entityTypeManager()->getStorage('user');
+    $lower = function_exists('mb_strtolower') ? mb_strtolower($needle) : strtolower($needle);
 
-    foreach (['mail', 'name'] as $field) {
-        $matches = $storage->loadByProperties([$field => $needle, 'status' => 1]);
-        if (!empty($matches)) {
-            $user = reset($matches);
-            if ($user && (int) $user->id() > 0 && $user->isActive()) {
-                return $user;
+    $matchedUids = [];
+    try {
+        $db = \Drupal::database();
+        $rows = $db->select('users_field_data', 'u')
+            ->fields('u', ['uid', 'status'])
+            ->condition('u.uid', 0, '>')
+            ->where('(LOWER(u.mail) = LOWER(:val) OR LOWER(u.name) = LOWER(:val))', [':val' => $needle])
+            ->orderBy('u.status', 'DESC')
+            ->orderBy('u.uid', 'ASC')
+            ->execute()
+            ->fetchAll();
+        foreach ($rows as $row) {
+            if (!empty($row->uid)) {
+                $matchedUids[] = (int) $row->uid;
+            }
+        }
+    } catch (\Throwable $e) {
+        // Fallback below if raw table query fails.
+    }
+
+    if (empty($matchedUids)) {
+        $allIds = $storage->getQuery()
+            ->accessCheck(FALSE)
+            ->condition('uid', 0, '>')
+            ->execute();
+        if (!empty($allIds)) {
+            foreach ($storage->loadMultiple($allIds) as $candidate) {
+                $cName = function_exists('mb_strtolower')
+                    ? mb_strtolower(trim((string) $candidate->getAccountName()))
+                    : strtolower(trim((string) $candidate->getAccountName()));
+                $cMail = function_exists('mb_strtolower')
+                    ? mb_strtolower(trim((string) $candidate->getEmail()))
+                    : strtolower(trim((string) $candidate->getEmail()));
+                if ($cName === $lower || ($cMail !== '' && $cMail === $lower)) {
+                    $matchedUids[] = (int) $candidate->id();
+                }
             }
         }
     }
 
-    $lower = strtolower($needle);
-    $activeIds = $storage->getQuery()
-        ->accessCheck(FALSE)
-        ->condition('status', 1)
-        ->condition('uid', 0, '>')
-        ->execute();
-    if (!empty($activeIds)) {
-        foreach ($storage->loadMultiple($activeIds) as $candidate) {
-            if (
-                strtolower((string) $candidate->getAccountName()) === $lower
-                || strtolower((string) $candidate->getEmail()) === $lower
-            ) {
-                return $candidate;
-            }
+    if (empty($matchedUids)) {
+        return ['status' => 'not_found', 'user' => NULL];
+    }
+
+    $activeUser = NULL;
+    $foundAny = FALSE;
+    foreach ($storage->loadMultiple($matchedUids) as $candidate) {
+        if ((int) $candidate->id() <= 0) {
+            continue;
+        }
+        $foundAny = TRUE;
+        if ($candidate->isActive()) {
+            $activeUser = $candidate;
+            break;
         }
     }
 
-    return NULL;
+    if (!$foundAny) {
+        return ['status' => 'not_found', 'user' => NULL];
+    }
+    if (!$activeUser) {
+        return ['status' => 'inactive', 'user' => NULL];
+    }
+
+    $accountMail = trim((string) $activeUser->getEmail());
+    if ($accountMail === '' || !filter_var($accountMail, FILTER_VALIDATE_EMAIL)) {
+        return ['status' => 'no_email', 'user' => NULL];
+    }
+
+    return ['status' => 'ok', 'user' => $activeUser];
 }
 
 /**
@@ -442,21 +490,34 @@ $action = strtolower(trim((string) ($input['action'] ?? 'request')));
 if ($action === 'request') {
     $identifier = trim((string) ($input['identifier'] ?? $input['email'] ?? $input['username'] ?? ''));
     if ($identifier === '') {
-        openserver_json(['error' => 'Please enter your username or email address.'], 400);
+        openserver_json(['ok' => FALSE, 'error' => 'Please enter your registered username or email address.'], 400);
         exit;
     }
 
-    $genericOk = [
+    $lookup = forgot_password_find_user_state($identifier);
+    if ($lookup['status'] === 'invalid_email') {
+        openserver_json(['ok' => FALSE, 'error' => 'Please enter a valid email address.'], 400);
+        exit;
+    }
+    if ($lookup['status'] === 'not_found') {
+        openserver_json(['ok' => FALSE, 'error' => 'No account found with that email address or username in the database.'], 404);
+        exit;
+    }
+    if ($lookup['status'] === 'inactive') {
+        openserver_json(['ok' => FALSE, 'error' => 'This account is inactive or blocked. Please contact your administrator.'], 403);
+        exit;
+    }
+    if ($lookup['status'] === 'no_email' || empty($lookup['user'])) {
+        openserver_json(['ok' => FALSE, 'error' => 'This account does not have a valid registered email address.'], 400);
+        exit;
+    }
+
+    $user = $lookup['user'];
+    $successPayload = [
         'ok' => TRUE,
         'expires_in_minutes' => 15,
-        'message' => 'If an active account matches that username or email, a password reset link valid for 15 minutes has been sent.',
+        'message' => 'A password reset link valid for 15 minutes has been sent to your registered email address.',
     ];
-
-    $user = forgot_password_find_active_user($identifier);
-    if (!$user) {
-        openserver_json($genericOk);
-        exit;
-    }
 
     $uid = (int) $user->id();
     $tokens = forgot_password_prune_tokens(
@@ -466,7 +527,11 @@ if ($action === 'request') {
     $now = time();
     foreach ($tokens as $existing) {
         if ((int) ($existing['uid'] ?? 0) === $uid && ($now - (int) ($existing['created_at'] ?? 0)) < FORGOT_PASSWORD_COOLDOWN_SECONDS) {
-            openserver_json($genericOk);
+            openserver_json([
+                'ok' => TRUE,
+                'expires_in_minutes' => 15,
+                'message' => 'A password reset link was already sent recently. Please check your inbox or try again in a minute.',
+            ]);
             exit;
         }
     }
@@ -507,7 +572,7 @@ if ($action === 'request') {
         exit;
     }
 
-    openserver_json($genericOk);
+    openserver_json($successPayload);
     exit;
 }
 

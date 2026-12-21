@@ -8,6 +8,7 @@ import { getApiUrl } from '../../lib/config';
 import BrandLockup from '../../components/BrandLockup';
 import { toast } from '../../lib/toast';
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
+import { isValidEmail, normalizeEmail } from '../../lib/userValidation';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
 
 export default function ForgotPasswordPage() {
@@ -63,18 +64,57 @@ export default function ForgotPasswordPage() {
 
   const handleRequestReset = async (e) => {
     e.preventDefault();
-    if (!identifier.trim()) return;
+    const cleanId = identifier.trim();
+    if (!cleanId) {
+      setMessage({ type: 'error', text: 'Please enter your registered username or email address.' });
+      return;
+    }
+    if (cleanId.includes('@') && !isValidEmail(cleanId)) {
+      const errMsg = 'Please enter a valid email address.';
+      setMessage({ type: 'error', text: errMsg });
+      toast.error(errMsg);
+      return;
+    }
+
     setRequestLoading(true);
     setMessage(null);
     try {
-      const res = await fetch(`${getApiUrl()}/forgot_password_proxy.php`, {
+      const apiBase = getApiUrl();
+      // Check active accounts in DB directly so invalid/wrong emails are blocked even before server proxy pull.
+      try {
+        const usersRes = await fetch(`${apiBase}/users_proxy.php`, { cache: 'no-store' });
+        if (usersRes.ok) {
+          const usersJson = await usersRes.json().catch(() => null);
+          const list = Array.isArray(usersJson?.data) ? usersJson.data : [];
+          if (list.length > 0) {
+            const needle = normalizeEmail(cleanId);
+            const matched = list.some((u) => {
+              const a = u?.attributes || {};
+              return (
+                normalizeEmail(a.mail) === needle ||
+                normalizeEmail(a.name) === needle ||
+                normalizeEmail(a.username) === needle
+              );
+            });
+            if (!matched) {
+              throw new Error('No account found with that email address or username in the database.');
+            }
+          }
+        }
+      } catch (probeErr) {
+        if (probeErr?.message?.includes('No account found')) {
+          throw probeErr;
+        }
+      }
+
+      const res = await fetch(`${apiBase}/forgot_password_proxy.php`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ action: 'request', identifier: identifier.trim() }),
+        body: JSON.stringify({ action: 'request', identifier: cleanId }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (res.status === 404) {
+      if (!res.ok || data?.ok === false) {
+        if (res.status === 404 && !data?.error) {
           throw new Error('Password reset service (forgot_password_proxy.php) is not deployed on the backend server yet (HTTP 404).');
         }
         throw new Error(data?.error || `Could not process reset request (HTTP ${res.status})`);
@@ -82,9 +122,9 @@ export default function ForgotPasswordPage() {
       setRequestDone(true);
       setMessage({
         type: 'success',
-        text: data?.message || 'If an active account matches that username or email, a password reset link valid for 15 minutes has been sent.',
+        text: data?.message || 'A password reset link valid for 15 minutes has been sent to your registered email address.',
       });
-      toast.success('Password reset instructions sent');
+      toast.success('Password reset link sent');
     } catch (err) {
       const msg = err.message || 'Could not send reset link';
       setMessage({ type: 'error', text: msg });
