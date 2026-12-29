@@ -103,6 +103,8 @@ export default function LoginPage() {
           errorMsg = 'Too many failed login attempts. Please wait a few minutes or contact your administrator.';
         } else if (res.status === 403) {
           errorMsg = 'Session conflict after retry. Please clear site cookies for the API host and try again.';
+        } else if (res.status >= 500) {
+          errorMsg = data?.error || data?.message || 'Cannot reach the backend server (HTTP ' + res.status + '). Check your connection or backend URL.';
         } else if (data?.error) errorMsg = data.error;
         else if (data && data.message) errorMsg = data.message;
         else if (data && data.errors && data.errors[0]) {
