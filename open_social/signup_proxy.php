@@ -38,7 +38,18 @@ if ($method === 'GET') {
         openserver_json(['error' => 'A valid email query parameter is required.'], 400);
         exit;
     }
-    $conflict = openserver_find_user_conflict('mail', $checkEmail);
+    $excludeUid = isset($_GET['exclude_uid']) ? (int) $_GET['exclude_uid'] : 0;
+    if ($excludeUid <= 0 && !empty($_GET['exclude_id'])) {
+        $excludeUuid = trim((string) $_GET['exclude_id']);
+        $matches = \Drupal::entityTypeManager()->getStorage('user')->loadByProperties(['uuid' => $excludeUuid]);
+        if (!empty($matches)) {
+            $matchedUser = reset($matches);
+            if ($matchedUser) {
+                $excludeUid = (int) $matchedUser->id();
+            }
+        }
+    }
+    $conflict = openserver_find_user_conflict('mail', $checkEmail, $excludeUid);
     openserver_json([
         'email' => $checkEmail,
         'available' => $conflict === NULL,

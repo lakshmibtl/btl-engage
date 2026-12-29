@@ -389,9 +389,14 @@ export default function UsersDirectoryPage() {
         setEditSaving(false);
         return;
       }
-      const otherUsers = users.filter((u) => u.id !== selectedUser.id);
-      if (otherUsers.some((u) => normalizeEmail(u.email) === nextMail)) {
-        showToast(`An account with the email "${nextMail}" already exists.`);
+      const emailCheck = await checkEmailUnique(nextMail, {
+        apiBase: getApiUrl(),
+        localUsers: users,
+        excludeUserId: selectedUser.id,
+        excludeUid: selectedUser.uid,
+      });
+      if (!emailCheck.unique) {
+        showToast(emailCheck.error || `An account with the email "${nextMail}" already exists.`);
         setEditSaving(false);
         return;
       }

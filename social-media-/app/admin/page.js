@@ -341,6 +341,7 @@ function AdminDataTable({ config, theme }) {
     const [editingItem, setEditingItem] = useState(null);
     const [editValue, setEditValue] = useState('');
     const [editEmail, setEditEmail] = useState('');
+    const [editEmailError, setEditEmailError] = useState(null);
     const [editPassword, setEditPassword] = useState('');
     const [editStatus, setEditStatus] = useState(true);
     const [editEventLocation, setEditEventLocation] = useState('');
@@ -547,6 +548,7 @@ function AdminDataTable({ config, theme }) {
         const primaryKey = getPrimaryAttrKey(item);
         setEditValue(primaryKey ? (attrs[primaryKey] ?? '') : '');
         setEditEmail(attrs.mail || '');
+        setEditEmailError(null);
         setEditPassword('');
         // Treat missing status as active (true) for users
         if (attrs.status !== undefined && attrs.status !== null) {
@@ -654,9 +656,30 @@ function AdminDataTable({ config, theme }) {
             const attrs = {};
             const primaryKey = getPrimaryAttrKey(editingItem);
             if (primaryKey && editValue) attrs[primaryKey] = editValue;
-            // Always send mail and status for users
-            if (editingItem.type === 'user--user' || editingItem.attributes?.mail !== undefined) {
-                if (editEmail) attrs.mail = editEmail;
+            const isUserEdit = editingItem.type === 'user--user' || config.id === 'users';
+            // Validate & normalize unique email for users before saving
+            if (isUserEdit || editingItem.attributes?.mail !== undefined) {
+                const cleanEmail = normalizeEmail(editEmail);
+                if (!isValidEmail(cleanEmail)) {
+                    const msg = 'Please enter a valid unique email address.';
+                    setEditEmailError(msg);
+                    showToast(msg, 'error');
+                    return;
+                }
+                const emailCheck = await checkEmailUnique(cleanEmail, {
+                    apiBase: getApiUrl(),
+                    localUsers: data,
+                    excludeUserId: editingItem.id,
+                    excludeUid: editingItem.attributes?.drupal_internal__uid,
+                });
+                if (!emailCheck.unique) {
+                    const msg = emailCheck.error || `An account with the email "${cleanEmail}" already exists.`;
+                    setEditEmailError(msg);
+                    showToast(msg, 'error');
+                    return;
+                }
+                setEditEmailError(null);
+                attrs.mail = cleanEmail;
             }
             if (editingItem.type === 'user--user' || editingItem.attributes?.status !== undefined) {
                 attrs.status = editStatus ? 1 : 0;
@@ -2350,11 +2373,35 @@ setRolesList(roles);
                                     </label>
                                     <input
                                         type="email"
+                                        required={editingItem.type === 'user--user' || config.id === 'users'}
                                         value={editEmail}
-                                        onChange={(e) => setEditEmail(e.target.value)}
+                                        onChange={(e) => {
+                                            setEditEmail(e.target.value);
+                                            if (editEmailError) setEditEmailError(null);
+                                        }}
+                                        onBlur={async () => {
+                                            if (!(editingItem.type === 'user--user' || config.id === 'users')) return;
+                                            const clean = normalizeEmail(editEmail);
+                                            if (!isValidEmail(clean)) {
+                                                setEditEmailError('Please enter a valid email address.');
+                                                return;
+                                            }
+                                            const check = await checkEmailUnique(clean, {
+                                                apiBase: getApiUrl(),
+                                                localUsers: data,
+                                                excludeUserId: editingItem.id,
+                                                excludeUid: editingItem.attributes?.drupal_internal__uid,
+                                            });
+                                            setEditEmailError(check.unique ? null : check.error);
+                                        }}
                                         placeholder="name@example.com"
-                                        style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: `1px solid ${theme.border}`, fontSize: '14px', color: theme.text, boxSizing: 'border-box', outline: 'none' }}
+                                        style={{ width: '100%', padding: '10px 14px', borderRadius: '8px', border: `1px solid ${editEmailError ? '#dc2626' : theme.border}`, fontSize: '14px', color: theme.text, boxSizing: 'border-box', outline: 'none' }}
                                     />
+                                    {editEmailError && (
+                                        <span style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600 }}>
+                                            {editEmailError}
+                                        </span>
+                                    )}
                                 </div>
                             )}
 
