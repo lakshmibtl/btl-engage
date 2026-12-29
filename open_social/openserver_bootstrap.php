@@ -805,3 +805,54 @@ function openserver_find_user_conflict($field, $value, $excludeUid = 0) {
   return NULL;
 }
 
+/**
+ * Build full authenticated user payload shared by current_user_proxy and login_proxy.
+ */
+function openserver_user_session_payload($account, $user = NULL) {
+  $uid = (int) $account->id();
+  if (!$user && $uid > 0) {
+    $user = \Drupal\user\Entity\User::load($uid);
+  }
+  $profile = NULL;
+  if ($uid > 0) {
+    try {
+      $profile_storage = \Drupal::entityTypeManager()->getStorage('profile');
+      $profile_ids = $profile_storage->getQuery()
+        ->condition('uid', $uid)
+        ->condition('type', 'profile')
+        ->accessCheck(FALSE)
+        ->range(0, 1)
+        ->execute();
+      if (!empty($profile_ids)) {
+        $profile = $profile_storage->load(reset($profile_ids));
+      }
+    }
+    catch (\Throwable $e) {
+      // Ignore profile load errors during login/session read.
+    }
+  }
+
+  $avatar = openserver_avatar_proxy_url($uid);
+  if (!$avatar && $uid > 0) {
+    $file = openserver_resolve_profile_avatar_file($uid);
+    if ($file) {
+      $avatar = openserver_public_file_url(
+        \Drupal::service('file_url_generator')->generateAbsoluteString($file->getFileUri())
+      );
+    }
+  }
+
+  return [
+    'authenticated' => TRUE,
+    'uid' => $uid,
+    'name' => $account->getAccountName(),
+    'display_name' => $profile && $profile->hasField('field_display_name') ? $profile->get('field_display_name')->value : $account->getDisplayName(),
+    'roles' => array_values($account->getRoles()),
+    'uuid' => $user ? $user->uuid() : NULL,
+    'avatar' => $avatar,
+    'department' => $profile && $profile->hasField('field_department') ? $profile->get('field_department')->value : NULL,
+    'location' => $profile && $profile->hasField('field_location') ? $profile->get('field_location')->value : NULL,
+    'bio' => $profile && $profile->hasField('field_bio') ? $profile->get('field_bio')->value : NULL,
+  ];
+}
+

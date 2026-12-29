@@ -558,6 +558,10 @@ function MainMasterSocialFrontendContent() {
           cache: 'no-store',
           headers: { Accept: 'application/json' },
         }),
+        fetch(`${getApiUrl()}/follow_proxy.php`, {
+          credentials: 'include',
+          cache: 'no-store',
+        }),
       ]);
 
       const commentsRes = settled[0].status === 'fulfilled' ? settled[0].value : null;
@@ -565,6 +569,7 @@ function MainMasterSocialFrontendContent() {
       const metaRes = settled[2].status === 'fulfilled' ? settled[2].value : null;
       const prefsRes = settled[3].status === 'fulfilled' ? settled[3].value : null;
       const feelingRes = settled[4].status === 'fulfilled' ? settled[4].value : null;
+      const followRes = settled[5].status === 'fulfilled' ? settled[5].value : null;
 
       const usersMap = {};
       const filesMap = {};
@@ -633,9 +638,8 @@ function MainMasterSocialFrontendContent() {
       const nextFollows = {};
       const nextRequested = {};
       try {
-        const fRes = await fetch(`${getApiUrl()}/follow_proxy.php`, { credentials: 'include', cache: 'no-store' });
-        if (fRes.ok) {
-          const fJson = await fRes.json();
+        if (followRes?.ok) {
+          const fJson = await followRes.json();
           const meUuid = (fJson.current_user?.uuid || currentUser.uuid || '').toLowerCase();
           const meUid = String(fJson.current_user?.uid || currentUser.uid || '');
           (fJson.data || []).forEach((row) => {
@@ -691,8 +695,10 @@ function MainMasterSocialFrontendContent() {
       hasMoreRef.current = true;
 
       try {
-        await loadFeedMetadata();
-        const batch = await fetchPostBatch(0, 0, FEED_PAGE_SIZE);
+        const [, batch] = await Promise.all([
+          loadFeedMetadata(),
+          fetchPostBatch(0, 0, FEED_PAGE_SIZE),
+        ]);
         Object.assign(feedContextRef.current.usersMap, batch.usersMap);
         Object.assign(feedContextRef.current.filesMap, batch.filesMap);
 

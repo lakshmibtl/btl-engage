@@ -9,7 +9,7 @@ import { getApiUrl } from '../../lib/config';
 import BrandLockup from '../../components/BrandLockup';
 import { toast } from '../../lib/toast';
 import { mapDrupalRolesToDisplay, resolveDrupalRoles } from '../../lib/authRole';
-import { fetchCurrentSessionUser, resetCurrentSessionUserCache } from '../../lib/session';
+import { resetCurrentSessionUserCache, seedCurrentSessionUser } from '../../lib/session';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -20,107 +20,75 @@ export default function LoginPage() {
   const [message, setMessage] = useState(null);
 
   useEffect(() => {
+    router.prefetch('/home');
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const preset = params.get('username');
       if (preset) setUsername(preset);
     }
-  }, []);
-
-  // Ends any existing Drupal session server-side (HttpOnly cookies) so
-  // POST /user/login is not rejected with 403 "session conflict".
-  const endStaleSession = async () => {
-    const apiUrl = getApiUrl();
-    // Call Drupal's own logout endpoint directly — this invalidates the
-    // server-side session AND the browser clears the HttpOnly cookie for
-    // this origin (port 8890). The proxy alone cannot do this.
-    try {
-      await fetch(`${apiUrl}/user/logout?_format=json`, {
-        method: 'GET',
-        credentials: 'include',
-        headers: { Accept: 'application/json' },
-      });
-    } catch (e) { /* best effort */ }
-    // Also hit the proxy as backup
-    try {
-      await fetch(`${apiUrl}/logout_proxy.php`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { Accept: 'application/json' },
-      });
-    } catch (e) { /* best effort */ }
-    resetCurrentSessionUserCache();
-  };
+  }, [router]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
     setMessage(null);
 
-    // End any existing Drupal session before login
-    await endStaleSession();
-
     const apiUrl = getApiUrl();
 
     const attemptLogin = async () => {
-      const res = await fetch(`${apiUrl}/login_proxy.php`, {
+      return fetch(`${apiUrl}/login_proxy.php`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json'
+          Accept: 'application/json',
         },
         body: JSON.stringify({ name: username, pass: password }),
-        credentials: 'include'
+        credentials: 'include',
       });
-      return res;
     };
 
     try {
       let res = await attemptLogin();
 
-      // If 403 (session conflict), force logout via Drupal directly and retry once
+      // Only clear session via logout_proxy (no /user/logout redirect) if Drupal reports 403 session conflict.
       if (res.status === 403) {
-        try {
-          await fetch(`${apiUrl}/user/logout?_format=json`, {
-            method: 'GET',
-            credentials: 'include',
-            headers: { Accept: 'application/json' },
-          });
-          await fetch(`${apiUrl}/logout_proxy.php`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { Accept: 'application/json' },
-          });
-        } catch (_) {}
+        await fetch(`${apiUrl}/logout_proxy.php`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Accept: 'application/json' },
+        }).catch(() => {});
         resetCurrentSessionUserCache();
-        await new Promise(r => setTimeout(r, 500));
         res = await attemptLogin();
       }
 
       const data = await res.json().catch(() => null);
 
       if (res.ok) {
-        const name = data?.current_user?.name || username;
-        const uid = data?.current_user?.uid;
-        const resolved = await resolveDrupalRoles({
-          uid,
-          name,
-          rolesFromLogin: data?.current_user?.roles || []
-        });
-        const roles = resolved.roles || [];
-        const role = mapDrupalRolesToDisplay(roles, name);
-        resetCurrentSessionUserCache();
-        await fetchCurrentSessionUser({ force: true }).catch(() => ({
-          name,
-          uid: resolved.uid || uid,
-          uuid: resolved.uuid || null,
-          roles,
-          role,
-        }));
-        toast.success(`Signed in as ${data?.current_user?.name || username}`);
+        const cur = data?.current_user || {};
+        const name = cur.display_name || cur.name || username;
+        const uid = cur.uid;
+        if (uid && Array.isArray(cur.roles) && cur.roles.length > 0 && cur.uuid) {
+          seedCurrentSessionUser(cur);
+        } else {
+          const resolved = await resolveDrupalRoles({
+            uid,
+            name,
+            rolesFromLogin: cur.roles || [],
+          });
+          resetCurrentSessionUserCache();
+          seedCurrentSessionUser({
+            ...cur,
+            uid: resolved.uid || uid,
+            uuid: resolved.uuid || cur.uuid || null,
+            name: cur.name || name,
+            roles: resolved.roles || [],
+            role: mapDrupalRolesToDisplay(resolved.roles || [], name),
+          });
+        }
+        toast.success(`Signed in as ${cur.name || username}`);
         setMessage({
           type: 'success',
-          text: `Authenticated as ${data?.current_user?.name || username}. Redirecting...`
+          text: `Authenticated as ${cur.name || username}. Redirecting...`,
         });
         const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
         const nextPath = params?.get('next');

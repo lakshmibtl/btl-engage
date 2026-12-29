@@ -14,6 +14,14 @@ export function resetCurrentSessionUserCache() {
   currentUserPromise = null;
 }
 
+/** Seed cached session user immediately from login_proxy response to avoid an extra /current_user_proxy.php round-trip. */
+export function seedCurrentSessionUser(payload) {
+  if (!payload || !payload.uid) return null;
+  const normalized = normalizeMePayload({ authenticated: true, ...payload });
+  currentUserPromise = Promise.resolve(normalized);
+  return normalized;
+}
+
 /** Rewrite Drupal media/avatar URLs so browsers use same-origin /drupal. */
 export function rewriteMediaUrl(url) {
   if (!url || typeof url !== 'string') return null;
