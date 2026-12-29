@@ -376,24 +376,53 @@ function MainMasterSocialFrontendContent() {
   const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
-    fetchCurrentSessionUser()
-      .then((me) => {
+    let cancelled = false;
+    const checkSession = async () => {
+      try {
+        const me = await fetchCurrentSessionUser();
+        if (cancelled) return;
         if (!me?.authenticated) {
           router.replace('/login');
           return;
         }
         setCurrentUser({
-  name: me.name,
-  username: me.username || me.name,
-  role: me.role || 'Employee',
-  initials: me.initials || (me.name || 'GU').substring(0, 2).toUpperCase(),
-  avatar: me.avatar || null,
-  uuid: me.uuid || null,
-  uid: me.uid || null,
-});
+          name: me.name,
+          username: me.username || me.name,
+          role: me.role || 'Employee',
+          initials: me.initials || (me.name || 'GU').substring(0, 2).toUpperCase(),
+          avatar: me.avatar || null,
+          uuid: me.uuid || null,
+          uid: me.uid || null,
+        });
         setAuthChecked(true);
-      })
-      .catch(() => router.replace('/login'));
+      } catch {
+        // Retry once before treating as transient failure (avoid kicking to /login on brief 5xx/network blips).
+        try {
+          const retryMe = await fetchCurrentSessionUser({ force: true });
+          if (cancelled) return;
+          if (!retryMe?.authenticated) {
+            router.replace('/login');
+            return;
+          }
+          setCurrentUser({
+            name: retryMe.name,
+            username: retryMe.username || retryMe.name,
+            role: retryMe.role || 'Employee',
+            initials: retryMe.initials || (retryMe.name || 'GU').substring(0, 2).toUpperCase(),
+            avatar: retryMe.avatar || null,
+            uuid: retryMe.uuid || null,
+            uid: retryMe.uid || null,
+          });
+          setAuthChecked(true);
+        } catch {
+          if (!cancelled) {
+            toast.error('Could not reach server to verify your session. Please try refreshing.');
+          }
+        }
+      }
+    };
+    checkSession();
+    return () => { cancelled = true; };
   }, [router]);
 
   useEffect(() => {
@@ -927,17 +956,51 @@ const apiPeople = usrJson.data
   }, [currentUser.name]);
 
   useEffect(() => {
+    if (!authChecked || loadingInitial || loadingMore || !hasMore) return undefined;
+
+    // When filtering by #topic after refresh, keep loading older batches automatically until matches are found (or feed ends).
+    if (activeTopicKey) {
+      const activeFollowMap = {
+        ...(feedContextRef.current?.followingSet || {}),
+        ...followingPeople,
+      };
+      const topicMatchCount = posts.filter(
+        (post) =>
+          canViewFeedPost(post, currentUser, activeFollowMap) &&
+          extractPostHashtags(post?.content || '').some(([k]) => k === activeTopicKey),
+      ).length;
+      if (topicMatchCount < 5) {
+        loadMorePosts();
+        return undefined;
+      }
+    }
+
     const el = loadMoreRef.current;
-    if (!el || !hasMore || loadingInitial) return undefined;
+    if (!el) return undefined;
+
+    const maybeLoadIfNearBottom = () => {
+      if (loadingMoreRef.current || !hasMoreRef.current) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.top <= window.innerHeight + 300) {
+        loadMorePosts();
+      }
+    };
+
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) loadMorePosts();
       },
-      { rootMargin: '200px' },
+      { rootMargin: '300px' },
     );
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [loadMorePosts, hasMore, loadingInitial, posts.length]);
+    window.addEventListener('scroll', maybeLoadIfNearBottom, { passive: true });
+    maybeLoadIfNearBottom();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('scroll', maybeLoadIfNearBottom);
+    };
+  }, [authChecked, activeTopicKey, currentUser, followingPeople, hasMore, loadMorePosts, loadingInitial, loadingMore, posts]);
 
   const savePostsState = (updated) => {
     setPosts(updated);
@@ -2105,14 +2168,23 @@ const apiPeople = usrJson.data
               return true;
             });
             if (!loadingInitial && visiblePosts.length === 0) {
+              const searchingTopic = Boolean(activeTopicKey && (hasMore || loadingMore));
               return (
                 <div style={{ ...S.card, textAlign: 'center', padding: '40px 20px', color: C.muted }}>
-                  <div style={{ fontSize: '36px', marginBottom: '8px' }}>📰</div>
+                  <div style={{ fontSize: '36px', marginBottom: '8px' }}>{searchingTopic ? '🔎' : '📰'}</div>
                   <div style={{ fontWeight: 700, color: C.heading }}>
-                    {activeTopicKey ? `No posts found for #${rawTopicParam}` : 'No posts yet'}
+                    {searchingTopic
+                      ? `Loading posts for #${rawTopicParam}…`
+                      : activeTopicKey
+                        ? `No posts found for #${rawTopicParam}`
+                        : 'No posts yet'}
                   </div>
                   <div style={{ fontSize: '13px', marginTop: '4px' }}>
-                    {activeTopicKey ? 'Try another trending topic or return to all posts.' : 'Be the first to share something!'}
+                    {searchingTopic
+                      ? 'Scanning older posts in the feed…'
+                      : activeTopicKey
+                        ? 'Try another trending topic or return to all posts.'
+                        : 'Be the first to share something!'}
                   </div>
                 </div>
               );
