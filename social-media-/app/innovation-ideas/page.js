@@ -5,7 +5,7 @@ import AppShell from '../../components/Appshell';
 import PostLikesModal from '../../components/PostLikesModal';
 import { isAdminPortalRole } from '../../lib/authRole';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
-import { Lightbulb, Rocket, Search, Sprout, X, CornerDownRight, MoreVertical } from 'lucide-react';
+import { Lightbulb, Rocket, Search, Sprout, X, CornerDownRight } from 'lucide-react';
 import { C, G, S, P } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
@@ -13,6 +13,7 @@ import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
 import { isCommentOwner, deleteCommentEntity, removeCommentTreeFromList } from '../../lib/postCrud';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import ActionMenu from '../../components/ActionMenu';
 import PageLoader, { Spinner } from '../../components/PageLoader';
 
 // getApiUrl() resolved per request
@@ -145,22 +146,6 @@ export default function InnovationIdeasPage() {
   const [editError, setEditError] = useState('');
   const [pendingDeleteComment, setPendingDeleteComment] = useState(null);
   const [deletingComment, setDeletingComment] = useState(false);
-  const [openMenuIdeaId, setOpenMenuIdeaId] = useState(null);
-
-  useEffect(() => {
-    if (!openMenuIdeaId) return undefined;
-    const handleOutside = (e) => {
-      if (!e.target?.closest?.('[data-idea-menu="true"]')) {
-        setOpenMenuIdeaId(null);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('touchstart', handleOutside, { passive: true });
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('touchstart', handleOutside);
-    };
-  }, [openMenuIdeaId]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -1096,103 +1081,19 @@ export default function InnovationIdeasPage() {
                 {/* Top Badge + 3-dot Menu */}
                 <div style={styles.cardTop}>
                   <Sprout size={20} color="#22c55e" />
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }} data-idea-menu="true">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <div style={styles.badge(status)}>{status}</div>
                     {(canEditIdea || canDeleteIdea) && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label="Idea actions"
-                          title="Edit or Delete"
-                          onClick={() => setOpenMenuIdeaId((prev) => (prev === idea.id ? null : idea.id))}
-                          style={{
-                            border: '1px solid #e2e8f0',
-                            background: openMenuIdeaId === idea.id ? '#f1f5f9' : '#fff',
-                            color: '#475569',
-                            borderRadius: '8px',
-                            width: '30px',
-                            height: '30px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: 'pointer',
-                            padding: 0,
-                          }}
-                        >
-                          <MoreVertical size={16} />
-                        </button>
-                        {openMenuIdeaId === idea.id && (
-                          <div
-                            style={{
-                              position: 'absolute',
-                              top: '34px',
-                              right: 0,
-                              minWidth: '140px',
-                              background: '#fff',
-                              border: '1px solid #e2e8f0',
-                              borderRadius: '10px',
-                              boxShadow: '0 10px 25px -5px rgba(15,23,42,0.16)',
-                              zIndex: 50,
-                              overflow: 'hidden',
-                              display: 'flex',
-                              flexDirection: 'column',
-                            }}
-                          >
-                            {canEditIdea && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuIdeaId(null);
-                                  if (editingIdeaId === idea.id) cancelEditIdea();
-                                  else startEditIdea(idea);
-                                }}
-                                style={{
-                                  border: 'none',
-                                  borderBottom: canDeleteIdea ? '1px solid #f1f5f9' : 'none',
-                                  background: '#fff',
-                                  color: '#0f172a',
-                                  padding: '10px 14px',
-                                  fontSize: '13px',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '8px',
-                                  textAlign: 'left',
-                                }}
-                              >
-                                <Icons.Pen />
-                                {editingIdeaId === idea.id ? 'Cancel Edit' : 'Edit'}
-                              </button>
-                            )}
-                            {canDeleteIdea && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuIdeaId(null);
-                                  handleDeleteIdea(idea.id);
-                                }}
-                                style={{
-                                  border: 'none',
-                                  background: '#fff',
-                                  color: '#dc2626',
-                                  padding: '10px 14px',
-                                  fontSize: '13px',
-                                  fontWeight: 600,
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '8px',
-                                  textAlign: 'left',
-                                }}
-                              >
-                                <Icons.Trash />
-                                Delete
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </>
+                      <ActionMenu
+                        ariaLabel="Idea actions"
+                        editLabel={editingIdeaId === idea.id ? 'Cancel Edit' : 'Edit'}
+                        onEdit={
+                          canEditIdea
+                            ? () => (editingIdeaId === idea.id ? cancelEditIdea() : startEditIdea(idea))
+                            : null
+                        }
+                        onDelete={canDeleteIdea ? () => handleDeleteIdea(idea.id) : null}
+                      />
                     )}
                   </div>
                 </div>

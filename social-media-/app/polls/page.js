@@ -12,6 +12,7 @@ import { isAdminPortalRole } from '../../lib/authRole';
 import { notifyFollowers } from '../../lib/notifications';
 import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
+import ActionMenu from '../../components/ActionMenu';
 import PageLoader, { Spinner } from '../../components/PageLoader';
 
 const getApiBase = getApiUrl;
@@ -672,7 +673,7 @@ export default function PollsPage() {
           </div>
         ) : (
           visiblePolls.map((poll) => (
-            <div key={poll.id} style={{ backgroundColor: '#ffffff', border: `1px solid ${C.border}`, borderRadius: '16px', padding: '18px', boxShadow: S.card, minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', overflow: 'hidden' }}>
+            <div key={poll.id} style={{ backgroundColor: '#ffffff', border: `1px solid ${C.border}`, borderRadius: '16px', padding: '18px', boxShadow: S.card, minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', overflow: 'visible' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px', minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                   {poll.avatar ? (
@@ -701,34 +702,25 @@ export default function PollsPage() {
                     <Users size={13} /> Voters ({Object.keys(poll.userVotes || {}).length})
                   </button>
                   {canManagePoll(poll) && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => editingPollId === poll.id ? cancelEditPoll() : startEditPoll(poll)}
-                        style={{ border: 'none', background: '#f1f5f9', color: '#334155', cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
-                        title="Edit poll"
-                      >
-                        <Pencil size={13} /> {editingPollId === poll.id ? 'Cancel' : 'Edit'}
-                      </button>
-                      {poll.status === 'Active' && (
-                        <button
-                          type="button"
-                          onClick={() => handleClosePoll(poll.id)}
-                          style={{ border: 'none', background: '#fef3c7', color: '#b45309', cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
-                          title="Close poll"
-                        >
-                          <ShieldAlert size={13} /> Close
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleDeletePoll(poll.id)}
-                        style={{ border: 'none', background: '#fee2e2', color: '#b91c1c', cursor: 'pointer', padding: '5px 10px', borderRadius: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700 }}
-                        title="Delete poll"
-                      >
-                        <Trash2 size={13} /> Delete
-                      </button>
-                    </>
+                    <ActionMenu
+                      ariaLabel="Poll actions"
+                      editLabel={editingPollId === poll.id ? 'Cancel Edit' : 'Edit'}
+                      onEdit={() => (editingPollId === poll.id ? cancelEditPoll() : startEditPoll(poll))}
+                      extraItems={
+                        poll.status === 'Active'
+                          ? [
+                              {
+                                key: 'close',
+                                label: 'Close Poll',
+                                icon: <ShieldAlert size={13} />,
+                                color: '#b45309',
+                                onClick: () => handleClosePoll(poll.id),
+                              },
+                            ]
+                          : []
+                      }
+                      onDelete={() => handleDeletePoll(poll.id)}
+                    />
                   )}
                 </div>
               </div>

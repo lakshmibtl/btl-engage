@@ -31,6 +31,7 @@ import { notifyFollowers } from '../../lib/notifications';
 import { notifyMentionedUsers, renderMentionText, fetchMentionUsers } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import ActionMenu from '../../components/ActionMenu';
 import { RingLoader } from '../../components/PageLoader';
 
 /** Build Drupal datetime value from date (YYYY-MM-DD) + time (HH:mm). */
@@ -3931,52 +3932,12 @@ const [
                               </span>
                             )}
                             {canManageEvent(evt) && (
-                              <>
-                                <button
-                                  type="button"
-                                  title="Edit event"
-                                  aria-label="Edit event"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openEditEvent(evt);
-                                  }}
-                                  style={{
-                                    border: '1px solid #e2e8f0',
-                                    backgroundColor: '#fff',
-                                    color: C.muted,
-                                    borderRadius: '8px',
-                                    padding: '5px 7px',
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                  }}
-                                >
-                                  <Pencil size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  title="Delete event"
-                                  aria-label="Delete event"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleDeleteEvent(evt.uuid || evt.id);
-                                  }}
-                                  style={{
-                                    border: '1px solid #fecaca',
-                                    backgroundColor: '#fff5f5',
-                                    color: '#dc2626',
-                                    borderRadius: '8px',
-                                    padding: '5px 7px',
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                  }}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </>
+                              <ActionMenu
+                                ariaLabel="Event actions"
+                                stopPropagation
+                                onEdit={() => openEditEvent(evt)}
+                                onDelete={() => handleDeleteEvent(evt.uuid || evt.id)}
+                              />
                             )}
                           </div>
 

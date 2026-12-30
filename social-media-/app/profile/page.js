@@ -32,6 +32,7 @@ import { isAdminPortalRole } from '../../lib/authRole';
 import MediaUploadModal from '../../components/MediaUploadModal';
 import EditPostModal from '../../components/EditPostModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import ActionMenu from '../../components/ActionMenu';
 import PageLoader, { Spinner } from '../../components/PageLoader';
 import { PRESET_AVATARS, presetAvatarToPngDataUrl, getPresetAvatarPreviewUrl } from '../../lib/presetAvatars';
 
@@ -1937,7 +1938,7 @@ function ProfileContent() {
                                   : GRADIENTS[i % GRADIENTS.length],
                               borderRadius: 6,
                               position: 'relative',
-                              overflow: 'hidden',
+                              overflow: 'visible',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
@@ -1973,6 +1974,10 @@ function ProfileContent() {
                                     position: 'absolute',
                                     inset: 0,
                                     width: '100%',
+                                    height: '100%',
+                                    objectFit: 'cover',
+                                    borderRadius: 6,
+                                  }}
                                     height: '100%',
                                     objectFit: 'cover',
                                     pointerEvents: 'none',
@@ -2018,7 +2023,7 @@ function ProfileContent() {
                               </span>
                             ) : null}
                             <div
-                              style={{ position: 'absolute', top: 4, right: 4, display: 'flex', gap: 3 }}
+                              style={{ position: 'absolute', top: 4, right: 4, display: 'flex', gap: 4, alignItems: 'center' }}
                               onClick={(e) => e.stopPropagation()}
                             >
                               <button
@@ -2030,7 +2035,7 @@ function ProfileContent() {
                                   background: 'rgba(0,0,0,0.45)',
                                   color: '#fff',
                                   borderRadius: 5,
-                                  padding: 3,
+                                  padding: 4,
                                   cursor: 'pointer',
                                   display: 'flex',
                                 }}
@@ -2038,40 +2043,13 @@ function ProfileContent() {
                                 <Eye size={12} />
                               </button>
                               {(isMe || isAdminPortalRole(sessionUser?.role, sessionUser?.name)) && (
-                                <button
-                                  type="button"
-                                  title="Edit"
-                                  onClick={() => handleEditPost(p)}
-                                  style={{
-                                    border: 'none',
-                                    background: 'rgba(0,0,0,0.45)',
-                                    color: '#fff',
-                                    borderRadius: 5,
-                                    padding: 3,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                  }}
-                                >
-                                  <Pencil size={12} />
-                                </button>
-                              )}
-                              {(isMe || isAdminPortalRole(sessionUser?.role, sessionUser?.name)) && (
-                                <button
-                                  type="button"
-                                  title="Delete"
-                                  onClick={() => handleDeletePost(p)}
-                                  style={{
-                                    border: 'none',
-                                    background: 'rgba(0,0,0,0.45)',
-                                    color: '#fff',
-                                    borderRadius: 5,
-                                    padding: 3,
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                  }}
-                                >
-                                  <Trash2 size={12} />
-                                </button>
+                                <ActionMenu
+                                  ariaLabel="Post actions"
+                                  buttonSize={24}
+                                  stopPropagation
+                                  onEdit={() => handleEditPost(p)}
+                                  onDelete={() => handleDeletePost(p)}
+                                />
                               )}
                             </div>
                           </div>

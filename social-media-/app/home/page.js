@@ -26,6 +26,7 @@ import MediaUploadModal from '../../components/MediaUploadModal';
 import EditPostModal from '../../components/EditPostModal';
 import PostLikesModal from '../../components/PostLikesModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import ActionMenu from '../../components/ActionMenu';
 import PageLoader, { Spinner } from '../../components/PageLoader';
 
 const FEELING_OPTIONS = [
@@ -2227,12 +2228,10 @@ const apiPeople = usrJson.data
                   </div>
                 </div>
                 {isPostOwner(post, currentUser, { allowAdmin: true }) && (
-                  <div style={{ display: 'flex', gap: '6px', marginLeft: 'auto', flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      title="Edit post"
-                      aria-label="Edit post"
-                      onClick={() => {
+                  <div style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                    <ActionMenu
+                      ariaLabel="Post actions"
+                      onEdit={() => {
                         const imgIds = Array.isArray(post.imageIds) ? post.imageIds : [];
                         const imgs = Array.isArray(post.images) ? post.images : (post.image ? [post.image] : []);
                         const vidIds = Array.isArray(post.videoIds) ? post.videoIds : [];
@@ -2251,39 +2250,8 @@ const apiPeople = usrJson.data
                           })),
                         });
                       }}
-                      style={{
-                        border: `1px solid ${C.borderLight}`,
-                        background: '#fff',
-                        color: C.muted,
-                        borderRadius: 8,
-                        padding: '6px 8px',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Delete post"
-                      aria-label="Delete post"
-                      onClick={() => deletePost(post.id)}
-                      style={{
-                        border: '1px solid #fecaca',
-                        background: '#fff5f5',
-                        color: '#b91c1c',
-                        borderRadius: 8,
-                        padding: '6px 8px',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                      onDelete={() => deletePost(post.id)}
+                    />
                   </div>
                 )}
               </div>

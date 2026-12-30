@@ -11,6 +11,7 @@ import { fetchCurrentSessionUser } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
 import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
+import ActionMenu from '../../components/ActionMenu';
 import PageLoader, { Spinner } from '../../components/PageLoader';
 
 export default function RecognitionPage() {
@@ -630,7 +631,7 @@ liked_by: [],
                   boxShadow: S.card,
                   display: 'flex',
                   flexDirection: isMobile ? 'column' : 'row',
-                  overflow: 'hidden',
+                  overflow: 'visible',
                 }}
               >
                 {/* Left: Content */}
@@ -645,7 +646,17 @@ liked_by: [],
                         <span style={{ fontSize: '11px', color: C.muted }}>Recognized by {rec.sender}</span>
                       </div>
                     </div>
-                    <span style={{ backgroundColor: C.primarySoft, color: C.primary, border: `1px solid ${C.border}`, fontSize: '12px', fontWeight: 800, padding: '4px 12px', borderRadius: '20px' }}>{rec.badge}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' }}>
+                      <span style={{ backgroundColor: C.primarySoft, color: C.primary, border: `1px solid ${C.border}`, fontSize: '12px', fontWeight: 800, padding: '4px 12px', borderRadius: '20px' }}>{rec.badge}</span>
+                      {canManageRecognition(rec) && (
+                        <ActionMenu
+                          ariaLabel="Recognition actions"
+                          editLabel={editingRecId === rec.id ? 'Cancel Edit' : 'Edit'}
+                          onEdit={() => (editingRecId === rec.id ? cancelEditRecognition() : startEditRecognition(rec))}
+                          onDelete={() => handleDeleteRecognition(rec)}
+                        />
+                      )}
+                    </div>
                   </div>
 
                   {editingRecId === rec.id ? (
@@ -784,24 +795,6 @@ liked_by: [],
                           </button>
                         );
                       })()}
-                      {canManageRecognition(rec) && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => editingRecId === rec.id ? cancelEditRecognition() : startEditRecognition(rec)}
-                            style={{ backgroundColor: '#f1f5f9', border: 'none', borderRadius: '14px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, color: '#334155', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                          >
-                            <Pencil size={12} /> {editingRecId === rec.id ? 'Cancel' : 'Edit'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteRecognition(rec)}
-                            style={{ backgroundColor: '#fee2e2', border: 'none', borderRadius: '14px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, color: '#dc2626', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                          >
-                            <Trash2 size={12} /> Delete
-                          </button>
-                        </>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -815,6 +808,7 @@ liked_by: [],
                       flexShrink: 0,
                       borderLeft: isMobile ? 'none' : `1px solid ${C.borderLight}`,
                       borderTop: isMobile ? `1px solid ${C.borderLight}` : 'none',
+                      borderRadius: isMobile ? '0 0 16px 16px' : '0 16px 16px 0',
                       overflow: 'hidden',
                     }}
                   >

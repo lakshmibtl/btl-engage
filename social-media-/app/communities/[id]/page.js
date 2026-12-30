@@ -26,6 +26,7 @@ import MediaUploadModal from '../../../components/MediaUploadModal';
 import EditPostModal from '../../../components/EditPostModal';
 import PostLikesModal from '../../../components/PostLikesModal';
 import ConfirmDialog from '../../../components/ConfirmDialog';
+import ActionMenu from '../../../components/ActionMenu';
 import PageLoader, { Spinner } from '../../../components/PageLoader';
 
 // getApiUrl() resolved per request
@@ -2049,65 +2050,30 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                           </div>
                         </div>
                         {isPostOwner(post, sessionUser, { allowAdmin: true }) && (
-                          <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-                            <button
-                              type="button"
-                              title="Edit post"
-                              aria-label="Edit post"
-                              onClick={() => {
-                                const rawText = post.attributes?.field_post?.value?.replace(/(<([^>]+)>)/gi, '') || '';
-                                setEditingPost({
-                                  id: post.id,
-                                  type: post.type || 'post--post',
-                                  text: rawText,
-                                  images: imageRels
-                                    .map((r) => ({
-                                      id: r?.id,
-                                      url: imagesMap[r?.id] || (r?.id ? `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(r.id)}` : ''),
-                                    }))
-                                    .filter((x) => Boolean(x.id && x.url)),
-                                  videos: videoRels
-                                    .map((r) => ({
-                                      id: r?.id,
-                                      url: imagesMap[r?.id] || (r?.id ? `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(r.id)}` : ''),
-                                    }))
-                                    .filter((x) => Boolean(x.id && x.url)),
-                                });
-                              }}
-                              style={{
-                                border: `1px solid ${C.border || '#e2e8f0'}`,
-                                background: '#fff',
-                                color: C.muted || '#64748b',
-                                borderRadius: 8,
-                                padding: '6px 8px',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}
-                            >
-                              <Pencil size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              title="Delete post"
-                              aria-label="Delete post"
-                              onClick={() => handleDeleteCommunityPost(post)}
-                              style={{
-                                border: '1px solid #fecaca',
-                                background: '#fff5f5',
-                                color: '#b91c1c',
-                                borderRadius: 8,
-                                padding: '6px 8px',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                              }}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
+                          <ActionMenu
+                            ariaLabel="Post actions"
+                            onEdit={() => {
+                              const rawText = post.attributes?.field_post?.value?.replace(/(<([^>]+)>)/gi, '') || '';
+                              setEditingPost({
+                                id: post.id,
+                                type: post.type || 'post--post',
+                                text: rawText,
+                                images: imageRels
+                                  .map((r) => ({
+                                    id: r?.id,
+                                    url: imagesMap[r?.id] || (r?.id ? `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(r.id)}` : ''),
+                                  }))
+                                  .filter((x) => Boolean(x.id && x.url)),
+                                videos: videoRels
+                                  .map((r) => ({
+                                    id: r?.id,
+                                    url: imagesMap[r?.id] || (r?.id ? `${getApiUrl()}/post_image.php?file_id=${encodeURIComponent(r.id)}` : ''),
+                                  }))
+                                  .filter((x) => Boolean(x.id && x.url)),
+                              });
+                            }}
+                            onDelete={() => handleDeleteCommunityPost(post)}
+                          />
                         )}
                       </div>
 
