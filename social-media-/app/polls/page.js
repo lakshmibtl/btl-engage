@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import AppShell from '../../components/Appshell';
 import { BarChart3, X, Plus, Pencil, Rocket, Lock, Check, Vote, Users, ShieldAlert, Trash2 } from 'lucide-react';
 import { C, G, S } from '../../lib/theme';
@@ -565,7 +566,7 @@ export default function PollsPage() {
 
   return (
     <AppShell>
-      <main style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      <main style={{ display: 'flex', flexDirection: 'column', gap: '20px', minWidth: 0, width: '100%', boxSizing: 'border-box' }}>
 
         {/* Hero Banner */}
         <div style={{ background: G.hero, borderRadius: '16px', padding: '24px 28px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', boxShadow: S.card }}>
@@ -671,22 +672,22 @@ export default function PollsPage() {
           </div>
         ) : (
           visiblePolls.map((poll) => (
-            <div key={poll.id} style={{ backgroundColor: '#ffffff', border: `1px solid ${C.border}`, borderRadius: '16px', padding: '20px', boxShadow: S.card }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div key={poll.id} style={{ backgroundColor: '#ffffff', border: `1px solid ${C.border}`, borderRadius: '16px', padding: '18px', boxShadow: S.card, minWidth: 0, maxWidth: '100%', boxSizing: 'border-box', overflow: 'hidden' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px', minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                   {poll.avatar ? (
-                    <img src={poll.avatar} alt={poll.author || 'Author'} style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover' }} />
+                    <img src={poll.avatar} alt={poll.author || 'Author'} style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
                   ) : (
-                    <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: C.primarySoft, color: C.primary, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 800 }}>
+                    <div style={{ width: '36px', height: '36px', borderRadius: '50%', backgroundColor: C.primarySoft, color: C.primary, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 800, flexShrink: 0 }}>
                       {(poll.author || '?').substring(0, 2).toUpperCase()}
                     </div>
                   )}
-                  <div>
-                    <span style={{ fontWeight: '800', fontSize: '14px', color: C.heading }}>{poll.author || 'Unknown'}</span>
+                  <div style={{ minWidth: 0 }}>
+                    <span style={{ fontWeight: '800', fontSize: '14px', color: C.heading, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{poll.author || 'Unknown'}</span>
                     <span style={{ fontSize: '11px', color: C.muted, marginLeft: '6px' }}>{poll.role || 'Employee'}</span>
                   </div>
                 </div>
-                <span style={{ backgroundColor: C.primarySoft, color: C.primary, fontSize: '11px', fontWeight: '700', padding: '4px 10px', borderRadius: '6px' }}>{poll.category || 'General'}</span>
+                <span style={{ backgroundColor: C.primarySoft, color: C.primary, fontSize: '11px', fontWeight: '700', padding: '4px 10px', borderRadius: '6px', maxWidth: '100%', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{poll.category || 'General'}</span>
                 {(poll.status === 'Closed' || poll.status === 'Inactive') && (
                   <span style={{ backgroundColor: '#fef3c7', color: '#b45309', fontSize: '11px', fontWeight: '700', padding: '4px 10px', borderRadius: '6px' }}>{poll.status}</span>
                 )}
@@ -822,9 +823,9 @@ export default function PollsPage() {
                 </form>
               ) : (
                 <>
-                  <h3 style={{ fontSize: '16px', fontWeight: '800', color: C.heading, marginBottom: '14px' }}>{renderMentionText(poll.question)}</h3>
+                  <h3 style={{ fontSize: '16px', fontWeight: '800', color: C.heading, marginBottom: '14px', overflowWrap: 'anywhere', wordBreak: 'break-word', lineHeight: 1.4 }}>{renderMentionText(poll.question)}</h3>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px', minWidth: 0 }}>
                     {(poll.options || []).map((opt) => {
                       const userVotes = poll.userVotes || {};
                       const hasVoted = Boolean(userVotes[currentUser.name]);
@@ -833,9 +834,9 @@ export default function PollsPage() {
                       const locked = poll.status === 'Closed' || poll.status === 'Inactive';
 
                       return (
-                        <button key={opt.id} type="button" disabled={locked} onClick={() => handleVote(poll.id, opt.id)} style={{ width: '100%', borderRadius: '12px', border: isSelected ? `1px solid ${C.primary}` : `1px solid ${C.border}`, backgroundColor: isSelected ? C.primarySoft : '#faf8ff', padding: '12px 16px', textAlign: 'left', cursor: locked ? 'not-allowed' : 'pointer', opacity: locked ? 0.75 : 1 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: hasVoted ? '6px' : '0', fontSize: '13px', fontWeight: '700', color: C.heading, flexWrap: 'wrap', gap: '6px' }}>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>{isSelected ? <Check size={14} color={C.primary} /> : null}{opt.text}</span>
+                        <button key={opt.id} type="button" disabled={locked} onClick={() => handleVote(poll.id, opt.id)} style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box', borderRadius: '12px', border: isSelected ? `1px solid ${C.primary}` : `1px solid ${C.border}`, backgroundColor: isSelected ? C.primarySoft : '#faf8ff', padding: '12px 14px', textAlign: 'left', cursor: locked ? 'not-allowed' : 'pointer', opacity: locked ? 0.75 : 1 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: hasVoted ? '6px' : '0', fontSize: '13px', fontWeight: '700', color: C.heading, flexWrap: 'wrap', gap: '6px', minWidth: 0 }}>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere', wordBreak: 'break-word', whiteSpace: 'normal' }}>{isSelected ? <Check size={14} color={C.primary} style={{ flexShrink: 0 }} /> : null}{opt.text}</span>
                             {hasVoted && <span style={{ color: C.primary }}>{pct}% ({opt.votes} votes)</span>}
                           </div>
                           {hasVoted && (
@@ -881,42 +882,43 @@ export default function PollsPage() {
       </main>
 
       {/* Poll Details & Voters Modal */}
-      {viewingPollVoters && (
+      {viewingPollVoters && (() => {
+        const votersModalNode = (
         <div
           onClick={() => setViewingPollVoters(null)}
           style={{
             position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(4px)',
+            backgroundColor: 'rgba(15, 23, 42, 0.5)', backdropFilter: 'blur(4px)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            zIndex: 9999, padding: '20px'
+            zIndex: 10000, padding: '12px'
           }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
               backgroundColor: '#fff', borderRadius: '16px', border: `1px solid ${C.border}`,
-              width: '100%', maxWidth: '620px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)',
-              overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '85vh'
+              width: '100%', maxWidth: '620px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15)',
+              overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: 'calc(100dvh - 24px)'
             }}
           >
-            <div style={{ padding: '20px 24px', borderBottom: `1px solid ${C.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
+            <div style={{ padding: '16px 18px', borderBottom: `1px solid ${C.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
                 <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: C.heading }}>Poll Details & Voters</h3>
-                <div style={{ fontSize: '13px', color: C.heading, fontWeight: 600, marginTop: 4 }}>{viewingPollVoters.question}</div>
+                <div style={{ fontSize: '13px', color: C.heading, fontWeight: 600, marginTop: 4, overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{viewingPollVoters.question}</div>
                 <div style={{ fontSize: '11px', color: C.muted, marginTop: 2 }}>
                   Created by {viewingPollVoters.author} · {viewingPollVoters.totalVotes} total votes
                 </div>
               </div>
-              <button onClick={() => setViewingPollVoters(null)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: C.muted }}><X size={16} /></button>
+              <button onClick={() => setViewingPollVoters(null)} style={{ border: 'none', background: '#f1f5f9', borderRadius: '50%', width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: C.muted, flexShrink: 0 }}><X size={16} /></button>
             </div>
-            <div style={{ padding: '20px 24px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ padding: '16px 18px', overflowY: 'auto', WebkitOverflowScrolling: 'touch', display: 'flex', flexDirection: 'column', gap: '18px' }}>
               <div>
                 <div style={{ fontSize: 12, fontWeight: 800, color: C.heading, marginBottom: 10 }}>Votes by Option</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {(viewingPollVoters.optionBreakdown || []).map((opt) => (
                     <div key={opt.id} style={{ padding: '12px 14px', borderRadius: '12px', border: `1px solid ${C.border}`, background: '#faf8ff' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, fontWeight: 700, color: C.heading, marginBottom: 6 }}>
-                        <span>{opt.text}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 13, fontWeight: 700, color: C.heading, marginBottom: 6 }}>
+                        <span style={{ overflowWrap: 'anywhere', wordBreak: 'break-word' }}>{opt.text}</span>
                         <span style={{ color: C.primary }}>{opt.pct}% ({opt.count})</span>
                       </div>
                       <div style={{ height: '5px', backgroundColor: C.border, borderRadius: '3px', overflow: 'hidden', marginBottom: 8 }}>
@@ -967,7 +969,9 @@ export default function PollsPage() {
             </div>
           </div>
         </div>
-      )}
+        );
+        return typeof document !== 'undefined' ? createPortal(votersModalNode, document.body) : votersModalNode;
+      })()}
     </AppShell>
   );
 }
