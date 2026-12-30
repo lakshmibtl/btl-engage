@@ -16,7 +16,8 @@ import {
   Users,
   Eye,
   Tag,
-  Search
+  Search,
+  Loader2
 } from 'lucide-react';
 
 import useResponsive from '../../lib/useResponsive';
@@ -441,6 +442,11 @@ export default function EventsPage() {
   const [
     editSaving,
     setEditSaving
+  ] = useState(false);
+
+  const [
+    createSaving,
+    setCreateSaving
   ] = useState(false);
 
   const DEFAULT_EVENT_DEPARTMENTS = [
@@ -1430,6 +1436,8 @@ const [
         return;
       }
 
+      if (createSaving) return;
+      setCreateSaving(true);
 
       try {
 
@@ -1628,6 +1636,10 @@ const [
           err.message ||
           'Could not save event'
         );
+
+      } finally {
+
+        setCreateSaving(false);
 
       }
 
@@ -3344,6 +3356,8 @@ const [
 
               type="submit"
 
+              disabled={createSaving}
+
               style={{
                 ...P.btn,
 
@@ -3360,15 +3374,32 @@ const [
                   'center',
 
                 gap:
-                  '6px'
+                  '6px',
+
+                opacity:
+                  createSaving
+                    ? 0.7
+                    : 1,
+
+                cursor:
+                  createSaving
+                    ? 'wait'
+                    : 'pointer'
               }}
             >
 
-              <Rocket
-                size={15}
-              />
+              {createSaving ? (
+                <Loader2
+                  size={15}
+                  style={{ animation: 'spin 1s linear infinite' }}
+                />
+              ) : (
+                <Rocket
+                  size={15}
+                />
+              )}
 
-              Schedule Event
+              {createSaving ? 'Scheduling…' : 'Schedule Event'}
 
             </button>
 
@@ -3552,32 +3583,54 @@ const [
 
             {loading ? (
 
-              <div
-                style={{
-                  ...P.card,
-
-                  padding:
-                    '40px',
-
-                  textAlign:
-                    'center'
-                }}
-              >
-
-                <p
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <div
                   style={{
-                    fontSize:
-                      '13px',
-
-                    color:
-                      C.muted
+                    ...P.card,
+                    padding: '16px 20px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    color: C.primary,
+                    fontSize: '13px',
+                    fontWeight: 700,
                   }}
                 >
+                  <Loader2 size={16} style={{ animation: 'spin 1s linear infinite', flexShrink: 0 }} />
+                  <span>Loading events…</span>
+                </div>
 
-                  Loading events…
-
-                </p>
-
+                {[1, 2, 3].map((sk) => (
+                  <div
+                    key={sk}
+                    style={{
+                      ...P.card,
+                      padding: 0,
+                      overflow: 'hidden',
+                      display: 'flex',
+                      minHeight: '140px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: isMobile ? '74px' : '92px',
+                        flexShrink: 0,
+                        background: 'linear-gradient(90deg, #dbeafe 25%, #eff6ff 50%, #dbeafe 75%)',
+                        backgroundSize: '400px 100%',
+                        animation: 'shimmer 1.4s infinite',
+                      }}
+                    />
+                    <div style={{ flex: 1, padding: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div style={{ height: '16px', width: '55%', borderRadius: '6px', background: 'linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%)', backgroundSize: '400px 100%', animation: 'shimmer 1.4s infinite' }} />
+                      <div style={{ height: '12px', width: '82%', borderRadius: '6px', background: 'linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%)', backgroundSize: '400px 100%', animation: 'shimmer 1.4s infinite' }} />
+                      <div style={{ height: '12px', width: '48%', borderRadius: '6px', background: 'linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%)', backgroundSize: '400px 100%', animation: 'shimmer 1.4s infinite' }} />
+                      <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+                        <div style={{ height: '28px', width: '92px', borderRadius: '8px', background: 'linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%)', backgroundSize: '400px 100%', animation: 'shimmer 1.4s infinite' }} />
+                        <div style={{ height: '28px', width: '84px', borderRadius: '8px', background: 'linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%)', backgroundSize: '400px 100%', animation: 'shimmer 1.4s infinite' }} />
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
 
             ) : visibleEvents.length === 0 ? (
@@ -6003,12 +6056,33 @@ const [
                   fontWeight:
                     700,
 
+                  display:
+                    'inline-flex',
+
+                  alignItems:
+                    'center',
+
+                  gap:
+                    '6px',
+
+                  opacity:
+                    editSaving
+                      ? 0.7
+                      : 1,
+
                   cursor:
                     editSaving
                       ? 'wait'
                       : 'pointer'
                 }}
               >
+
+                {editSaving && (
+                  <Loader2
+                    size={15}
+                    style={{ animation: 'spin 1s linear infinite' }}
+                  />
+                )}
 
                 {editSaving
                   ? 'Saving…'

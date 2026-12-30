@@ -68,6 +68,12 @@ img {
   100% { background-position: 400px 0; }
 }
 
+/* Spinner rotation for Loader2 icons */
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 /* Toast slide-in */
 @keyframes toast-slide {
   from { transform: translateY(16px); opacity: 0; }
