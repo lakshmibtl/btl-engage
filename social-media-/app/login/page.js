@@ -9,7 +9,7 @@ import { getApiUrl } from '../../lib/config';
 import BrandLockup from '../../components/BrandLockup';
 import { toast } from '../../lib/toast';
 import { mapDrupalRolesToDisplay, resolveDrupalRoles } from '../../lib/authRole';
-import { resetCurrentSessionUserCache, seedCurrentSessionUser } from '../../lib/session';
+import { fetchCurrentSessionUser, resetCurrentSessionUserCache, seedCurrentSessionUser } from '../../lib/session';
 import { Spinner } from '../../components/PageLoader';
 
 export default function LoginPage() {
@@ -62,7 +62,20 @@ export default function LoginPage() {
         res = await attemptLogin();
       }
 
-      const data = await res.json().catch(() => null);
+      let data = await res.json().catch(() => null);
+
+      if (res.ok) {
+        // Verify that the browser actually stored the session cookie (old backend login_proxy
+        // could emit Set-Cookie: SESS=deleted on first call when a stale cookie existed).
+        let verifiedMe = await fetchCurrentSessionUser({ force: true }).catch(() => null);
+        if (!verifiedMe?.authenticated) {
+          res = await attemptLogin();
+          if (res.ok) {
+            data = await res.json().catch(() => data);
+            verifiedMe = await fetchCurrentSessionUser({ force: true }).catch(() => null);
+          }
+        }
+      }
 
       if (res.ok) {
         const cur = data?.current_user || {};
@@ -94,9 +107,9 @@ export default function LoginPage() {
         const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
         const nextPath = params?.get('next');
         if (nextPath && nextPath.startsWith('/') && !nextPath.startsWith('//')) {
-          router.push(nextPath);
+          router.replace(nextPath);
         } else {
-          router.push('/home');
+          router.replace('/home');
         }
       } else {
         let errorMsg = 'Login failed: invalid username or password.';

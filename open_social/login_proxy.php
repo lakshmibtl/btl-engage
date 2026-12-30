@@ -14,12 +14,12 @@
 
 require_once __DIR__ . '/openserver_bootstrap.php';
 
+use Drupal\Component\Utility\Crypt;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 
 openserver_cors('GET, POST, OPTIONS');
-$kernel = openserver_boot();
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
@@ -27,6 +27,20 @@ if ($method === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
+
+// Clear incoming session cookies BEFORE openserver_boot() on POST so Drupal does not
+// call user_logout() / emit `Set-Cookie: SESS...=deleted` over the new login cookie.
+$staleSessionCookies = [];
+if ($method === 'POST' && !empty($_COOKIE)) {
+    foreach ($_COOKIE as $ck => $cv) {
+        if (str_starts_with((string) $ck, 'SESS') || str_starts_with((string) $ck, 'SSESS')) {
+            $staleSessionCookies[] = (string) $cv;
+            unset($_COOKIE[$ck]);
+        }
+    }
+}
+
+$kernel = openserver_boot();
 
 if ($method !== 'POST') {
     openserver_json(['error' => 'Only POST is supported'], 405);
@@ -75,8 +89,19 @@ try {
         exit;
     }
 
-    if (\Drupal::currentUser()->isAuthenticated()) {
-        user_logout();
+    // Silently purge any prior session row from DB without emitting Set-Cookie: deleted.
+    if (!empty($staleSessionCookies)) {
+        try {
+            $db = \Drupal::database();
+            foreach ($staleSessionCookies as $oldSid) {
+                if ($oldSid !== '') {
+                    $db->delete('sessions')->condition('sid', Crypt::hashBase64($oldSid))->execute();
+                }
+            }
+        }
+        catch (\Throwable $se) {
+            // Non-fatal cleanup.
+        }
     }
 
     $storage = \Drupal::entityTypeManager()->getStorage('user');
