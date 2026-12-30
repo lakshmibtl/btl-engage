@@ -33,7 +33,7 @@ import MediaUploadModal from '../../components/MediaUploadModal';
 import EditPostModal from '../../components/EditPostModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import ActionMenu from '../../components/ActionMenu';
-import PageLoader, { Spinner } from '../../components/PageLoader';
+import PageLoader, { FullPageLoader, Spinner } from '../../components/PageLoader';
 import { PRESET_AVATARS, presetAvatarToPngDataUrl, getPresetAvatarPreviewUrl } from '../../lib/presetAvatars';
 
 const API = `${getApiUrl()}/jsonapi`;
@@ -2381,7 +2381,7 @@ function ProfileContent() {
 
 export default function ProfilePage() {
   return (
-    <Suspense fallback={<div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'inherit', color: '#262626' }}>Loading Profile...</div>}>
+    <Suspense fallback={<FullPageLoader label="Loading profile…" />}>
       <ProfileContent />
     </Suspense>
   );

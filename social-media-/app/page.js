@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { FullPageLoader } from '../components/PageLoader';
 
 export default function RootRedirect() {
   const router = useRouter();
@@ -10,5 +11,5 @@ export default function RootRedirect() {
     router.replace('/login');
   }, [router]);
 
-  return null;
+  return <FullPageLoader label="Loading Brihaspathi Engage…" />;
 }

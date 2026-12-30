@@ -13,6 +13,7 @@ import useResponsive from '../lib/useResponsive';
 import { C, G, S, P } from '../lib/theme';
 import { getApiUrl } from '../lib/config';
 import BrandLockup from './BrandLockup';
+import { FullPageLoader } from './PageLoader';
 import { isAdminPortalRole, logoutDrupalSession } from '../lib/authRole';
 import { fetchCurrentSessionUser, resetCurrentSessionUserCache, avatarProxyUrl, rewriteMediaUrl } from '../lib/session';
 import { respondToFollowRequest, getFollowRequestInfo, toggleFollowBackFromNotification } from '../lib/drupalFollow';
@@ -1002,7 +1003,7 @@ export default function AppShell({ children }) {
     );
 
     if (isCheckingAuth) {
-        return <div style={{ minHeight: '100vh', backgroundColor: theme.appBg }} />;
+        return <FullPageLoader label="Loading page…" backgroundColor={theme.appBg} />;
     }
 
     return (

@@ -27,7 +27,7 @@ import EditPostModal from '../../components/EditPostModal';
 import PostLikesModal from '../../components/PostLikesModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import ActionMenu from '../../components/ActionMenu';
-import PageLoader, { Spinner } from '../../components/PageLoader';
+import PageLoader, { FullPageLoader, Spinner } from '../../components/PageLoader';
 
 const FEELING_OPTIONS = [
   { group: 'feelings', emoji: '😊', short: 'Happy', label: 'feeling happy' },
@@ -2687,7 +2687,7 @@ const apiPeople = usrJson.data
 
 export default function MainMasterSocialFrontend() {
   return (
-    <Suspense fallback={<div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b' }}>Loading feed...</div>}>
+    <Suspense fallback={<FullPageLoader label="Loading feed…" />}>
       <MainMasterSocialFrontendContent />
     </Suspense>
   );

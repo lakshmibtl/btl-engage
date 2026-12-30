@@ -3,6 +3,7 @@
 import React from 'react';
 import { Loader2 } from 'lucide-react';
 import { C, P } from '../lib/theme';
+import BrandLockup from './BrandLockup';
 
 /** Animated inline spinner icon for buttons and loading pills. */
 export function Spinner({ size = 15, color = 'currentColor', style = {} }) {
@@ -47,6 +48,31 @@ export function RingLoader({ size = 40, label = 'Loading…' }) {
           {label}
         </span>
       ) : null}
+    </div>
+  );
+}
+
+/** Full-viewport centered loader with Brihaspathi logo and spinner ring to avoid blank pages during auth/suspense. */
+export function FullPageLoader({ label = 'Loading…', backgroundColor = C.bg }) {
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        width: '100%',
+        backgroundColor,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '18px',
+        padding: '24px',
+        boxSizing: 'border-box',
+      }}
+    >
+      <BrandLockup compact showWordmark={false} />
+      <div style={{ width: '100%', maxWidth: '280px' }}>
+        <RingLoader label={label} />
+      </div>
     </div>
   );
 }
