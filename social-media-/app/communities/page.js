@@ -9,6 +9,7 @@ import { useRouter } from 'next/navigation';
 
 import AppShell from '../../components/Appshell';
 import PageLoader, { Spinner } from '../../components/PageLoader';
+import ActionMenu from '../../components/ActionMenu';
 
 import {
   Users,
@@ -20,7 +21,8 @@ import {
   Sparkles,
   X,
   Trash2,
-  Camera
+  Camera,
+  LogOut
 } from 'lucide-react';
 
 import useResponsive from '../../lib/useResponsive';
@@ -2296,20 +2298,45 @@ const canDelete =
                           )}
                         </div>
 
-                        {isPending && (
-                          <span
-                            style={{
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              color: '#92400e',
-                              backgroundColor: '#fef3c7',
-                              padding: '4px 10px',
-                              borderRadius: '999px',
-                            }}
-                          >
-                            Pending
-                          </span>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          {isPending && (
+                            <span
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                color: '#92400e',
+                                backgroundColor: '#fef3c7',
+                                padding: '4px 10px',
+                                borderRadius: '999px',
+                              }}
+                            >
+                              Pending
+                            </span>
+                          )}
+                          <ActionMenu
+                            ariaLabel="Community actions"
+                            deleteLabel={isDeletingThis ? 'Deleting...' : 'Delete Community'}
+                            stopPropagation
+                            extraItems={
+                              isMember
+                                ? [
+                                    {
+                                      key: 'exit-group',
+                                      label: leavingGroupId === group.id ? 'Exiting...' : 'Exit Group',
+                                      icon: <LogOut size={13} />,
+                                      danger: true,
+                                      onClick: (e) => leaveCommunity(group, e),
+                                    },
+                                  ]
+                                : []
+                            }
+                            onDelete={
+                              canDelete && !isDeletingThis
+                                ? (e) => deleteCommunity(group, e)
+                                : undefined
+                            }
+                          />
+                        </div>
                       </div>
 
 
@@ -2336,8 +2363,6 @@ const canDelete =
                       >
 
                         {isMember ? (
-
-                          <>
 
                           <button
                             type="button"
@@ -2373,27 +2398,6 @@ const canDelete =
                             Open
 
                           </button>
-
-                          <button
-                            type="button"
-                            className="grp-leave"
-                            disabled={leavingGroupId === group.id}
-                            style={{
-                              ...styles.leaveBtn,
-                              opacity: leavingGroupId === group.id ? 0.6 : 1
-                            }}
-                            onClick={(e) =>
-                              leaveCommunity(
-                                group,
-                                e
-                              )
-                            }
-                          >
-                            <X size={14} />
-                            {leavingGroupId === group.id ? 'Exiting...' : 'Exit Group'}
-                          </button>
-
-                          </>
 
                         ) : isPending ? (
 
@@ -2457,51 +2461,6 @@ const canDelete =
                           </button>
 
                         )}
-
-
-                        {/* DELETE BUTTON (admin or creator) */}
-{canDelete && (
-
-  <>
-
-   
-
-    {/* DELETE BUTTON */}
-    <button
-      className="grp-delete"
-      type="button"
-      disabled={isDeletingThis}
-
-      onClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-
-        console.log('🔥 DELETE BUTTON CLICKED');
-        console.log('GROUP ID:', group.id);
-
-        deleteCommunity(group, e);
-      }}
-
-      style={styles.deleteBtn}
-      title="Delete community"
-    >
-
-      <Trash2
-        size={16}
-        strokeWidth={2.2}
-      />
-
-      <span>
-        {isDeletingThis
-          ? 'Deleting...'
-          : 'Delete'}
-      </span>
-
-    </button>
-
-  </>
-
-)}
                       </div>
 
                     </div>
@@ -3465,7 +3424,7 @@ const styles = {
     backgroundColor: C.card,
     border: `1px solid ${C.border}`,
     borderRadius: '20px',
-    overflow: 'hidden',
+    overflow: 'visible',
     boxShadow: S.card,
     display: 'flex',
     flexDirection: 'column',
@@ -3475,6 +3434,7 @@ const styles = {
 
   cardCover: {
     height: '76px',
+    borderRadius: '20px 20px 0 0',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',

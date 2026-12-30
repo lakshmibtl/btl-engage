@@ -1886,39 +1886,53 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                 </label>
               )}
             </div>
-            <div style={G.heroTextWrap}>
-              <h1 style={G.heroTitle}>{groupName}</h1>
-              <p style={G.heroDesc}>{groupDesc}</p>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              {isCurrentUserMember ? (
-                <button style={{ ...G.joinBtnActive, background: '#dc2626', border: 'none' }} onClick={leaveCommunity}>
-                  <LogOut size={15} style={{ marginRight: 6 }} /> Exit Group
-                </button>
-              ) : isJoinPending ? (
-                <button style={{ ...G.joinBtnActive, opacity: 0.85, cursor: 'default' }} disabled>
-                  <Check size={15} style={{ marginRight: 6 }} /> Request Pending
-                </button>
-              ) : (
-                <button
-                  style={G.joinBtnActive}
-                  onClick={joinCommunity}
-                  disabled={joining}
-                >
-                  <Check size={15} style={{ marginRight: 6 }} />
-                  {joining
-                    ? 'Joining...'
-                    : secretCommunity
-                      ? 'Request to Join'
-                      : 'Join Community'}
-                </button>
-              )}
-              {canDeleteCommunity && (
-                <button style={{ ...G.joinBtnActive, background: '#b91c1c', color: '#fff', border: 'none' }} onClick={deleteCommunity}>
-                  <Trash2 size={15} style={{ marginRight: 6 }} /> Delete Community
-                </button>
-              )}
-            </div>
+            {(() => {
+              const joinButton = !isCurrentUserMember ? (
+                isJoinPending ? (
+                  <button style={{ ...G.joinBtnActive, marginTop: 0, opacity: 0.85, cursor: 'default' }} disabled>
+                    <Check size={15} style={{ marginRight: 6 }} /> Request Pending
+                  </button>
+                ) : (
+                  <button style={{ ...G.joinBtnActive, marginTop: 0 }} onClick={joinCommunity} disabled={joining}>
+                    <Check size={15} style={{ marginRight: 6 }} />
+                    {joining ? 'Joining...' : secretCommunity ? 'Request to Join' : 'Join Community'}
+                  </button>
+                )
+              ) : null;
+
+              return (
+                <div style={{ ...G.heroTextWrap, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
+                    <h1 style={{ ...G.heroTitle, minWidth: 0, wordBreak: 'break-word' }}>{groupName}</h1>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0, paddingTop: '2px' }}>
+                      {!isMobile && joinButton}
+                      <ActionMenu
+                        ariaLabel="Community actions"
+                        deleteLabel="Delete Community"
+                        extraItems={
+                          isCurrentUserMember
+                            ? [
+                                {
+                                  key: 'exit-group',
+                                  label: leavingGroup ? 'Exiting...' : 'Exit Group',
+                                  icon: <LogOut size={13} />,
+                                  danger: true,
+                                  onClick: leaveCommunity,
+                                },
+                              ]
+                            : []
+                        }
+                        onDelete={canDeleteCommunity ? deleteCommunity : undefined}
+                      />
+                    </div>
+                  </div>
+                  <p style={G.heroDesc}>{groupDesc}</p>
+                  {isMobile && joinButton && (
+                    <div style={{ marginTop: '14px' }}>{joinButton}</div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
 
