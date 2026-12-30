@@ -1717,7 +1717,7 @@ export default function AppShell({ children }) {
                             </>
                         )}
 
-                        <main style={{ padding: '14px 12px', boxSizing: 'border-box', width: '100%', maxWidth: '100%', overflowX: 'hidden', minHeight: 'calc(100vh - 64px)', paddingBottom: 'calc(76px + env(safe-area-inset-bottom))' }}>{children}</main>
+                        <main style={{ padding: '14px 12px', boxSizing: 'border-box', width: '100%', maxWidth: '100%', overflowX: 'clip', minHeight: 'calc(100vh - 64px)', paddingBottom: 'calc(76px + env(safe-area-inset-bottom))' }}>{children}</main>
 
                         <nav style={{ position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 150, backgroundColor: '#ffffff', borderTop: `1px solid ${theme.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-around', padding: '6px 4px', paddingBottom: 'calc(6px + env(safe-area-inset-bottom))' }}>
                             {BOTTOM_NAV_ITEMS.filter(item => canAccessNav(item, user.role, userPermissions, user.name)).map(item => {

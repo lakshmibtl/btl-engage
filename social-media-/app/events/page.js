@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import AppShell from '../../components/Appshell';
 import {
   CalendarDays,
@@ -4759,50 +4760,76 @@ const [
             : null;
         if (!selectedEvent) return null;
         const canManage = canManageEvent(selectedEvent);
-        return (
+        const modalNode = (
           <div
             onClick={() => setSelectedEventId(null)}
             style={{
               position: 'fixed',
               inset: 0,
-              background: 'rgba(15,23,42,0.5)',
+              background: 'rgba(15,23,42,0.55)',
+              backdropFilter: 'blur(3px)',
               zIndex: 10000,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: 20,
+              padding: isMobile ? '12px' : 20,
             }}
           >
             <div
               onClick={(e) => e.stopPropagation()}
               style={{
                 background: '#fff',
-                borderRadius: 18,
+                borderRadius: isMobile ? 16 : 18,
                 width: '100%',
                 maxWidth: 620,
-                maxHeight: '90vh',
-                overflowY: 'auto',
-                boxShadow: '0 24px 48px rgba(15,23,42,0.2)',
-                overflowX: 'hidden',
+                maxHeight: isMobile ? 'calc(100dvh - 24px)' : '90vh',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                boxShadow: '0 24px 48px rgba(15,23,42,0.25)',
               }}
             >
+              <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overflowX: 'hidden' }}>
               {selectedEvent.image && (
-                <div style={{ width: '100%', maxHeight: 240, overflow: 'hidden', borderBottom: `1px solid ${C.border}` }}>
+                <div style={{ position: 'relative', width: '100%', maxHeight: isMobile ? 170 : 240, overflow: 'hidden', borderBottom: `1px solid ${C.border}` }}>
                   <img
                     src={selectedEvent.image}
                     alt={selectedEvent.title}
-                    style={{ width: '100%', height: 220, objectFit: 'cover', display: 'block' }}
+                    style={{ width: '100%', height: isMobile ? 160 : 220, objectFit: 'cover', display: 'block' }}
                   />
+                  <button
+                    type="button"
+                    aria-label="Close event details"
+                    onClick={() => setSelectedEventId(null)}
+                    style={{
+                      position: 'absolute',
+                      top: 10,
+                      right: 10,
+                      border: 'none',
+                      background: 'rgba(255,255,255,0.92)',
+                      color: C.heading,
+                      width: 32,
+                      height: 32,
+                      borderRadius: '50%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      boxShadow: '0 2px 8px rgba(15,23,42,0.2)',
+                    }}
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
               )}
 
-              <div style={{ padding: 24 }}>
+              <div style={{ padding: isMobile ? 16 : 24 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? 10 : 14, minWidth: 0 }}>
                     <div
                       style={{
-                        width: 56,
-                        height: 56,
+                        width: isMobile ? 48 : 56,
+                        height: isMobile ? 48 : 56,
                         borderRadius: 12,
                         background: G.hero,
                         color: '#fff',
@@ -4816,11 +4843,11 @@ const [
                       <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: 1 }}>
                         {selectedEvent.month}
                       </span>
-                      <span style={{ fontSize: 20, fontWeight: 900, lineHeight: 1 }}>
+                      <span style={{ fontSize: isMobile ? 18 : 20, fontWeight: 900, lineHeight: 1 }}>
                         {selectedEvent.day}
                       </span>
                     </div>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
                         {selectedEvent.tag && (
                           <span
@@ -4856,12 +4883,13 @@ const [
                           </span>
                         )}
                       </div>
-                      <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: C.heading }}>
+                      <h2 style={{ margin: 0, fontSize: isMobile ? 18 : 20, fontWeight: 800, color: C.heading, wordBreak: 'break-word' }}>
                         {selectedEvent.title}
                       </h2>
                     </div>
                   </div>
 
+                  {!selectedEvent.image && (
                   <button
                     type="button"
                     aria-label="Close event details"
@@ -4881,6 +4909,7 @@ const [
                   >
                     <X size={16} />
                   </button>
+                  )}
                 </div>
 
                 {/* META GRID */}
@@ -4990,7 +5019,7 @@ const [
                 </div>
 
                 {/* FULL DESCRIPTION */}
-                <div style={{ marginBottom: 20 }}>
+                <div style={{ marginBottom: 4 }}>
                   <div style={{ fontSize: 12, fontWeight: 800, color: C.heading, marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                     Event Details
                   </div>
@@ -5001,6 +5030,7 @@ const [
                       color: '#334155',
                       whiteSpace: 'pre-wrap',
                       background: '#ffffff',
+                      wordBreak: 'break-word',
                     }}
                   >
                     {selectedEvent.description
@@ -5008,20 +5038,24 @@ const [
                       : 'No description provided for this event.'}
                   </div>
                 </div>
+              </div>
+              </div>
 
-                {/* MODAL ACTIONS */}
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: 10,
-                    paddingTop: 14,
-                    borderTop: '1px solid #e2e8f0',
-                  }}
-                >
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {/* PINNED MODAL ACTIONS FOOTER */}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  padding: isMobile ? '12px 16px' : '14px 24px',
+                  borderTop: '1px solid #e2e8f0',
+                  backgroundColor: '#fafbfc',
+                  flexShrink: 0,
+                }}
+              >
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     {isPastEvent(selectedEvent) ? (
                       <span
                         title="Attendance is locked for past events"
@@ -5145,23 +5179,24 @@ const [
                       fontSize: 12,
                       fontWeight: 700,
                       cursor: 'pointer',
+                      marginLeft: 'auto',
                     }}
                   >
                     Close
                   </button>
-                </div>
               </div>
             </div>
           </div>
         );
+        return typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode;
       })()}
 
       {/* ================================================= */}
       {/* EDIT EVENT MODAL */}
       {/* ================================================= */}
 
-      {editingEvent && (
-
+      {editingEvent && (() => {
+        const editModalNode = (
         <div
           style={{
             position:
@@ -5186,7 +5221,7 @@ const [
               'center',
 
             padding:
-              20
+              isMobile ? 12 : 20
           }}
         >
 
@@ -5209,13 +5244,16 @@ const [
                 560,
 
               maxHeight:
-                '90vh',
+                isMobile ? 'calc(100dvh - 24px)' : '90vh',
 
               overflowY:
                 'auto',
 
+              WebkitOverflowScrolling:
+                'touch',
+
               padding:
-                24,
+                isMobile ? 16 : 24,
 
               boxShadow:
                 '0 20px 40px rgba(0,0,0,0.15)'
@@ -6082,8 +6120,9 @@ const [
           </form>
 
         </div>
-
-      )}
+        );
+        return typeof document !== 'undefined' ? createPortal(editModalNode, document.body) : editModalNode;
+      })()}
 
       {viewingAttendeesEvent && (() => {
         const latest = events.find((e) => e.id === viewingAttendeesEvent.id) || viewingAttendeesEvent;
@@ -6128,7 +6167,7 @@ const [
           );
         });
 
-        return (
+        const attModalNode = (
           <div
             onClick={() => setViewingAttendeesEvent(null)}
             style={{
@@ -6140,7 +6179,7 @@ const [
               alignItems: 'center',
               justifyContent: 'center',
               zIndex: 11000,
-              padding: 20,
+              padding: isMobile ? 12 : 20,
             }}
           >
             <div
@@ -6148,7 +6187,7 @@ const [
               style={{
                 width: '100%',
                 maxWidth: 460,
-                maxHeight: '78vh',
+                maxHeight: isMobile ? 'calc(100dvh - 24px)' : '78vh',
                 backgroundColor: '#ffffff',
                 borderRadius: 16,
                 boxShadow: S.cardHover,
@@ -6304,6 +6343,7 @@ const [
             </div>
           </div>
         );
+        return typeof document !== 'undefined' ? createPortal(attModalNode, document.body) : attModalNode;
       })()}
 
       <datalist id="event-departments-list">
