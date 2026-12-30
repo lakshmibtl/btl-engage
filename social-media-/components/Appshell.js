@@ -460,13 +460,35 @@ export default function AppShell({ children }) {
         if (!showNotifs || typeof document === 'undefined') return undefined;
         const prevBodyOverflow = document.body.style.overflow;
         const prevHtmlOverflow = document.documentElement.style.overflow;
-        document.body.style.overflow = 'hidden';
+        const prevPosition = document.body.style.position;
+        const prevTop = document.body.style.top;
+        const prevLeft = document.body.style.left;
+        const prevRight = document.body.style.right;
+        const prevWidth = document.body.style.width;
+        const scrollY = window.scrollY || window.pageYOffset || 0;
+
         document.documentElement.style.overflow = 'hidden';
+        document.body.style.overflow = 'hidden';
+        if (isMobile) {
+            document.body.style.position = 'fixed';
+            document.body.style.top = `-${scrollY}px`;
+            document.body.style.left = '0';
+            document.body.style.right = '0';
+            document.body.style.width = '100%';
+        }
         return () => {
-            document.body.style.overflow = prevBodyOverflow;
             document.documentElement.style.overflow = prevHtmlOverflow;
+            document.body.style.overflow = prevBodyOverflow;
+            document.body.style.position = prevPosition;
+            document.body.style.top = prevTop;
+            document.body.style.left = prevLeft;
+            document.body.style.right = prevRight;
+            document.body.style.width = prevWidth;
+            if (isMobile && scrollY) {
+                window.scrollTo(0, scrollY);
+            }
         };
-    }, [showNotifs]);
+    }, [showNotifs, isMobile]);
 
     useEffect(() => {
         if (!isSearchOpen) return;
@@ -1332,7 +1354,6 @@ export default function AppShell({ children }) {
                                 {showNotifs && isMobile && (
                                     <div
                                         onClick={() => setShowNotifs(false)}
-                                        onTouchMove={(e) => e.preventDefault()}
                                         style={{ position: 'fixed', inset: 0, zIndex: 998, backgroundColor: 'rgba(15,23,42,0.22)', touchAction: 'none' }}
                                     />
                                 )}
