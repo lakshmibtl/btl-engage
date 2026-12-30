@@ -20,7 +20,8 @@ import {
   Search,
   Loader2,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ChevronDown
 } from 'lucide-react';
 
 import useResponsive from '../../lib/useResponsive';
@@ -475,6 +476,7 @@ export default function EventsPage() {
   ] = useState(null);
 
   const [selectedCalendarMonthFilter, setSelectedCalendarMonthFilter] = useState(false);
+  const [calendarPickerOpen, setCalendarPickerOpen] = useState(false);
 
   const [calendarCursor, setCalendarCursor] = useState(() => {
     const now = new Date();
@@ -4346,97 +4348,51 @@ const [
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 gap: '8px',
-                marginBottom: '14px',
-                flexWrap: 'wrap',
+                marginBottom: '16px',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                <select
-                  aria-label="Select month"
-                  value={calendarMonthIndex}
-                  onChange={(e) => {
-                    const nextMonth = Number(e.target.value);
-                    setCalendarCursor((prev) => ({ ...prev, monthIndex: nextMonth }));
-                    setSelectedCalendarDate(null);
-                    setSelectedCalendarMonthFilter(true);
-                  }}
+              <button
+                type="button"
+                aria-label="Choose month and year"
+                onClick={() => setCalendarPickerOpen((v) => !v)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '15px',
+                  fontWeight: 800,
+                  color: C.heading,
+                  backgroundColor: calendarPickerOpen ? C.primarySoft : '#f8fafc',
+                  border: `1px solid ${calendarPickerOpen ? C.primary : C.borderLight}`,
+                  borderRadius: '10px',
+                  padding: '6px 10px',
+                  cursor: 'pointer',
+                  lineHeight: 1.2,
+                }}
+              >
+                <span>{calendarPickerOpen ? calendarYear : `${calendarMonthName} ${calendarYear}`}</span>
+                <ChevronDown
+                  size={15}
                   style={{
-                    fontSize: '14px',
-                    fontWeight: 800,
-                    color: C.heading,
-                    backgroundColor: '#f8fafc',
-                    border: `1px solid ${C.borderLight}`,
-                    borderRadius: '8px',
-                    padding: '5px 8px',
-                    cursor: 'pointer',
-                    outline: 'none',
+                    color: calendarPickerOpen ? C.primary : C.muted,
+                    transform: calendarPickerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.15s ease',
                   }}
-                >
-                  {MONTH_NAMES.map((name, idx) => (
-                    <option key={name} value={idx}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Select year"
-                  value={calendarYear}
-                  onChange={(e) => {
-                    const nextYear = Number(e.target.value);
-                    setCalendarCursor((prev) => ({ ...prev, year: nextYear }));
-                    setSelectedCalendarDate(null);
-                    setSelectedCalendarMonthFilter(true);
-                  }}
-                  style={{
-                    fontSize: '14px',
-                    fontWeight: 800,
-                    color: C.heading,
-                    backgroundColor: '#f8fafc',
-                    border: `1px solid ${C.borderLight}`,
-                    borderRadius: '8px',
-                    padding: '5px 8px',
-                    cursor: 'pointer',
-                    outline: 'none',
-                  }}
-                >
-                  {calendarYearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                />
+              </button>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                {!isCurrentCalendarMonth && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const now = new Date();
-                      setCalendarCursor({ year: now.getFullYear(), monthIndex: now.getMonth() });
-                      setSelectedCalendarDate(null);
-                      setSelectedCalendarMonthFilter(true);
-                    }}
-                    style={{
-                      border: `1px solid ${C.borderLight}`,
-                      backgroundColor: '#fff',
-                      color: C.primary,
-                      borderRadius: '8px',
-                      padding: '4px 8px',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Today
-                  </button>
-                )}
                 <button
                   type="button"
-                  aria-label="Previous month"
-                  title="Previous month"
-                  onClick={() => shiftCalendarMonth(-1)}
+                  aria-label={calendarPickerOpen ? 'Previous year' : 'Previous month'}
+                  title={calendarPickerOpen ? 'Previous year' : 'Previous month'}
+                  onClick={() => {
+                    if (calendarPickerOpen) {
+                      setCalendarCursor((prev) => ({ ...prev, year: prev.year - 1 }));
+                    } else {
+                      shiftCalendarMonth(-1);
+                    }
+                  }}
                   style={{
                     width: '28px',
                     height: '28px',
@@ -4455,9 +4411,15 @@ const [
                 </button>
                 <button
                   type="button"
-                  aria-label="Next month"
-                  title="Next month"
-                  onClick={() => shiftCalendarMonth(1)}
+                  aria-label={calendarPickerOpen ? 'Next year' : 'Next month'}
+                  title={calendarPickerOpen ? 'Next year' : 'Next month'}
+                  onClick={() => {
+                    if (calendarPickerOpen) {
+                      setCalendarCursor((prev) => ({ ...prev, year: prev.year + 1 }));
+                    } else {
+                      shiftCalendarMonth(1);
+                    }
+                  }}
                   style={{
                     width: '28px',
                     height: '28px',
@@ -4477,47 +4439,106 @@ const [
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (selectedCalendarMonthFilter && selectedCalendarDate === null) {
-                  setSelectedCalendarMonthFilter(false);
-                } else {
-                  setSelectedCalendarDate(null);
-                  setSelectedCalendarMonthFilter(true);
-                }
-              }}
-              style={{
-                width: '100%',
-                marginBottom: '12px',
-                padding: '7px 10px',
-                borderRadius: '10px',
-                border: selectedCalendarMonthFilter && selectedCalendarDate === null
-                  ? 'none'
-                  : `1px solid ${C.borderLight}`,
-                background: selectedCalendarMonthFilter && selectedCalendarDate === null
-                  ? G.brand
-                  : '#f8fafc',
-                color: selectedCalendarMonthFilter && selectedCalendarDate === null
-                  ? '#ffffff'
-                  : C.primary,
-                fontSize: '12px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '6px',
-              }}
-            >
-              <span>
-                {selectedCalendarMonthFilter && selectedCalendarDate === null
-                  ? `Showing All ${calendarMonthName} Events (${monthEventsCount})`
-                  : `Show All ${calendarMonthName} Events (${monthEventsCount})`}
-              </span>
-            </button>
+            {calendarPickerOpen ? (
+              <div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: '8px',
+                  }}
+                >
+                  {MONTH_NAMES.map((name, idx) => {
+                    const monthCount = events.filter((evt) => {
+                      const d = getEventYearMonthDay(evt);
+                      return d.year === calendarYear && d.monthIndex === idx;
+                    }).length;
+                    const isActiveMonth =
+                      idx === calendarMonthIndex &&
+                      selectedCalendarMonthFilter &&
+                      selectedCalendarDate === null;
+                    const isCurrentViewing = idx === calendarMonthIndex;
 
-
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => {
+                          setCalendarCursor({ year: calendarYear, monthIndex: idx });
+                          setSelectedCalendarDate(null);
+                          setSelectedCalendarMonthFilter(true);
+                          setCalendarPickerOpen(false);
+                        }}
+                        style={{
+                          padding: '10px 6px',
+                          borderRadius: '10px',
+                          border: isActiveMonth
+                            ? `1.5px solid ${C.primary}`
+                            : isCurrentViewing
+                              ? `1px solid ${C.primary}`
+                              : `1px solid ${C.borderLight}`,
+                          background: isActiveMonth
+                            ? G.brand
+                            : monthCount > 0
+                              ? '#f8fafc'
+                              : '#ffffff',
+                          color: isActiveMonth ? '#ffffff' : C.heading,
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: '3px',
+                        }}
+                      >
+                        <span>{name.slice(0, 3)}</span>
+                        <span
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 600,
+                            color: isActiveMonth
+                              ? 'rgba(255,255,255,0.85)'
+                              : monthCount > 0
+                                ? C.primary
+                                : C.faint,
+                          }}
+                        >
+                          {monthCount > 0 ? `${monthCount} event${monthCount === 1 ? '' : 's'}` : '—'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {(selectedCalendarMonthFilter || selectedCalendarDate !== null || !isCurrentCalendarMonth) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date();
+                      setCalendarCursor({ year: now.getFullYear(), monthIndex: now.getMonth() });
+                      setSelectedCalendarDate(null);
+                      setSelectedCalendarMonthFilter(false);
+                      setCalendarPickerOpen(false);
+                    }}
+                    style={{
+                      width: '100%',
+                      marginTop: '10px',
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      border: `1px solid ${C.borderLight}`,
+                      backgroundColor: '#f8fafc',
+                      color: C.primary,
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Reset to Today (Show All)
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
             {/* DAYS HEADER */}
 
             <div
@@ -4716,6 +4737,8 @@ const [
               )}
 
             </div>
+              </>
+            )}
 
 
             {/* LEGEND */}
