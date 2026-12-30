@@ -1054,11 +1054,6 @@ export default function AppShell({ children }) {
                                 Follow Colleagues
                             </button>
                         </div>
-                        <div style={{ marginTop: '12px', display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap', fontSize: '11px' }}>
-                            {['Privacy', 'Terms', 'Help'].map((label) => (
-                                <a key={label} href="#" style={{ color: C.muted, textDecoration: 'none' }}>{label}</a>
-                            ))}
-                        </div>
                         <div style={{ borderTop: `1px solid ${theme.border}`, marginTop: '12px', paddingTop: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                             <button
                                 type="button"
