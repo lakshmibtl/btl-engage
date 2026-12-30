@@ -9,6 +9,7 @@ import { MessageCircle, Search, Phone, Settings, Send, ArrowLeft, Plus, Users, P
 import { getApiUrl, getRealtimeUrl } from '../../lib/config';
 import { toast } from '../../lib/toast';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 import { io } from 'socket.io-client';
 
 /* ---------- Helpers ---------- */
@@ -122,7 +123,9 @@ export default function PrivateMessagesPage() {
   return (
     <Suspense fallback={
       <AppShell>
-        <div style={{ padding: '40px', textAlign: 'center', color: C.muted }}>Loading messages...</div>
+        <div style={{ padding: '24px' }}>
+          <PageLoader label="Loading messages…" rows={3} variant="cards" />
+        </div>
       </AppShell>
     }>
       <PrivateMessagesContent />
@@ -1122,7 +1125,12 @@ function PrivateMessagesContent() {
               </div>
             ) : (
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
-              {loading && <div style={{ textAlign: 'center', color: C.faint, fontSize: '12px', padding: '20px 0' }}>Loading…</div>}
+              {loading && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: C.primary, fontSize: '13px', fontWeight: 600, padding: '24px 0' }}>
+                  <Spinner size={15} />
+                  <span>Loading conversations…</span>
+                </div>
+              )}
               {!loading && conversations.length === 0 && (
                 <div style={{ textAlign: 'center', color: C.muted, fontSize: '13px', padding: '40px 20px', fontWeight: 500 }}>
                   No conversations yet.<br />

@@ -26,6 +26,7 @@ import MediaUploadModal from '../../components/MediaUploadModal';
 import EditPostModal from '../../components/EditPostModal';
 import PostLikesModal from '../../components/PostLikesModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import { Spinner } from '../../components/PageLoader';
 
 const FEELING_OPTIONS = [
   { group: 'feelings', emoji: '😊', short: 'Happy', label: 'feeling happy' },
@@ -548,6 +549,7 @@ function MainMasterSocialFrontendContent() {
   const [photoOffset, setPhotoOffset] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [publishingPost, setPublishingPost] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [feedReloadKey, setFeedReloadKey] = useState(0);
   const loadMoreRef = useRef(null);
@@ -1200,6 +1202,8 @@ const apiPeople = usrJson.data
       return;
     }
 
+    if (publishingPost) return;
+    setPublishingPost(true);
     try {
       reportProgress?.({ label: 'Checking session…', percent: 0 });
       await assertAuthenticated(getApiUrl());
@@ -1389,6 +1393,8 @@ const apiPeople = usrJson.data
         setTimeout(() => setToastMsg(''), 5000);
       }
       throw err;
+    } finally {
+      setPublishingPost(false);
     }
   };
 
@@ -2126,10 +2132,12 @@ const apiPeople = usrJson.data
                     </div>
                     <button
                       type="button"
+                      disabled={publishingPost}
                       onClick={handlePublishPost}
-                      style={S.postBtn}
+                      style={{ ...S.postBtn, display: 'inline-flex', alignItems: 'center', gap: '6px', opacity: publishingPost ? 0.75 : 1, cursor: publishingPost ? 'wait' : 'pointer' }}
                     >
-                      Post
+                      {publishingPost && <Spinner size={14} />}
+                      {publishingPost ? 'Posting…' : 'Post'}
                     </button>
                   </div>
                 </div>

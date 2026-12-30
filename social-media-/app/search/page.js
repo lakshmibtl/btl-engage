@@ -8,6 +8,7 @@ import { Search, User, UsersRound } from 'lucide-react';
 import { getApiUrl } from '../../lib/config';
 import { followUser, matchesFollowRow } from '../../lib/drupalFollow';
 import { fetchCurrentSessionUser, avatarProxyUrl } from '../../lib/session';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 
 function mapSearchUser(u) {
   const uid = u.attributes?.drupal_internal__uid ?? u.attributes?.drupal_internal_uid ?? null;
@@ -274,9 +275,7 @@ function SearchContent() {
           </div>
 
           {loading ? (
-            <div style={{ textAlign: 'center', padding: '40px 0', color: C.muted, fontSize: '14px', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-              <Search size={16} /> Searching...
-            </div>
+            <PageLoader label="Searching…" rows={3} variant="cards" />
           ) : activeTab === 'people' ? (
             matchedUsers.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '60px 20px', color: C.muted, fontSize: '14px', background: '#fff', borderRadius: '12px', border: `1px solid ${C.border}`, boxShadow: S.card }}>
@@ -391,7 +390,7 @@ export default function SearchPage() {
     <AppShell>
       <Suspense fallback={
         <div style={{ textAlign: 'center', padding: '80px 0', color: C.muted, fontSize: '14px', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-          <Search size={16} /> Loading search results...
+          <Spinner size={16} /> Loading search results...
         </div>
       }>
         <SearchContent />

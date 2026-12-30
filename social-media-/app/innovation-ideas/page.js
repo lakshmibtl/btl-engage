@@ -13,6 +13,7 @@ import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
 import { isCommentOwner, deleteCommentEntity, removeCommentTreeFromList } from '../../lib/postCrud';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 
 // getApiUrl() resolved per request
 const MAX_IMAGE_MB = 5;
@@ -982,8 +983,8 @@ export default function InnovationIdeasPage() {
             />
           </div>
 
-          <button type="submit" disabled={submitting} style={{ backgroundColor: submitting ? '#a5b4fc' : C.primary, color: '#ffffff', border: 'none', borderRadius: '10px', padding: '10px 24px', fontWeight: '700', fontSize: '13px', cursor: submitting ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '6px', opacity: submitting ? 0.7 : 1 }}>
-            <Rocket size={16} /> {submitting ? 'Submitting...' : 'Submit Proposal'}
+          <button type="submit" disabled={submitting} style={{ backgroundColor: submitting ? '#a5b4fc' : C.primary, color: '#ffffff', border: 'none', borderRadius: '10px', padding: '10px 24px', fontWeight: '700', fontSize: '13px', cursor: submitting ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', gap: '6px', opacity: submitting ? 0.7 : 1 }}>
+            {submitting ? <Spinner size={16} /> : <Rocket size={16} />} {submitting ? 'Submitting...' : 'Submit Proposal'}
           </button>
         </form>
       )}
@@ -1012,7 +1013,7 @@ export default function InnovationIdeasPage() {
       </div>
 
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '40px', color: '#64748b', fontWeight: 'bold' }}>Loading proposals...</div>
+        <PageLoader label="Loading proposals…" rows={3} variant="cards" />
       ) : ideas.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '60px 20px', color: '#64748b' }}>
           <Lightbulb size={40} color="#cbd5e1" style={{ marginBottom: '12px' }} />

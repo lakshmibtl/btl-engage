@@ -14,6 +14,7 @@ import { respondToFollowRequest, getFollowRequestInfo, toggleFollowBackFromNotif
 import { resolveNotificationHref } from '../../lib/notifications';
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
+import PageLoader from '../../components/PageLoader';
 
 // getApiUrl() resolved per request
 
@@ -847,9 +848,7 @@ export default function SettingsPage() {
                 </div>
 
                 {notifLoading ? (
-                  <div style={{ color: C.muted, fontSize: '13px', padding: '28px', textAlign: 'center' }}>
-                    Loading notifications...
-                  </div>
+                  <PageLoader label="Loading notifications…" rows={3} variant="cards" />
                 ) : allNotifications.length === 0 ? (
                   <div style={{ color: C.muted, fontSize: '13px', padding: '32px 20px', textAlign: 'center', backgroundColor: C.bg, borderRadius: '12px', border: `1px solid ${C.borderLight}` }}>
                     No notifications yet.

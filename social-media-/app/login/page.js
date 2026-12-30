@@ -10,6 +10,7 @@ import BrandLockup from '../../components/BrandLockup';
 import { toast } from '../../lib/toast';
 import { mapDrupalRolesToDisplay, resolveDrupalRoles } from '../../lib/authRole';
 import { resetCurrentSessionUserCache, seedCurrentSessionUser } from '../../lib/session';
+import { Spinner } from '../../components/PageLoader';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -203,7 +204,8 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <button type="submit" disabled={loading} style={styles.submitBtn}>
+              <button type="submit" disabled={loading} style={{ ...styles.submitBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', opacity: loading ? 0.75 : 1, cursor: loading ? 'wait' : 'pointer' }}>
+                {loading && <Spinner size={16} />}
                 {loading ? 'Authenticating...' : 'Sign In'}
               </button>
             </form>

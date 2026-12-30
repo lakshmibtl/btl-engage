@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Pin, MessageCircle, Eye } from 'lucide-react';
 import { C, P, S } from '../../lib/theme';
 import { getApiUrl } from '../../lib/config';
+import PageLoader from '../../components/PageLoader';
 
 export default function TopicsPage() {
   const [topics, setTopics] = useState([]);
@@ -88,7 +89,7 @@ export default function TopicsPage() {
 
       <main style={styles.main}>
         {loading ? (
-          <div style={{ color: C.muted, fontSize: '14px', fontWeight: 600 }}>Loading topics…</div>
+          <PageLoader label="Loading topics…" rows={3} variant="cards" />
         ) : error ? (
           <div style={{ ...styles.topicCard, color: C.muted }}>{error}</div>
         ) : topics.length === 0 ? (

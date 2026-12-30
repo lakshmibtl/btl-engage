@@ -15,6 +15,7 @@ import HrmsImportModal from '../../components/HrmsImportModal';
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
 import { checkEmailUnique, isValidEmail, normalizeEmail } from '../../lib/userValidation';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 
 function mapUserRecord(u) {
   const uid = u.attributes?.drupal_internal__uid ?? u.attributes?.drupal_internal_uid ?? null;
@@ -94,6 +95,7 @@ export default function UsersDirectoryPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [newRole, setNewRole] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [creatingUser, setCreatingUser] = useState(false);
   const [showHrmsModal, setShowHrmsModal] = useState(false);
   const [hrmsEmployees, setHrmsEmployees] = useState([]);
   const [hrmsLoading, setHrmsLoading] = useState(false);
@@ -452,7 +454,7 @@ export default function UsersDirectoryPage() {
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
-    if (!newUsername.trim()) return;
+    if (creatingUser || !newUsername.trim()) return;
     if (!newRole) {
       showToast('Please select a role (Administrator or Employee) before creating the user.');
       return;
@@ -464,11 +466,6 @@ export default function UsersDirectoryPage() {
       showToast('Please enter a valid unique email address.');
       return;
     }
-    const emailCheck = await checkEmailUnique(email, { apiBase: getApiUrl(), localUsers: users });
-    if (!emailCheck.unique) {
-      showToast(emailCheck.error || `An account with the email "${email}" already exists.`);
-      return;
-    }
     const pwCheck = validatePasswordStrength(newPassword);
     if (!pwCheck.valid) {
       showToast(pwCheck.error);
@@ -476,7 +473,14 @@ export default function UsersDirectoryPage() {
     }
     const password = newPassword;
 
+    setCreatingUser(true);
     try {
+      const emailCheck = await checkEmailUnique(email, { apiBase: getApiUrl(), localUsers: users });
+      if (!emailCheck.unique) {
+        showToast(emailCheck.error || `An account with the email "${email}" already exists.`);
+        return;
+      }
+
       const res = await fetch(`${getApiUrl()}/signup_proxy.php`, {
         method: 'POST',
         credentials: 'include',
@@ -518,6 +522,8 @@ export default function UsersDirectoryPage() {
       recordActivityLog(currentUser.name, 'created a new user:', newUser.name);
     } catch (err) {
       showToast(`DB Error: ${err.message}`);
+    } finally {
+      setCreatingUser(false);
     }
   };
 
@@ -834,8 +840,9 @@ export default function UsersDirectoryPage() {
                 <option value="employee">Employee (User)</option>
               </select>
             </div>
-            <button type="submit" disabled={!newRole || !newUsername.trim()} style={{ ...S.submitBtn, opacity: (!newRole || !newUsername.trim()) ? 0.5 : 1 }}>
-              Save User
+            <button type="submit" disabled={creatingUser || !newRole || !newUsername.trim()} style={{ ...S.submitBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', opacity: (creatingUser || !newRole || !newUsername.trim()) ? 0.5 : 1, cursor: creatingUser ? 'wait' : 'pointer' }}>
+              {creatingUser && <Spinner size={15} />}
+              {creatingUser ? 'Creating User…' : 'Save User'}
             </button>
           </form>
         </div>
@@ -1142,9 +1149,7 @@ export default function UsersDirectoryPage() {
 
         <main style={S.main}>
           {loading && (
-            <div style={{ padding: '48px', textAlign: 'center', color: C.muted, fontWeight: 600 }}>
-              Loading users from the database...
-            </div>
+            <PageLoader label="Loading users…" rows={3} variant="grid" />
           )}
 
           {!loading && loadError && (

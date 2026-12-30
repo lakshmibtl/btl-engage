@@ -8,6 +8,7 @@ import React, {
 import { useRouter } from 'next/navigation';
 
 import AppShell from '../../components/Appshell';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 
 import {
   Users,
@@ -1988,15 +1989,7 @@ async function deleteCommunity(group, e) {
 
         {loading ? (
 
-          <div
-            style={
-              styles.loadingState
-            }
-          >
-
-            Loading communities...
-
-          </div>
+          <PageLoader label="Loading communities…" rows={3} variant="grid" />
 
         ) : fetchError ? (
 
@@ -3043,14 +3036,21 @@ const canDelete =
 
                     type="submit"
 
-                    style={
-                      styles.primaryBtn
-                    }
+                    style={{
+                      ...styles.primaryBtn,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      opacity: submitting ? 0.75 : 1,
+                      cursor: submitting ? 'wait' : 'pointer',
+                    }}
 
                     disabled={
                       submitting
                     }
                   >
+
+                    {submitting && <Spinner size={14} />}
 
                     {submitting
                       ? 'Saving...'

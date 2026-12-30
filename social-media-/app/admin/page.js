@@ -16,6 +16,7 @@ import { fetchCurrentSessionUser } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
 import { checkEmailUnique, isValidEmail, normalizeEmail } from '../../lib/userValidation';
 import HrmsImportModal from '../../components/HrmsImportModal';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 
 /* =====================================================================
    ADMIN PORTAL CONFIGURATION
@@ -1941,7 +1942,9 @@ setRolesList(roles);
             {/* Table Content */}
             <div style={{ flex: 1, overflowY: 'auto', overflowX: isMobile ? 'auto' : 'hidden', display: 'flex', flexDirection: 'column' }}>
                 {loading ? (
-                    <div style={{ padding: '60px', textAlign: 'center', color: theme.subtext, fontWeight: 600 }}>Loading records...</div>
+                    <div style={{ padding: '24px' }}>
+                        <PageLoader label="Loading records…" rows={3} variant="cards" />
+                    </div>
                 ) : error ? (
                     <div style={{ padding: '40px 20px', textAlign: 'center' }}>
                         <div style={{ color: theme.danger, marginBottom: '10px' }}><AlertCircle size={32} /></div>
@@ -2641,7 +2644,8 @@ setRolesList(roles);
 
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '14px', borderTop: `1px solid ${theme.border}`, paddingTop: '16px', flexShrink: 0 }}>
                                 <button type="button" onClick={() => setCreatingUser(false)} style={{ padding: '10px 20px', borderRadius: '8px', border: `1px solid ${theme.border}`, backgroundColor: '#fff', color: theme.text, fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                                <button type="submit" disabled={createSaving || !createRoles.length || !createName.trim()} style={{ ...P.btn, padding: '10px 20px', fontSize: '13px', fontWeight: 700, opacity: (createSaving || !createRoles.length || !createName.trim()) ? 0.5 : 1, cursor: (createSaving || !createRoles.length || !createName.trim()) ? 'not-allowed' : 'pointer' }}>
+                                <button type="submit" disabled={createSaving || !createRoles.length || !createName.trim()} style={{ ...P.btn, padding: '10px 20px', fontSize: '13px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '6px', opacity: (createSaving || !createRoles.length || !createName.trim()) ? 0.5 : 1, cursor: createSaving ? 'wait' : (!createRoles.length || !createName.trim()) ? 'not-allowed' : 'pointer' }}>
+                                    {createSaving && <Spinner size={14} />}
                                     {createSaving ? 'Creating...' : 'Create User'}
                                 </button>
                             </div>

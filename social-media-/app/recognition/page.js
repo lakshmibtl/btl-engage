@@ -11,6 +11,7 @@ import { fetchCurrentSessionUser } from '../../lib/session';
 import { isAdminPortalRole } from '../../lib/authRole';
 import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 
 export default function RecognitionPage() {
   const { isMobile } = useResponsive();
@@ -19,6 +20,7 @@ export default function RecognitionPage() {
   const [users, setUsers] = useState([]);
   const [badges, setBadges] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [createSaving, setCreateSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [likingIds, setLikingIds] = useState({});
 
@@ -235,6 +237,8 @@ liked_by: [],
       imageFileName: imageFileName || '',
     };
 
+    if (createSaving) return;
+    setCreateSaving(true);
     try {
       const res = await fetch(RECOGNITION_API, {
         method: 'POST',
@@ -259,6 +263,8 @@ liked_by: [],
       console.error('Send recognition error:', err);
       toast.error(err.message || 'Could not save recognition');
       return;
+    } finally {
+      setCreateSaving(false);
     }
 
     setRecipient('');
@@ -596,15 +602,16 @@ liked_by: [],
               {errors.image && <span style={{ display: 'block', fontSize: '11px', color: '#dc2626', fontWeight: 600, marginTop: '4px' }}>{errors.image}</span>}
             </div>
 
-            <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', border: 'none', borderRadius: '20px', padding: '10px 24px', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <Rocket size={14} /> Award Badge via JSON:API
+            <button type="submit" disabled={createSaving} style={{ backgroundColor: '#059669', color: '#fff', border: 'none', borderRadius: '20px', padding: '10px 24px', fontWeight: 700, fontSize: '13px', cursor: createSaving ? 'wait' : 'pointer', opacity: createSaving ? 0.7 : 1, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              {createSaving ? <Spinner size={14} /> : <Rocket size={14} />}
+              {createSaving ? 'Awarding…' : 'Award Badge via JSON:API'}
             </button>
           </form>
         )}
 
         {/* Recognition Stream */}
         {loading ? (
-          <div style={{ textAlign: 'center', padding: '50px 0', color: C.muted, fontSize: '14px', fontWeight: 600 }}>Loading recognitions…</div>
+          <PageLoader label="Loading recognitions…" rows={3} variant="cards" />
         ) : filteredRecognitions.length === 0 ? (
           <div style={{ backgroundColor: '#fff', border: `1px dashed ${C.border}`, borderRadius: '16px', padding: '50px 20px', textAlign: 'center' }}>
             <div style={{ marginBottom: '12px' }}><Trophy size={40} color={C.faint} /></div>

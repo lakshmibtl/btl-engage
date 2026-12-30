@@ -11,6 +11,7 @@ import { isAdminPortalRole } from '../../lib/authRole';
 import { notifyFollowers } from '../../lib/notifications';
 import { notifyMentionedUsers, renderMentionText } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 
 const getApiBase = getApiUrl;
 const POLL_ENDPOINT = '/jsonapi/node/page';
@@ -69,6 +70,8 @@ function recordActivityLog(message) {
 
 export default function PollsPage() {
   const [polls, setPolls] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [createSaving, setCreateSaving] = useState(false);
   const [activeFilter, setActiveFilter] = useState('all');
   const [toastMsg, setToastMsg] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -152,7 +155,8 @@ export default function PollsPage() {
         const list = Array.isArray(data) ? data : [];
         setPolls(list.map(normalizePoll).filter(Boolean));
       })
-      .catch(err => console.error('Error fetching polls:', err));
+      .catch(err => console.error('Error fetching polls:', err))
+      .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
@@ -400,6 +404,8 @@ export default function PollsPage() {
     };
 
     // Save poll to backend database proxy
+    if (createSaving) return;
+    setCreateSaving(true);
     try {
       const res = await fetch(`${getApiUrl()}/polls_proxy.php`, {
         method: 'POST',
@@ -427,6 +433,8 @@ export default function PollsPage() {
       console.error('Error creating poll:', err);
       showToast('Failed to save poll to backend');
       return;
+    } finally {
+      setCreateSaving(false);
     }
 
     setNewQuestion('');
@@ -633,7 +641,10 @@ export default function PollsPage() {
               )}
             </div>
 
-            <button type="submit" style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '20px', padding: '10px 24px', fontWeight: '700', fontSize: '13px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}><Rocket size={14} /> Publish Poll</button>
+            <button type="submit" disabled={createSaving} style={{ backgroundColor: '#059669', color: '#ffffff', border: 'none', borderRadius: '20px', padding: '10px 24px', fontWeight: '700', fontSize: '13px', cursor: createSaving ? 'wait' : 'pointer', opacity: createSaving ? 0.7 : 1, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              {createSaving ? <Spinner size={14} /> : <Rocket size={14} />}
+              {createSaving ? 'Publishing…' : 'Publish Poll'}
+            </button>
           </form>
         )}
 
@@ -650,7 +661,9 @@ export default function PollsPage() {
         </div>
 
         {/* Poll Cards */}
-        {filteredPolls.length === 0 ? (
+        {loading ? (
+          <PageLoader label="Loading polls…" rows={3} variant="cards" />
+        ) : filteredPolls.length === 0 ? (
           <div style={{ backgroundColor: '#ffffff', border: `1px solid ${C.border}`, borderRadius: '16px', padding: '40px', textAlign: 'center', boxShadow: S.card }}>
             <div style={{ marginBottom: '12px' }}><BarChart3 size={40} color={C.faint} /></div>
             <h3 style={{ fontSize: '18px', fontWeight: '800', color: C.heading, marginBottom: '6px' }}>No Polls Available</h3>

@@ -12,6 +12,7 @@ import { fetchCurrentSessionUser, resetCurrentSessionUserCache } from '../../lib
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
 import { checkEmailUnique, isValidEmail, normalizeEmail } from '../../lib/userValidation';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
+import { Spinner } from '../../components/PageLoader';
 
 export default function SignupPage() {
   const router = useRouter();
@@ -268,7 +269,8 @@ export default function SignupPage() {
               <span>Assigned role: <strong>Employee</strong></span>
             </div>
 
-            <button type="submit" disabled={loading || checkingEmail || Boolean(emailError)} style={{ ...styles.submitBtn, opacity: (loading || checkingEmail || emailError) ? 0.65 : 1 }}>
+            <button type="submit" disabled={loading || checkingEmail || Boolean(emailError)} style={{ ...styles.submitBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', opacity: (loading || checkingEmail || emailError) ? 0.65 : 1, cursor: loading ? 'wait' : 'pointer' }}>
+              {loading && <Spinner size={16} />}
               {loading ? 'Creating Account...' : 'Sign Up'}
             </button>
 

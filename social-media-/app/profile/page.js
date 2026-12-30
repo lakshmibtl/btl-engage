@@ -32,6 +32,7 @@ import { isAdminPortalRole } from '../../lib/authRole';
 import MediaUploadModal from '../../components/MediaUploadModal';
 import EditPostModal from '../../components/EditPostModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 import { PRESET_AVATARS, presetAvatarToPngDataUrl, getPresetAvatarPreviewUrl } from '../../lib/presetAvatars';
 
 const API = `${getApiUrl()}/jsonapi`;
@@ -1870,7 +1871,7 @@ function ProfileContent() {
                             </div>
 
                             <button type="submit" disabled={postingLoading || (!newPostText.trim() && selectedFiles.length === 0)} style={{ ...btnBlue, padding: '12px 24px', opacity: (postingLoading || (!newPostText.trim() && selectedFiles.length === 0)) ? 0.6 : 1, fontSize: '14px', display: 'flex', gap: '8px', alignItems: 'center' }}>
-                              {postingLoading ? 'Publishing...' : <><Atom size={16} /> Publish Post</>}
+                              {postingLoading ? <><Spinner size={15} /> Publishing...</> : <><Atom size={16} /> Publish Post</>}
                             </button>
                           </div>
                         </div>
@@ -1887,7 +1888,7 @@ function ProfileContent() {
                       }}
                     />
 
-                    {postsLoading && <div style={{ textAlign: 'center', color: '#8e8e8e', fontSize: '14px', padding: '30px 0' }}>Loading posts…</div>}
+                    {postsLoading && <PageLoader label="Loading posts…" rows={3} variant="cards" />}
 
                     {!postsLoading && posts.length === 0 && (
                       <div style={{ textAlign: 'center', padding: '50px 0', color: '#262626' }}>

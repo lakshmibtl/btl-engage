@@ -26,6 +26,7 @@ import MediaUploadModal from '../../../components/MediaUploadModal';
 import EditPostModal from '../../../components/EditPostModal';
 import PostLikesModal from '../../../components/PostLikesModal';
 import ConfirmDialog from '../../../components/ConfirmDialog';
+import PageLoader, { Spinner } from '../../../components/PageLoader';
 
 // getApiUrl() resolved per request
 
@@ -1962,7 +1963,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
                 </button>
 
                 <button type="button" onClick={handleCreatePost} disabled={submitting || (!postText.trim() && selectedFiles.length === 0)} className="btn-glow" style={G.postBtn}>
-                  {submitting ? 'Posting...' : <><Send size={16} /> Post</>}
+                  {submitting ? <><Spinner size={15} /> Posting...</> : <><Send size={16} /> Post</>}
                 </button>
               </div>
             </div>
@@ -1995,10 +1996,7 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
             {/* Posts Stream */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
               {loading ? (
-                <div style={G.loading}>
-                  <div className="spinner" style={G.spinner}></div>
-                  <p>Loading posts...</p>
-                </div>
+                <PageLoader label="Loading community posts…" rows={3} variant="cards" />
               ) : posts.length === 0 ? (
                 <div className="glass-card" style={G.empty}>It's quiet here. Be the first to start a conversation!</div>
               ) : (

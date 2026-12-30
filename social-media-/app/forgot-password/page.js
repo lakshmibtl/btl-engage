@@ -10,6 +10,7 @@ import { toast } from '../../lib/toast';
 import { PASSWORD_POLICY_SUMMARY, validatePasswordStrength } from '../../lib/passwordPolicy';
 import { isValidEmail, normalizeEmail } from '../../lib/userValidation';
 import PasswordStrengthMeter from '../../components/PasswordStrengthMeter';
+import { Spinner } from '../../components/PageLoader';
 
 export default function ForgotPasswordPage() {
   const [token, setToken] = useState('');
@@ -282,7 +283,8 @@ export default function ForgotPasswordPage() {
                 <span>{PASSWORD_POLICY_SUMMARY}</span>
               </div>
 
-              <button type="submit" disabled={resetLoading} style={styles.submitBtn}>
+              <button type="submit" disabled={resetLoading} style={{ ...styles.submitBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', opacity: resetLoading ? 0.75 : 1, cursor: resetLoading ? 'wait' : 'pointer' }}>
+                {resetLoading && <Spinner size={15} />}
                 {resetLoading ? 'Updating Password...' : 'Update Password'}
               </button>
             </form>
@@ -315,7 +317,8 @@ export default function ForgotPasswordPage() {
                 </div>
               </div>
 
-              <button type="submit" disabled={requestLoading} style={styles.submitBtn}>
+              <button type="submit" disabled={requestLoading} style={{ ...styles.submitBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', opacity: requestLoading ? 0.75 : 1, cursor: requestLoading ? 'wait' : 'pointer' }}>
+                {requestLoading && <Spinner size={15} />}
                 {requestLoading ? 'Sending Reset Link...' : 'Send Reset Link'}
               </button>
 
