@@ -1335,21 +1335,23 @@ export default function InnovationIdeasPage() {
                                     {isCommentOwner(c, currentUser, { allowAdmin: true }) && (
                                       <button
                                         type="button"
+                                        title="Delete comment"
+                                        aria-label="Delete comment"
                                         onClick={() => setPendingDeleteComment({ ideaId: idea.id, comment: c })}
                                         style={{
                                           background: 'none',
                                           border: 'none',
-                                          padding: 0,
+                                          padding: '2px',
                                           color: '#dc2626',
                                           fontSize: '12px',
                                           fontWeight: 700,
                                           cursor: 'pointer',
                                           display: 'inline-flex',
                                           alignItems: 'center',
-                                          gap: '4px',
+                                          justifyContent: 'center',
                                         }}
                                       >
-                                        <Icons.Trash /> Delete
+                                        <Icons.Trash />
                                       </button>
                                     )}
                                   </div>

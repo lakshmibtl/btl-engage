@@ -1162,14 +1162,16 @@ export default function CommunityPage({ params }) {
               {isCommentOwner(comment, sessionUser, { allowAdmin: true }) && (
                 <button
                   type="button"
+                  title="Delete comment"
+                  aria-label="Delete comment"
                   onClick={() => handleDeleteCommunityComment(postId, comment)}
                   style={{
-                    background: 'none', border: 'none', padding: 0,
+                    background: 'none', border: 'none', padding: '2px',
                     color: '#dc2626', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
-                    display: 'inline-flex', alignItems: 'center', gap: '4px'
+                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center'
                   }}
                 >
-                  <Trash2 size={12} /> Delete
+                  <Trash2 size={13} />
                 </button>
               )}
             </div>
