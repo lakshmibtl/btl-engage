@@ -18,7 +18,9 @@ import {
   Eye,
   Tag,
   Search,
-  Loader2
+  Loader2,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 
 import useResponsive from '../../lib/useResponsive';
@@ -471,6 +473,19 @@ export default function EventsPage() {
     selectedCalendarDate,
     setSelectedCalendarDate
   ] = useState(null);
+
+  const [calendarCursor, setCalendarCursor] = useState(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), monthIndex: now.getMonth() };
+  });
+
+  const shiftCalendarMonth = (delta) => {
+    setCalendarCursor((prev) => {
+      const next = new Date(prev.year, prev.monthIndex + delta, 1);
+      return { year: next.getFullYear(), monthIndex: next.getMonth() };
+    });
+    setSelectedCalendarDate(null);
+  };
 
   const [
     viewingAttendeesEvent,
@@ -2026,42 +2041,57 @@ const [
   // CALENDAR
   // ====================================================
 
-  const calendarDisplayDate =
-    events.length > 0
+  const MONTH_NAMES = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
 
-      ? new Date(
-          events[0].fullDate ||
-          Date.now()
-        )
+  const getEventYearMonthDay = (evt) => {
+    const ymd = String(evt?.fullDate || '').slice(0, 10);
+    const match = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (match) {
+      return {
+        year: Number(match[1]),
+        monthIndex: Number(match[2]) - 1,
+        day: Number(match[3]),
+      };
+    }
+    const parsed = new Date(evt?.fullDate || Date.now());
+    return {
+      year: parsed.getFullYear(),
+      monthIndex: parsed.getMonth(),
+      day: evt?.day ?? parsed.getDate(),
+    };
+  };
 
-      : new Date();
+  const calendarYear = calendarCursor.year;
+  const calendarMonthIndex = calendarCursor.monthIndex;
+  const calendarMonthName = MONTH_NAMES[calendarMonthIndex];
 
+  const nowDate = new Date();
+  const isCurrentCalendarMonth =
+    calendarYear === nowDate.getFullYear() &&
+    calendarMonthIndex === nowDate.getMonth();
 
-  const calendarYear =
-    calendarDisplayDate.getFullYear();
-
-
-  const calendarMonthIndex =
-    calendarDisplayDate.getMonth();
-
-
-  const calendarMonthName =
-    [
-      'January',
-      'February',
-      'March',
-      'April',
-      'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December'
-    ][
-      calendarMonthIndex
-    ];
+  const eventYears = events
+    .map((evt) => getEventYearMonthDay(evt).year)
+    .filter((y) => Number.isFinite(y));
+  const minCalendarYear = Math.min(nowDate.getFullYear() - 2, calendarYear, ...(eventYears.length ? eventYears : [nowDate.getFullYear()]));
+  const maxCalendarYear = Math.max(nowDate.getFullYear() + 5, calendarYear, ...(eventYears.length ? eventYears : [nowDate.getFullYear()]));
+  const calendarYearOptions = Array.from(
+    { length: maxCalendarYear - minCalendarYear + 1 },
+    (_, i) => minCalendarYear + i
+  );
 
 
   const daysInMonth =
@@ -2091,32 +2121,14 @@ const [
     );
 
 
-  const highlightedDays =
-    events
-      .filter(
-        (evt) => {
-
-          const evtDate =
-            new Date(
-              evt.fullDate ||
-              Date.now()
-            );
-
-
-          return (
-            evtDate.getMonth() ===
-              calendarMonthIndex &&
-
-            evtDate.getFullYear() ===
-              calendarYear
-          );
-
-        }
-      )
-      .map(
-        (evt) =>
-          evt.day
-      );
+  const highlightedDays = Array.from(
+    new Set(
+      events
+        .map((evt) => getEventYearMonthDay(evt))
+        .filter((d) => d.monthIndex === calendarMonthIndex && d.year === calendarYear)
+        .map((d) => d.day)
+    )
+  );
 
 
   // ====================================================
@@ -2156,15 +2168,15 @@ const [
         }
 
 
-        if (
-          selectedCalendarDate !==
-          null &&
-          evt.day !==
-            selectedCalendarDate
-        ) {
-
-          return false;
-
+        if (selectedCalendarDate !== null) {
+          const d = getEventYearMonthDay(evt);
+          if (
+            d.day !== selectedCalendarDate ||
+            d.monthIndex !== calendarMonthIndex ||
+            d.year !== calendarYear
+          ) {
+            return false;
+          }
         }
 
 
@@ -4312,60 +4324,136 @@ const [
 
             <div
               style={{
-                display:
-                  'flex',
-
-                justifyContent:
-                  'space-between',
-
-                alignItems:
-                  'center',
-
-                marginBottom:
-                  '16px'
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                marginBottom: '14px',
+                flexWrap: 'wrap',
               }}
             >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                <select
+                  aria-label="Select month"
+                  value={calendarMonthIndex}
+                  onChange={(e) => {
+                    const nextMonth = Number(e.target.value);
+                    setCalendarCursor((prev) => ({ ...prev, monthIndex: nextMonth }));
+                    setSelectedCalendarDate(null);
+                  }}
+                  style={{
+                    fontSize: '14px',
+                    fontWeight: 800,
+                    color: C.heading,
+                    backgroundColor: '#f8fafc',
+                    border: `1px solid ${C.borderLight}`,
+                    borderRadius: '8px',
+                    padding: '5px 8px',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                >
+                  {MONTH_NAMES.map((name, idx) => (
+                    <option key={name} value={idx}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
 
-              <h3
-                style={{
-                  fontSize:
-                    '15px',
+                <select
+                  aria-label="Select year"
+                  value={calendarYear}
+                  onChange={(e) => {
+                    const nextYear = Number(e.target.value);
+                    setCalendarCursor((prev) => ({ ...prev, year: nextYear }));
+                    setSelectedCalendarDate(null);
+                  }}
+                  style={{
+                    fontSize: '14px',
+                    fontWeight: 800,
+                    color: C.heading,
+                    backgroundColor: '#f8fafc',
+                    border: `1px solid ${C.borderLight}`,
+                    borderRadius: '8px',
+                    padding: '5px 8px',
+                    cursor: 'pointer',
+                    outline: 'none',
+                  }}
+                >
+                  {calendarYearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-                  fontWeight:
-                    '800',
-
-                  color:
-                    C.heading,
-
-                  margin:
-                    0
-                }}
-              >
-
-                {calendarMonthName}
-                {' '}
-                {calendarYear}
-
-              </h3>
-
-
-              <span
-                style={{
-                  fontSize:
-                    '10px',
-
-                  fontWeight:
-                    '700',
-
-                  color:
-                    C.faint
-                }}
-              >
-
-                Interactive
-
-              </span>
-
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                {!isCurrentCalendarMonth && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date();
+                      setCalendarCursor({ year: now.getFullYear(), monthIndex: now.getMonth() });
+                      setSelectedCalendarDate(null);
+                    }}
+                    style={{
+                      border: `1px solid ${C.borderLight}`,
+                      backgroundColor: '#fff',
+                      color: C.primary,
+                      borderRadius: '8px',
+                      padding: '4px 8px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Today
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Previous month"
+                  title="Previous month"
+                  onClick={() => shiftCalendarMonth(-1)}
+                  style={{
+                    width: '28px',
+                    height: '28px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: '8px',
+                    border: `1px solid ${C.borderLight}`,
+                    backgroundColor: '#fff',
+                    color: C.heading,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next month"
+                  title="Next month"
+                  onClick={() => shiftCalendarMonth(1)}
+                  style={{
+                    width: '28px',
+                    height: '28px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: '8px',
+                    border: `1px solid ${C.borderLight}`,
+                    backgroundColor: '#fff',
+                    color: C.heading,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
             </div>
 
 
@@ -4612,9 +4700,7 @@ const [
                 size={11}
               />
 
-              Click on dates highlighted
-              in purple to view their
-              scheduled occurrences.
+              Click highlighted dates to view scheduled occurrences.
 
             </div>
 
