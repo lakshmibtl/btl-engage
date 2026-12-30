@@ -30,6 +30,7 @@ import { notifyFollowers } from '../../lib/notifications';
 import { notifyMentionedUsers, renderMentionText, fetchMentionUsers } from '../../lib/mentions';
 import MentionInput from '../../components/MentionInput';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import { RingLoader } from '../../components/PageLoader';
 
 /** Build Drupal datetime value from date (YYYY-MM-DD) + time (HH:mm). */
 function eventDateTimeValue(dateStr, timeStr, fallbackTime = '09:00') {
@@ -3584,21 +3585,7 @@ const [
             {loading ? (
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <div
-                  style={{
-                    ...P.card,
-                    padding: '16px 20px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px',
-                    color: C.primary,
-                    fontSize: '13px',
-                    fontWeight: 700,
-                  }}
-                >
-                  <Loader2 size={16} style={{ animation: 'spin 1s linear infinite', flexShrink: 0 }} />
-                  <span>Loading events…</span>
-                </div>
+                <RingLoader label="Loading events…" />
 
                 {[1, 2, 3].map((sk) => (
                   <div

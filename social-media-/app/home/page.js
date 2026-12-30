@@ -26,7 +26,7 @@ import MediaUploadModal from '../../components/MediaUploadModal';
 import EditPostModal from '../../components/EditPostModal';
 import PostLikesModal from '../../components/PostLikesModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
-import { Spinner } from '../../components/PageLoader';
+import PageLoader, { Spinner } from '../../components/PageLoader';
 
 const FEELING_OPTIONS = [
   { group: 'feelings', emoji: '😊', short: 'Happy', label: 'feeling happy' },
@@ -2147,21 +2147,7 @@ const apiPeople = usrJson.data
 
           {/* Posts — ONLY real database posts now */}
           {loadingInitial && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {[1, 2, 3].map((n) => (
-                <div key={n} style={{ ...S.card, padding: '20px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '14px' }}>
-                    <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', flexShrink: 0 }} />
-                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      <div style={{ height: '12px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '40%' }} />
-                      <div style={{ height: '10px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '25%' }} />
-                    </div>
-                  </div>
-                  <div style={{ height: '12px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '90%', marginBottom: '8px' }} />
-                  <div style={{ height: '12px', borderRadius: '6px', background: 'linear-gradient(90deg,#f1f5f9 25%,#e2e8f0 50%,#f1f5f9 75%)', backgroundSize: '200% 100%', animation: 'shimmer 1.4s infinite', width: '70%' }} />
-                </div>
-              ))}
-            </div>
+            <PageLoader label="Loading feed…" rows={3} variant="cards" />
           )}
           {(() => {
             const activeFollowMap = {

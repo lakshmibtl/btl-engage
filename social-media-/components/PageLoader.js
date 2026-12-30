@@ -10,8 +10,44 @@ export function Spinner({ size = 15, color = 'currentColor', style = {} }) {
     <Loader2
       size={size}
       color={color}
-      style={{ animation: 'spin 1s linear infinite', flexShrink: 0, ...style }}
+      style={{ animation: 'spin 0.85s linear infinite', flexShrink: 0, ...style }}
     />
+  );
+}
+
+/** Bold circular loader ring symbol so loading states are immediately recognizable. */
+export function RingLoader({ size = 40, label = 'Loading…' }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        ...P.card,
+        padding: '28px 20px',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '12px',
+        textAlign: 'center',
+      }}
+    >
+      <div
+        style={{
+          width: `${size}px`,
+          height: `${size}px`,
+          borderRadius: '50%',
+          border: '3.5px solid #e2e8f0',
+          borderTopColor: C.primary,
+          animation: 'spin 0.8s linear infinite',
+        }}
+      />
+      {label ? (
+        <span style={{ fontSize: '13.5px', fontWeight: 700, color: C.heading }}>
+          {label}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -21,29 +57,15 @@ const shimmerBg = {
   animation: 'shimmer 1.4s infinite',
 };
 
-/** Consistent spinning status pill + shimmer skeleton cards across pages. */
+/** Consistent centered spinning loader symbol + shimmer skeleton cards across pages. */
 export default function PageLoader({
   label = 'Loading…',
-  rows = 3,
+  rows = 2,
   variant = 'cards',
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '100%' }}>
-      <div
-        style={{
-          ...P.card,
-          padding: '14px 18px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '10px',
-          color: C.primary,
-          fontSize: '13px',
-          fontWeight: 700,
-        }}
-      >
-        <Spinner size={16} />
-        <span>{label}</span>
-      </div>
+      <RingLoader label={label} />
 
       {variant === 'grid' ? (
         <div
