@@ -396,8 +396,8 @@ export default function AppShell({ children }) {
     const [avatarBroken, setAvatarBroken] = useState(false);
 
     const searchContainerRef = useRef(null);
-    const notifContainerRef = useRef(null);
     const userMenuRef = useRef(null);
+    const notifContainerRef = useRef(null);
     const searchInputRef = useRef(null);
     const allGroupsRef = useRef([]);
     const [suggestedPeople, setSuggestedPeople] = useState([]);
@@ -424,11 +424,11 @@ export default function AppShell({ children }) {
                 setIsSearchOpen(false);
                 setSearchHighlight(-1);
             }
-            if (notifContainerRef.current && !notifContainerRef.current.contains(event.target)) {
-                setShowNotifs(false);
-            }
             if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
                 setShowUserMenu(false);
+            }
+            if (notifContainerRef.current && !notifContainerRef.current.contains(event.target)) {
+                setShowNotifs(false);
             }
         };
         document.addEventListener('mousedown', handleClickOutside);
@@ -438,13 +438,6 @@ export default function AppShell({ children }) {
             document.removeEventListener('touchstart', handleClickOutside);
         };
     }, []);
-
-    useEffect(() => {
-        if (!showNotifs) return undefined;
-        const onPageScroll = () => setShowNotifs(false);
-        window.addEventListener('scroll', onPageScroll, { passive: true });
-        return () => window.removeEventListener('scroll', onPageScroll);
-    }, [showNotifs]);
 
     useEffect(() => {
         const onEsc = (e) => {
@@ -1324,10 +1317,16 @@ export default function AppShell({ children }) {
                                         </span>
                                     )}
                                 </button>
+                                {showNotifs && isMobile && (
+                                    <div
+                                        onClick={() => setShowNotifs(false)}
+                                        style={{ position: 'fixed', inset: 0, zIndex: 998, backgroundColor: 'rgba(15,23,42,0.18)' }}
+                                    />
+                                )}
                                 {showNotifs && (
                                     <div style={{
                                         position: isMobile ? 'fixed' : 'absolute',
-                                        top: isMobile ? '62px' : '48px',
+                                        top: isMobile ? '60px' : '48px',
                                         left: isMobile ? '12px' : undefined,
                                         right: isMobile ? '12px' : 0,
                                         width: isMobile ? 'auto' : '340px',
@@ -1335,9 +1334,9 @@ export default function AppShell({ children }) {
                                         backgroundColor: theme.cardBg,
                                         border: `1px solid ${theme.border}`,
                                         borderRadius: '12px',
-                                        boxShadow: '0 10px 25px -5px rgba(0,0,0,0.12)',
+                                        boxShadow: '0 10px 25px -5px rgba(0,0,0,0.16)',
                                         zIndex: 999,
-                                        maxHeight: isMobile ? '65vh' : '440px',
+                                        maxHeight: isMobile ? 'calc(100dvh - 140px)' : '440px',
                                         display: 'flex',
                                         flexDirection: 'column',
                                         overflow: 'hidden',
@@ -1355,63 +1354,41 @@ export default function AppShell({ children }) {
                                                     Notifications
                                                 </span>
 
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                                    {notifs.length > 0 && (
-                                                        <>
-                                                            {unreadCount > 0 && (
-                                                                <button
-                                                                    onClick={markNotificationsSeen}
-                                                                    style={{
-                                                                        background: 'none',
-                                                                        border: 'none',
-                                                                        color: C.primary,
-                                                                        fontSize: '11px',
-                                                                        fontWeight: 700,
-                                                                        cursor: 'pointer',
-                                                                        padding: 0,
-                                                                    }}
-                                                                >
-                                                                    Mark all as read
-                                                                </button>
-                                                            )}
-
+                                                {notifs.length > 0 && (
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                                        {unreadCount > 0 && (
                                                             <button
-                                                                onClick={handleClearAllNotifications}
+                                                                onClick={markNotificationsSeen}
                                                                 style={{
                                                                     background: 'none',
                                                                     border: 'none',
-                                                                    color: '#ef4444',
+                                                                    color: C.primary,
                                                                     fontSize: '11px',
                                                                     fontWeight: 700,
                                                                     cursor: 'pointer',
                                                                     padding: 0,
                                                                 }}
                                                             >
-                                                                Clear all
+                                                                Mark all as read
                                                             </button>
-                                                        </>
-                                                    )}
-                                                    <button
-                                                        type="button"
-                                                        aria-label="Close notifications"
-                                                        onClick={() => setShowNotifs(false)}
-                                                        style={{
-                                                            border: 'none',
-                                                            backgroundColor: '#f1f5f9',
-                                                            color: theme.subtext,
-                                                            width: '24px',
-                                                            height: '24px',
-                                                            borderRadius: '50%',
-                                                            display: 'inline-flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'center',
-                                                            cursor: 'pointer',
-                                                            padding: 0,
-                                                        }}
-                                                    >
-                                                        <X size={13} />
-                                                    </button>
-                                                </div>
+                                                        )}
+
+                                                        <button
+                                                            onClick={handleClearAllNotifications}
+                                                            style={{
+                                                                background: 'none',
+                                                                border: 'none',
+                                                                color: '#ef4444',
+                                                                fontSize: '11px',
+                                                                fontWeight: 700,
+                                                                cursor: 'pointer',
+                                                                padding: 0,
+                                                            }}
+                                                        >
+                                                            Clear all
+                                                        </button>
+                                                    </div>
+                                                )}
                                             </div>
                                             {(() => {
                                                 const unreadTotal = notifs.filter((x) => !!x.attributes?.unread).length;
@@ -1448,7 +1425,7 @@ export default function AppShell({ children }) {
                                                 );
                                             })()}
                                         </div>
-                                        <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}>
+                                        <div style={{ flex: 1, overflowY: 'auto' }}>
                                         {(() => {
                                             const filteredNotifs = notifs.filter((n) => {
                                                 if (notifFilter === 'unread') return !!n.attributes?.unread;
@@ -1734,7 +1711,7 @@ export default function AppShell({ children }) {
 
                 /* ==================== MOBILE / COMPACT LAYOUT ==================== */
                 return (
-                    <div style={{ minHeight: '100vh', backgroundColor: theme.appBg, overflowX: 'hidden' }}>
+                    <div style={{ minHeight: '100vh', backgroundColor: theme.appBg, overflowX: 'clip' }}>
                         <header style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 12px', backgroundColor: '#ffffff', borderBottom: `1px solid ${theme.border}`, position: 'sticky', top: 0, zIndex: 100, boxSizing: 'border-box', width: '100%' }}>
                             <BrandLockup compact />
                             {headerContent}
