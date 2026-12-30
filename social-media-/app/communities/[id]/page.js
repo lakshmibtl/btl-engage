@@ -1942,16 +1942,24 @@ const isClosedGroup = groupInfo?.groupType === 'closed_group';
 
             {/* Create Post Component — members only */}
             {canPost ? (
-            <div className="glass-card" style={G.composerCard}>
-              <div style={G.composerTop}>
+            <div className="glass-card" style={{ ...G.composerCard, padding: isMobile ? '16px' : '24px' }}>
+              <div style={{ ...G.composerTop, gap: isMobile ? '10px' : '16px', alignItems: 'flex-start' }}>
                 <div style={G.userMiniAvatar}>{(sessionUser?.name || 'M').trim().charAt(0).toUpperCase() || 'M'}</div>
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
                   <MentionInput
                     multiline
+                    rows={isMobile ? 2 : 3}
                     className="light-input"
-                    style={G.textarea}
+                    style={{
+                      ...G.textarea,
+                      minHeight: isMobile ? '56px' : '76px',
+                      padding: isMobile ? '12px 14px' : '14px 16px',
+                      fontSize: '14px',
+                      lineHeight: '1.45',
+                      resize: 'none',
+                    }}
                     allowedUsers={communityMentionUsers}
-                    placeholder="Share an update, ask a question, or post a discussion... (@ to mention)"
+                    placeholder="Share an update or discussion..."
                     value={postText}
                     onChange={(e) => setPostText(e.target.value)}
                   />
