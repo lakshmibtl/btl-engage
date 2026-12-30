@@ -474,6 +474,8 @@ export default function EventsPage() {
     setSelectedCalendarDate
   ] = useState(null);
 
+  const [selectedCalendarMonthFilter, setSelectedCalendarMonthFilter] = useState(false);
+
   const [calendarCursor, setCalendarCursor] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), monthIndex: now.getMonth() };
@@ -485,6 +487,7 @@ export default function EventsPage() {
       return { year: next.getFullYear(), monthIndex: next.getMonth() };
     });
     setSelectedCalendarDate(null);
+    setSelectedCalendarMonthFilter(true);
   };
 
   const [
@@ -2177,6 +2180,14 @@ const [
           ) {
             return false;
           }
+        } else if (selectedCalendarMonthFilter) {
+          const d = getEventYearMonthDay(evt);
+          if (
+            d.monthIndex !== calendarMonthIndex ||
+            d.year !== calendarYear
+          ) {
+            return false;
+          }
         }
 
 
@@ -2184,6 +2195,11 @@ const [
 
       }
     );
+
+  const monthEventsCount = events.filter((evt) => {
+    const d = getEventYearMonthDay(evt);
+    return d.monthIndex === calendarMonthIndex && d.year === calendarYear;
+  }).length;
 
   const upcomingEvents = filteredEvents
     .filter((evt) => !isPastEvent(evt))
@@ -2194,8 +2210,10 @@ const [
     .sort((a, b) => String(b.fullDate || '').localeCompare(String(a.fullDate || '')));
 
   const visibleEvents = selectedCalendarDate !== null
-    ? filteredEvents
-    : (eventTab === 'past' ? pastEvents : upcomingEvents);
+    ? [...upcomingEvents, ...pastEvents]
+    : selectedCalendarMonthFilter
+      ? [...upcomingEvents, ...pastEvents]
+      : (eventTab === 'past' ? pastEvents : upcomingEvents);
 
 
   // ====================================================
@@ -3491,12 +3509,14 @@ const [
                     margin: 0
                   }}
                 >
-                  {selectedCalendarDate
+                  {selectedCalendarDate !== null
                     ? `Events for ${calendarMonthName} ${selectedCalendarDate}, ${calendarYear}`
-                    : (eventTab === 'past' ? 'Past Events' : 'All Upcoming Events')}
+                    : selectedCalendarMonthFilter
+                      ? `Events for ${calendarMonthName} ${calendarYear}`
+                      : (eventTab === 'past' ? 'Past Events' : 'All Upcoming Events')}
                 </h2>
 
-                {selectedCalendarDate === null && (
+                {selectedCalendarDate === null && !selectedCalendarMonthFilter && (
                   <div
                     style={{
                       display: 'inline-flex',
@@ -3545,16 +3565,14 @@ const [
               </div>
 
 
-              {selectedCalendarDate !==
-                null && (
+              {(selectedCalendarDate !== null || selectedCalendarMonthFilter) && (
 
                 <button
 
-                  onClick={() =>
-                    setSelectedCalendarDate(
-                      null
-                    )
-                  }
+                  onClick={() => {
+                    setSelectedCalendarDate(null);
+                    setSelectedCalendarMonthFilter(false);
+                  }}
 
                   style={{
                     backgroundColor:
@@ -3688,7 +3706,7 @@ const [
                   }}
                 >
 
-                  {selectedCalendarDate === null && eventTab === 'past'
+                  {selectedCalendarDate === null && !selectedCalendarMonthFilter && eventTab === 'past'
                     ? 'No Past Events'
                     : 'No Events Scheduled'}
 
@@ -3705,9 +3723,9 @@ const [
                   }}
                 >
 
-                  {selectedCalendarDate === null && eventTab === 'past'
+                  {selectedCalendarDate === null && !selectedCalendarMonthFilter && eventTab === 'past'
                     ? 'Completed events will appear here after their date passes.'
-                    : 'Select another date on the calendar or schedule a new event.'}
+                    : 'Select another month or date on the calendar or schedule a new event.'}
 
                 </p>
 
@@ -4340,6 +4358,7 @@ const [
                     const nextMonth = Number(e.target.value);
                     setCalendarCursor((prev) => ({ ...prev, monthIndex: nextMonth }));
                     setSelectedCalendarDate(null);
+                    setSelectedCalendarMonthFilter(true);
                   }}
                   style={{
                     fontSize: '14px',
@@ -4367,6 +4386,7 @@ const [
                     const nextYear = Number(e.target.value);
                     setCalendarCursor((prev) => ({ ...prev, year: nextYear }));
                     setSelectedCalendarDate(null);
+                    setSelectedCalendarMonthFilter(true);
                   }}
                   style={{
                     fontSize: '14px',
@@ -4396,6 +4416,7 @@ const [
                       const now = new Date();
                       setCalendarCursor({ year: now.getFullYear(), monthIndex: now.getMonth() });
                       setSelectedCalendarDate(null);
+                      setSelectedCalendarMonthFilter(true);
                     }}
                     style={{
                       border: `1px solid ${C.borderLight}`,
@@ -4455,6 +4476,46 @@ const [
                 </button>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedCalendarMonthFilter && selectedCalendarDate === null) {
+                  setSelectedCalendarMonthFilter(false);
+                } else {
+                  setSelectedCalendarDate(null);
+                  setSelectedCalendarMonthFilter(true);
+                }
+              }}
+              style={{
+                width: '100%',
+                marginBottom: '12px',
+                padding: '7px 10px',
+                borderRadius: '10px',
+                border: selectedCalendarMonthFilter && selectedCalendarDate === null
+                  ? 'none'
+                  : `1px solid ${C.borderLight}`,
+                background: selectedCalendarMonthFilter && selectedCalendarDate === null
+                  ? G.brand
+                  : '#f8fafc',
+                color: selectedCalendarMonthFilter && selectedCalendarDate === null
+                  ? '#ffffff'
+                  : C.primary,
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+              }}
+            >
+              <span>
+                {selectedCalendarMonthFilter && selectedCalendarDate === null
+                  ? `Showing All ${calendarMonthName} Events (${monthEventsCount})`
+                  : `Show All ${calendarMonthName} Events (${monthEventsCount})`}
+              </span>
+            </button>
 
 
             {/* DAYS HEADER */}
