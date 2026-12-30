@@ -1977,9 +1977,6 @@ function ProfileContent() {
                                     height: '100%',
                                     objectFit: 'cover',
                                     borderRadius: 6,
-                                  }}
-                                    height: '100%',
-                                    objectFit: 'cover',
                                     pointerEvents: 'none',
                                   }}
                                 />
