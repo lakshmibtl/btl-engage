@@ -1675,16 +1675,11 @@ export default function AppShell({ children }) {
                                     onClick={() => {
                                         setShowNotifs(false);
                                         setIsSearchOpen(false);
-                                        if (isMobile) {
-                                            setShowUserMenu(false);
-                                            router.push('/profile');
-                                        } else {
-                                            setShowUserMenu((v) => !v);
-                                        }
+                                        setShowUserMenu((v) => !v);
                                     }}
-                                    style={{ display: 'flex', alignItems: 'center', gap: '10px', border: 'none', background: !isMobile && showUserMenu ? theme.hover : 'transparent', borderRadius: '10px', padding: '4px 6px', cursor: 'pointer', color: 'inherit' }}
-                                    aria-label={isMobile ? 'Open profile' : 'Account menu'}
-                                    aria-expanded={!isMobile ? showUserMenu : undefined}
+                                    style={{ display: 'flex', alignItems: 'center', gap: '10px', border: 'none', background: showUserMenu ? theme.hover : 'transparent', borderRadius: '10px', padding: '4px 6px', cursor: 'pointer', color: 'inherit' }}
+                                    aria-label="Account menu"
+                                    aria-expanded={showUserMenu}
                                 >
                                     <div style={{ width: '36px', height: '36px', borderRadius: '50%', overflow: 'hidden', background: C.primary, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 700, flexShrink: 0 }}>
                                         {user.avatar && !avatarBroken ? (
