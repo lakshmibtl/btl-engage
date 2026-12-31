@@ -122,6 +122,31 @@ function computeTrendingTopics(postsList = [], limit = 6) {
     .slice(0, limit);
 }
 
+function computeTopRecognized(items = [], limit = 5) {
+  const map = new Map();
+  (items || []).forEach((item) => {
+    const rawName = String(item?.recipient || '').trim();
+    if (!rawName) return;
+    const key = rawName.toLowerCase();
+    const existing = map.get(key) || {
+      key,
+      name: rawName,
+      count: 0,
+      likes: 0,
+      latestBadge: '',
+    };
+    existing.count += 1;
+    existing.likes += Number(item?.likes) || 0;
+    if (!existing.latestBadge && item?.badge) {
+      existing.latestBadge = String(item.badge).trim();
+    }
+    map.set(key, existing);
+  });
+  return Array.from(map.values())
+    .sort((a, b) => b.count - a.count || b.likes - a.likes || a.name.localeCompare(b.name))
+    .slice(0, limit);
+}
+
 const renderContentWithTags = (content) => renderMentionText(content);
 
 // ✅ Detect old demo/fake posts so we can purge them
@@ -505,9 +530,33 @@ function MainMasterSocialFrontendContent() {
   const [requestedPeople, setRequestedPeople] = useState({});
   const [birthdays, setBirthdays] = useState([]);
   const [birthdaysLoading, setBirthdaysLoading] = useState(true);
+  const [topRecognized, setTopRecognized] = useState([]);
+  const [topRecognizedLoading, setTopRecognizedLoading] = useState(true);
   const [likesModal, setLikesModal] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+
+  useEffect(() => {
+    if (!authChecked) return undefined;
+    let cancelled = false;
+    setTopRecognizedLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(`${getApiUrl()}/recognition_proxy.php`, {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        const json = res.ok ? await res.json() : { data: [] };
+        const list = Array.isArray(json) ? json : (Array.isArray(json?.data) ? json.data : []);
+        if (!cancelled) setTopRecognized(computeTopRecognized(list, 5));
+      } catch (_) {
+        if (!cancelled) setTopRecognized([]);
+      } finally {
+        if (!cancelled) setTopRecognizedLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [authChecked, feedReloadKey]);
 
   useEffect(() => {
     if (!authChecked) return undefined;
@@ -2461,6 +2510,103 @@ const apiPeople = usrJson.data
 
         {/* RIGHT WIDGETS */}
         <div style={S.rightWidgets}>
+          <div style={S.widgetCard}>
+            <div style={S.widgetHead}>
+              <span style={{ ...S.widgetTitle, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Trophy size={15} color="#d97706" /> Top Recognized
+              </span>
+              <Link href="/recognition" style={{ fontSize: '12px', color: C.primary, fontWeight: 700, textDecoration: 'none' }}>
+                View All
+              </Link>
+            </div>
+            {topRecognizedLoading ? (
+              <div style={{ padding: '10px 0', fontSize: '13px', color: C.muted }}>Loading…</div>
+            ) : topRecognized.length === 0 ? (
+              <div style={{ padding: '10px 0', fontSize: '13px', color: C.muted }}>
+                No recognitions yet.{' '}
+                <Link href="/recognition" style={{ color: C.primary, fontWeight: 700, textDecoration: 'none' }}>
+                  Give Recognition
+                </Link>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {topRecognized.map((person, idx, arr) => {
+                  const initials = person.name
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((part) => part.charAt(0).toUpperCase())
+                    .join('') || '?';
+                  const rankColors = ['#d97706', '#64748b', '#b45309'];
+                  const rankColor = rankColors[idx] || C.primary;
+                  return (
+                    <Link
+                      key={person.key}
+                      href="/recognition"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        padding: '10px 0',
+                        borderBottom: idx < arr.length - 1 ? `1px solid ${C.borderLight}` : 'none',
+                        textDecoration: 'none',
+                        color: 'inherit',
+                      }}
+                    >
+                      <div style={{ position: 'relative', flexShrink: 0 }}>
+                        <div style={{ ...S.avatarBlue, width: '38px', height: '38px', fontSize: '13px' }}>
+                          {initials}
+                        </div>
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: '-3px',
+                            right: '-4px',
+                            width: '18px',
+                            height: '18px',
+                            borderRadius: '50%',
+                            backgroundColor: rankColor,
+                            color: '#fff',
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            border: '2px solid #fff',
+                          }}
+                        >
+                          {idx + 1}
+                        </span>
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '13px', fontWeight: 700, color: C.heading, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {person.name}
+                        </div>
+                        <div style={{ fontSize: '11px', color: C.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {person.latestBadge || 'Recognized'}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          flexShrink: 0,
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          color: C.primary,
+                          backgroundColor: C.primarySoft,
+                          padding: '4px 8px',
+                          borderRadius: '999px',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {person.count} {person.count === 1 ? 'badge' : 'badges'}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <div style={S.widgetCard}>
             <div style={S.widgetHead}>
               <span style={S.widgetTitle}>Trending Topics</span>
